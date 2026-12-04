@@ -34,10 +34,11 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { consumeBashCommandStart } from '../lib/bash-command-timing';
 import { captureBashEdits } from '../lib/bash-edit-capture';
+import { isClaudeCodeShellTool } from '../lib/claude-code-shell-tools';
 import { emitCommitObservation } from '../lib/commit-observation-emitter';
 import { openEditStore } from '../lib/edit-store';
 import {
-  detectGitOp,
+  detectGitOps,
   detectTreeMaterializingGitOp,
   isAmendCommit,
 } from '../lib/git-command-parser';
@@ -73,6 +74,8 @@ export interface PostToolUseInput {
    * commit path) keep working without modification.
    */
   toolInput?: Record<string, unknown>;
+  /** PostToolUse's tool result; a Write's previous content comes from it. */
+  toolResponse?: unknown;
   /**
    * Override the rootDir under which the edit store is opened. Defaults to
    * `~/.spellguard`. Test-injectable so unit tests can use a temp dir and
@@ -112,43 +115,19 @@ export async function runPostToolUse(
   // opens with a 24h auto-prune (see edit-store.ts) so retention is
   // enforced at the natural call site.
   if (input.toolName === 'Edit' || input.toolName === 'Write') {
-    const editStore = openEditStore({
-      rootDir: input.editsRootDir ?? join(homedir(), '.spellguard'),
-    });
-    try {
-      try {
-        // Key edits by git toplevel so the SessionStart watcher's
-        // emit-time queryByDir lookup aligns with what `git show` emits
-        // (repo-root-relative paths). resolveGitRoot falls back to cwd
-        // when not in a git repo, preserving existing non-repo behavior.
-        const workingDir = resolveGitRoot(input.cwd);
-        await recordEditFromToolUse({
-          store: editStore,
-          sessionContext: {
-            sessionId: input.clientSessionId,
-            agentId: input.agentId,
-            workingDir,
-          },
-          toolName: input.toolName,
-          toolInput: (input.toolInput ?? {}) as ToolInput,
-        });
-      } catch (err) {
-        // Edit-store failures must not break the unrelated git-commit
-        // observation path below. Log and continue.
-        console.error('[post-tool-use] edit-store record failed:', err);
-      }
-    } finally {
-      editStore.close();
-    }
+    await recordStructuredEdit(input);
   }
 
-  if (input.toolName !== 'Bash' && input.toolName !== 'bash') {
+  // Claude Code's own shell tools, PowerShell included: a commit made through
+  // PowerShell was never captured here (#2104).
+  if (!isClaudeCodeShellTool(input.toolName) && input.toolName !== 'bash') {
     return { decision: 'skip' };
   }
 
   const cmd = input.toolArgs.join(' ');
-  const op = detectGitOp(cmd);
-  const isCommit = op === 'commit';
+  // Any commit in the command, not only a first one: `git push && git commit`
+  // commits too (#2081).
+  const isCommit = detectGitOps(cmd).has('commit');
 
   // Capture Bash-authored file changes into the edit store so diff-overlap can
   // attribute them (see captureBashEditsForCommand). Non-fatal — it never throws.
@@ -372,3 +351,37 @@ function headHasMultipleParents(cwd: string): boolean {
 }
 
 export default runPostToolUse;
+
+/**
+ * Record an Edit or Write into the edit store. Never throws: an edit-store
+ * failure, opening it included (another hook can hold its lock), must not
+ * break the unrelated git-commit observation path.
+ */
+async function recordStructuredEdit(input: PostToolUseInput): Promise<void> {
+  let editStore: ReturnType<typeof openEditStore> | undefined;
+  try {
+    editStore = openEditStore({
+      rootDir: input.editsRootDir ?? join(homedir(), '.spellguard'),
+    });
+    // Key edits by git toplevel so the SessionStart watcher's emit-time
+    // queryByDir lookup aligns with what `git show` emits (repo-root-relative
+    // paths). resolveGitRoot falls back to cwd when not in a git repo,
+    // preserving existing non-repo behavior.
+    const workingDir = resolveGitRoot(input.cwd);
+    await recordEditFromToolUse({
+      store: editStore,
+      sessionContext: {
+        sessionId: input.clientSessionId,
+        agentId: input.agentId,
+        workingDir,
+      },
+      toolName: input.toolName,
+      toolInput: (input.toolInput ?? {}) as ToolInput,
+      toolResponse: input.toolResponse,
+    });
+  } catch (err) {
+    console.error('[post-tool-use] edit-store record failed:', err);
+  } finally {
+    editStore?.close();
+  }
+}

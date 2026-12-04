@@ -53,6 +53,7 @@ function getPollIntervalMs(): number {
 
 async function fetchPolicies(
   agentId: string,
+  signal?: AbortSignal,
 ): Promise<ResolvedPolicyConfig | null> {
   const managementUrl = process.env.MANAGEMENT_URL?.replace(/\/v1\/?$/, '');
   const verifierId = process.env.VERIFIER_ID || 'verifier-local-dev';
@@ -67,7 +68,10 @@ async function fetchPolicies(
 
   const response = await fetch(url, {
     headers,
-    signal: AbortSignal.timeout(5000),
+    signal: signal
+      ? AbortSignal.any([signal, AbortSignal.timeout(5000)])
+      : AbortSignal.timeout(5000),
+    ...(signal ? { redirect: 'manual' } : {}),
   });
 
   // A 5xx is management failing, not answering: throw it, as a network error
@@ -84,6 +88,14 @@ async function fetchPolicies(
   }
 
   return (await response.json()) as ResolvedPolicyConfig;
+}
+
+/** Hosted Guard checks current management policy without caching or local fallback. */
+export function getCurrentAgentPolicies(
+  agentId: string,
+  signal: AbortSignal,
+): Promise<ResolvedPolicyConfig | null> {
+  return fetchPolicies(agentId, signal);
 }
 
 /**
@@ -221,6 +233,13 @@ export async function getAgentPolicies(
 export interface AgentAuditBinding {
   agentSlug: string;
   agentBindingToken: string;
+  /**
+   * The agent's organization as the policy response named it. A hint for the
+   * capsule's `operator` (audit-capsule.ts), never audit attribution:
+   * Management attributes rows from the signed binding, and a customer's audit
+   * checker compares the two.
+   */
+  organizationId?: string;
 }
 
 function auditBindingFromConfig(
@@ -237,6 +256,7 @@ function auditBindingFromConfig(
   return {
     agentSlug: config.agentSlug,
     agentBindingToken: config.agentBindingToken,
+    ...(config.organizationId ? { organizationId: config.organizationId } : {}),
   };
 }
 

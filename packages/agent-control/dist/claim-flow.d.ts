@@ -9,7 +9,6 @@ export declare const ENV: {
     readonly BOOTSTRAP_NONCE: "SPELLGUARD_BOOTSTRAP_NONCE";
     readonly ENDPOINT: "SPELLGUARD_ENDPOINT";
     readonly AGENT_ID: "SPELLGUARD_AGENT_ID";
-    readonly RAILWAY_SERVICE_ID: "RAILWAY_SERVICE_ID";
 };
 /**
  * `true` when the managed-provisioning path applies on this boot.
@@ -35,7 +34,7 @@ export interface RunManagedBootstrapOptions {
     /**
      * Env var lookup — swappable for tests. Defaults to `process.env`.
      * Reads `SPELLGUARD_BOOTSTRAP_NONCE` + `SPELLGUARD_ENDPOINT` +
-     * `SPELLGUARD_AGENT_ID` + `RAILWAY_SERVICE_ID`.
+     * `SPELLGUARD_AGENT_ID`.
      */
     env?: NodeJS.ProcessEnv;
     /**
@@ -54,7 +53,7 @@ export interface RunManagedBootstrapOptions {
      */
     nowImpl?: () => number;
     /**
-     * Logging hook for the IMDS-failed / Railway-missing warning.
+     * Logging hook for the IMDS-failed warning.
      * Defaults to `console.warn`.
      */
     warn?: (msg: string) => void;
@@ -69,16 +68,15 @@ export interface RunManagedBootstrapOptions {
 /**
  * Resolve the instance fingerprint following the priority order documented
  * in this module's header. Always returns a string; the fallback never
- * throws so the bootstrap upgrade can proceed even when neither detection
- * succeeds. Truncates to `INSTANCE_FINGERPRINT_MAX_LEN` characters.
+ * throws so the bootstrap upgrade can proceed even when IMDS detection
+ * fails. Truncates to `INSTANCE_FINGERPRINT_MAX_LEN` characters.
  */
 export declare function resolveInstanceFingerprint(opts?: RunManagedBootstrapOptions): Promise<string>;
 /**
  * Default IMDS fetcher: **IMDS v2 first, v1 fallback**.
  *
- * Lightsail blueprints (proven live on `openclaw_ls_1_0`: the tokenless v1
- * GET returns 401) and hardened EC2 launch templates set
- * `HttpTokens=required`, so the instance-id is only readable with a v2
+ * Hardened EC2 launch templates set `HttpTokens=required` (proven live: the
+ * tokenless v1 GET returns 401), so the instance-id is only readable with a v2
  * session token. Sequence:
  *
  *   1. PUT `/latest/api/token`. A NETWORK failure here (timeout / refused)

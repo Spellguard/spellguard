@@ -32,6 +32,12 @@ export interface CommandGithubAttribution {
  * a credential is missing.
  */
 export declare function attributeCommandGithubTargets(toolName: string, args: string[], cwd: string, exec: GitExec): CommandGithubAttribution;
+/**
+ * True when the command pushes or opens a pull request: any operation in it,
+ * not only the one the gate ranks first (`git checkout -b x && gh pr create`
+ * opens a pull request too).
+ */
+export declare function commandMutatesGithub(args: string[]): boolean;
 /** Targets only — see `attributeCommandGithubTargets`. */
 export declare function resolveCommandGithubTargets(toolName: string, args: string[], cwd: string, exec: GitExec): CommandGithubTargets;
 /**

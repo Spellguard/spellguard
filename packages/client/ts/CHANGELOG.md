@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **The package loads in Node without a bundler.** The build emitted relative
+  imports without a file extension (`./attestation`), which bundlers resolve
+  and Node's ESM loader does not, so `import '@spellguard/client'` failed with
+  `ERR_MODULE_NOT_FOUND` outside Wrangler, Vite or esbuild, and a TypeScript
+  project on `moduleResolution: "nodenext"` saw every SDK type as `any`. Packing
+  `@spellguard/client`, `@spellguard/amp` and `@spellguard/ctls` now rewrites
+  those imports to the files they name. The three packages carry the
+  Apache-2.0 license their sources already declared (amp and ctls said MIT)
+  and are ready to publish to npm.
+
 - **The management token is renewed before a registration presents an
   expired one.** Discovery gives the agent a management token that expires an
   hour later, and every registration with the Verifier presents it. The

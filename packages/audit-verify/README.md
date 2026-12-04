@@ -26,6 +26,19 @@ Verifier's public key is published in the same locked bucket, and the audit chec
 checks every signature against it, so a change to a signed value is caught even
 if it was made before the first checkpoint.
 
+Where a Verifier also states its records in the open Evidence Layer formats,
+the audit checker checks those too:
+
+- **Agent Action Capsules** (IETF draft-mih-scitt-agent-action-capsule): each
+  signed record restated as a capsule, with a COSE Producer Envelope signed by
+  the same Verifier key. Any capsule verifier can check one without this
+  package. A capsule states the same decision as the signed record and adds no
+  claim of its own.
+- **CLL checkpoints** (IETF draft-mih-scitt-checkpointed-local-log): the
+  checkpoint stream kept as a signed, append-only Merkle Mountain Range too,
+  locked in the same bucket. Any CLL verifier or witness can check that a
+  record is included, or that one checkpoint extends another.
+
 It does not prove:
 
 - that a record was true when it was written: a Verifier signs what it saw;
@@ -106,7 +119,10 @@ Options:
 
 ## Use it from TypeScript
 
-`ts/` is the same audit checker for browsers and Node 20+, with no dependencies:
+`ts/` is the same audit checker for browsers and Node 22+. Its only
+dependencies are Action State Group's reference libraries for the Evidence
+Layer formats, `@action-state-group/agent-action-capsule` and
+`@action-state-group/cll`, pinned to exact versions:
 
 ```ts
 import { memoryState, parseRecordsJsonl, verify } from '@spellguard/audit-verify';
@@ -126,7 +142,11 @@ visits.
 
 ## Tests
 
-Both implementations run the same test vectors in [`testdata/`](testdata):
+Both implementations run the same test vectors in [`testdata/`](testdata),
+including the Evidence Layer's own capsule and Producer Envelope conformance
+vectors. The Go checker has no dependencies: the reference Go modules need Go
+1.27, and it implements the few capsule and CLL checks it needs itself, held
+to those vectors and to values the reference libraries produce.
 
 ```sh
 cd go && go test ./...

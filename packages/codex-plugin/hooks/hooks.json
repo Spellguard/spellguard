@@ -15,7 +15,7 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "Bash|Edit|Write|apply_patch",
+        "matcher": "Bash|Edit|Write|apply_patch|bash|Shell|shell|local_shell|exec|exec_command|Execute|execute_command|run_command|run_terminal_cmd|run_terminal_command|run_in_terminal|run_shell_command|PowerShell",
         "hooks": [
           {
             "type": "command",

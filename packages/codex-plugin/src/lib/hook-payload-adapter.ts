@@ -18,7 +18,6 @@
 
 import { execSync } from 'node:child_process';
 import { resolve } from 'node:path';
-import { detectGitOperation } from '../hooks/pre-tool-use-observation';
 import {
   type SpellguardConfig,
   defaultConfigDir,
@@ -27,6 +26,7 @@ import {
 import {
   type CommandGithubTargets,
   attributeCommandGithubTargets,
+  commandMutatesGithub,
   hasExplicitGithubMutationTarget,
 } from './github-command-target';
 import {
@@ -34,6 +34,12 @@ import {
   resolveActiveGithubGrantCredential,
   resolveLegacyGithubCredential,
 } from './github-grant-generation';
+import {
+  type ShellCommandRead,
+  powerShellRisk,
+  readShellCommand,
+  shellExecutionDirectoryOf,
+} from './shell-tool';
 
 export interface ClaudeCodeHookPayload {
   session_id?: string;
@@ -54,11 +60,13 @@ export interface ClaudeCodeHookPayload {
 export interface AdaptedHookInput {
   toolName: string;
   /**
-   * For Bash tool calls we wrap the entire `tool_input.command` string in a
-   * single-element array. The plugin's downstream code (`detectGitOp`,
-   * `runPreToolUse`) joins this back with `' '`, so a one-element array
-   * round-trips the original command verbatim. For non-Bash tools this
-   * is empty — the typed input still has a non-undefined value.
+   * For shell calls (any tool carrying a `tool_input.command`, see
+   * `shell-tool.ts`) we wrap the whole command line in a single-element array.
+   * The plugin's downstream code (`detectGitOp`, `runPreToolUse`) joins this
+   * back with `' '`, so a one-element array round-trips the original command
+   * verbatim. `apply_patch` carries its patch text here instead, for
+   * PostToolUse edit attribution; it is never read as a shell command. For
+   * other tools this is empty; the typed input still has a non-undefined value.
    */
   toolArgs: string[];
   cwd: string;
@@ -81,6 +89,8 @@ export interface AdaptedHookInput {
    */
   githubTargetReason?: string;
   githubTargetContext: 'resolved' | 'execution-directory-missing';
+  /** A known shell tool whose command Spellguard could not read (#2073). */
+  shellCommandUnreadable: boolean;
   agentSecret: string;
   clientSessionId: string;
   /** Full `${spellguardBaseUrl}/v1/observations` URL. */
@@ -167,6 +177,25 @@ function resolveGithubCredential(
 }
 
 /**
+ * Whether a GitHub mutation's directory is unknown, so it must name its
+ * target. A named directory is where the call starts; a PowerShell command
+ * that may move from it, in a grammar the parser does not read, counts as
+ * naming none, and one that may set git's environment is never attributed.
+ */
+function executionDirectoryMissing(
+  toolName: string,
+  toolArgs: string[],
+  hasExecutionCwd: boolean,
+  sessionCwd: string,
+): boolean {
+  if (!commandMutatesGithub(toolArgs)) return false;
+  const risk = powerShellRisk(toolName, toolArgs);
+  if (risk === 'git-environment') return true;
+  if (hasExecutionCwd && risk === 'none') return false;
+  return !hasExplicitGithubMutationTarget(toolArgs, sessionCwd);
+}
+
+/**
  * Returns the adapted input, or `null` if the plugin is unconfigured (no
  * `~/.config/spellguard/config.json` yet) or its config can't be read.
  * Caller treats `null` as "skip silently" — the plugin can't usefully
@@ -183,23 +212,29 @@ export function adaptHookPayload(
   const toolName = payload.tool_name ?? '';
   const sessionCwd = payload.cwd ?? process.cwd();
   const toolInput = payload.tool_input ?? {};
-  const executionCwd = toolInput.workdir ?? toolInput.cwd;
-  const hasExecutionCwd =
-    typeof executionCwd === 'string' && executionCwd.length > 0;
-  const cwd = hasExecutionCwd ? resolve(sessionCwd, executionCwd) : sessionCwd;
+  // Several directory fields that disagree count as none: which one Codex
+  // used is unknown, so the session directory is not a reliable target.
+  const executionDirectory = shellExecutionDirectoryOf(toolInput);
+  const hasExecutionCwd = executionDirectory.kind === 'named';
+  const cwd =
+    executionDirectory.kind === 'named'
+      ? resolve(sessionCwd, executionDirectory.path)
+      : sessionCwd;
 
-  const toolArgs = commandArgForTool(toolName, toolInput);
+  const shell = readShellCommand(toolName, toolInput);
+  const toolArgs = commandArgForTool(toolName, toolInput, shell);
 
   const exec =
     opts.execImpl ??
     ((c: string, o: { cwd: string; encoding: 'utf8' }) =>
       execSync(c, o).toString());
 
-  const operation = detectGitOperation(toolName, toolArgs);
-  const missingExecutionCwd =
-    (operation === 'push' || operation === 'pr_open') &&
-    !hasExecutionCwd &&
-    !hasExplicitGithubMutationTarget(toolArgs, sessionCwd);
+  const missingExecutionCwd = executionDirectoryMissing(
+    toolName,
+    toolArgs,
+    hasExecutionCwd,
+    sessionCwd,
+  );
   const attribution = missingExecutionCwd
     ? undefined
     : attributeCommandGithubTargets(toolName, toolArgs, cwd, exec);
@@ -241,6 +276,7 @@ export function adaptHookPayload(
     githubTargetContext: missingExecutionCwd
       ? 'execution-directory-missing'
       : 'resolved',
+    shellCommandUnreadable: shell.kind === 'unreadable',
     agentSecret: config.agentSecret,
     clientSessionId: payload.session_id ?? '',
     endpoint: `${baseUrl}/v1/observations`,
@@ -256,12 +292,15 @@ export function adaptHookPayload(
 function commandArgForTool(
   toolName: string,
   toolInput: Record<string, unknown>,
+  shell: ShellCommandRead,
 ): string[] {
-  if (
-    (toolName === 'Bash' || toolName === 'apply_patch') &&
-    typeof toolInput.command === 'string'
-  ) {
-    return [toolInput.command];
+  // apply_patch carries the patch text in `command`; PostToolUse reads it to
+  // attribute the patch's edits. `readShellCommand` never treats it as a shell
+  // command, so the push gate does not parse patch text.
+  if (toolName === 'apply_patch') {
+    return typeof toolInput.command === 'string' ? [toolInput.command] : [];
   }
-  return [];
+  // Any other tool carrying a command line is a shell call, whatever the host
+  // names it (#2073).
+  return shell.kind === 'command' ? [shell.command] : [];
 }

@@ -98,7 +98,7 @@ Events commands
 Unified org activity feed
 
 - Arguments: none
-- Flags: --agent-id (string) - filter to one agent; --before (string) - keyset cursor: only events before this occurred_at; --fields (string) - comma-separated extra fields to include: agent_id, source_kind, source_account, org_id, payload; --full (bool) default: "false" - return full field values instead of truncating long ones; --limit (int) default: "0" - max events to return (server default applies when omitted); --result (string) - comma-separated result filter; --source (string) - comma-separated source filter
+- Flags: --agent-id (string) - filter to one agent; --before (string) - keyset cursor: only events before this occurred_at; --fields (string) - comma-separated extra fields to include: agent_id, source_kind, source_account, org_id, payload; --full (bool) default: "false" - return full field values instead of truncating long ones; --include-test-evals (bool) default: "false" - include policy tester evaluations; --limit (int) default: "0" - max events to return (server default applies when omitted); --result (string) - comma-separated result filter; --source (string) - comma-separated source filter
 - Environment: `SPELLGUARD_TOKEN`, `SPELLGUARD_PROFILE`, `SPELLGUARD_ORG`, `SPELLGUARD_BASE_URL`
 - Output formats: `table`, `json`, `yaml`
 - Result fields: none

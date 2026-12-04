@@ -27,6 +27,13 @@ export interface PreToolUseInput {
     githubCredentialState?: GithubCredentialState;
     /** Why attribution failed, when `githubCredentialState` is `unattributed`. */
     githubTargetReason?: string;
+    /**
+     * `execution-directory-missing` when another host's shell tool runs a GitHub
+     * mutation without saying where it runs or naming its target.
+     */
+    githubTargetContext?: 'resolved' | 'execution-directory-missing';
+    /** A known shell tool whose command could not be read (#2073). */
+    shellCommandUnreadable?: boolean;
     clientSessionId: string;
     endpoint: string;
     agentSecret: string;

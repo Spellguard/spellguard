@@ -159,7 +159,22 @@ export type {
 // Shared policy registry (management, dashboard and Verifier).
 export {
   AGENT_CONDUCT_MODEL_IDS,
+  BINDING_LEGS,
+  BINDING_SCOPE_DISPLAY,
+  BINDING_SCOPE_LEGS,
+  BINDING_SCOPES,
+  bindingScopeCoversLeg,
   CREATABLE_POLICY_TYPES,
+  DEFAULT_BINDING_SCOPES,
+  isBindingScope,
+  LEG_SCOPE,
+  NETWORK_CONFIG_LIMITS,
+  NETWORK_EFFECTS,
+  networkBindingRefusal,
+  networkConfigRefusal,
+  networkEffectRefusal,
+  networkTrafficRefusal,
+  supportsNetworkTraffic,
   DECISION_MODEL_IDS,
   DECISION_MODELS,
   DECISION_POLICY_TYPES,
@@ -176,6 +191,10 @@ export {
   POLICY_TYPES,
 } from './policy-types';
 export type {
+  BindingDirectionName,
+  BindingLeg,
+  BindingScope,
+  BindingScopeDisplay,
   DecisionModel,
   DecisionModelId,
   DecisionModelProvider,

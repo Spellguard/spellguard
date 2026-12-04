@@ -26,6 +26,8 @@ const PRIVATE_KEY_HEX = /^[0-9a-fA-F]{64}$/;
 
 export interface AuditSigningKey {
   privateKey: string;
+  /** The 32-byte public key, as 64 lowercase hex characters. */
+  publicKey: string;
   keyId: string;
 }
 
@@ -72,9 +74,10 @@ export async function loadAuditSigningKey(
         '[AuditSigning] VERIFIER_AUDIT_SIGNING_KEY is not 64 hex characters; audit records are reported unsigned.',
       );
     } else {
-      const publicKey = await derivePublicKey(source);
+      const publicKey = (await derivePublicKey(source)).toLowerCase();
       key = {
         privateKey: source.toLowerCase(),
+        publicKey,
         keyId: envelopeKeyId(publicKey),
       };
     }
@@ -83,18 +86,37 @@ export async function loadAuditSigningKey(
   return key;
 }
 
+/** The values a signed record states about an entry, in SPEC.md's order. */
+export interface AuditRecordValues {
+  id: string;
+  agent_id: string;
+  direction: string;
+  sender_id: string;
+  recipient_id: string;
+  timestamp: string;
+  message_hash: string;
+  attestation_level: string;
+  correlation_id: string | null;
+  event_type: string;
+  response_level: string;
+  policy_checks: Array<{
+    policy_id: string | null;
+    decision: string | null;
+    response_level: string | null;
+    severity: string | null;
+  }>;
+  archive_ref: string | null;
+  archive_sha256: string | null;
+  verifier_id: string;
+}
+
 /**
- * The signed record's exact text: SPEC.md's fields in SPEC.md's order.
- * `JSON.stringify` keeps insertion order, so the text is deterministic.
+ * What the Verifier states about an entry: the signed record's fields between
+ * `key_id` and `signed_at`. A capsule (audit-capsule.ts) states the same
+ * values, so the two can never disagree.
  */
-export function signedRecordText(
-  entry: SignableEntry,
-  keyId: string,
-  signedAt: Date,
-): string {
-  return JSON.stringify({
-    format: SIGNED_RECORD_FORMAT,
-    key_id: keyId,
+export function auditRecordValues(entry: SignableEntry): AuditRecordValues {
+  return {
     id: entry.id,
     agent_id: entry.agentId,
     direction: entry.direction,
@@ -117,24 +139,55 @@ export function signedRecordText(
       ? archiveDigestFor(entry.archiveRef)
       : null,
     verifier_id: entry.verifierId,
+  };
+}
+
+/**
+ * The signed record's exact text: SPEC.md's fields in SPEC.md's order.
+ * `JSON.stringify` keeps insertion order, so the text is deterministic.
+ */
+export function signedRecordText(
+  entry: SignableEntry,
+  keyId: string,
+  signedAt: Date,
+): string {
+  return signedRecordTextFor(auditRecordValues(entry), keyId, signedAt);
+}
+
+function signedRecordTextFor(
+  values: AuditRecordValues,
+  keyId: string,
+  signedAt: Date,
+): string {
+  return JSON.stringify({
+    format: SIGNED_RECORD_FORMAT,
+    key_id: keyId,
+    ...values,
     signed_at: signedAt.toISOString(),
   });
 }
 
 /**
- * Signs one entry: returns its signed record and its `verifier_signature`
- * (`ed25519:<key id>:<signature hex>`).
+ * Signs one entry: returns its signed record, its `verifier_signature`
+ * (`ed25519:<key id>:<signature hex>`), and the values signed, which a
+ * capsule states as they are.
  */
 export async function signAuditEntry(
   entry: SignableEntry,
   key: AuditSigningKey,
   signedAt: Date = new Date(),
-): Promise<{ signedRecord: string; verifierSignature: string }> {
-  const signedRecord = signedRecordText(entry, key.keyId, signedAt);
+): Promise<{
+  signedRecord: string;
+  verifierSignature: string;
+  values: AuditRecordValues;
+}> {
+  const values = auditRecordValues(entry);
+  const signedRecord = signedRecordTextFor(values, key.keyId, signedAt);
   const signature = await sign(signedRecord, key.privateKey);
   return {
     signedRecord,
     verifierSignature: `ed25519:${key.keyId}:${signature.toLowerCase()}`,
+    values,
   };
 }
 

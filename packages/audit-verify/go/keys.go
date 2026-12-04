@@ -29,34 +29,54 @@ func KeyID(publicKey []byte) string {
 	return hex.EncodeToString(sum[:])[:16]
 }
 
-// trustedKey is a Verifier key read from the locked bucket (SPEC.md step 2b).
+// trustedKey is a key read from the locked bucket (SPEC.md step 2b).
 type trustedKey struct {
 	publicKey ed25519.PublicKey
 	uploaded  time.Time
 }
 
-// readKeys reads the Verifier keys the manifest names and returns the trusted
-// ones by key id. It returns an error only when the keys listing cannot be
-// fetched or parsed; every other problem is a finding.
-func readKeys(ctx context.Context, client *http.Client, m *Manifest, findings *findingSet) (map[string]trustedKey, error) {
-	trusted := map[string]trustedKey{}
+// The kinds of key object.
+const (
+	kindVerifierKey      = "verifier-audit-key"
+	kindCLLCheckpointKey = "cll-checkpoint-key"
+	kindManagementKey    = "management-audit-key"
+)
+
+// trustedKeys are the keys a verification can rely on.
+type trustedKeys struct {
+	// verifier holds the trusted Verifier keys by key id.
+	verifier map[string]trustedKey
+	// cll is the CLL checkpoint key, when the manifest has CLL checkpoints
+	// and the key is trusted.
+	cll *trustedKey
+	// management is Management's audit key, when the manifest names it and
+	// it is trusted.
+	management *trustedKey
+}
+
+// readKeys reads the keys the manifest names (its Verifier keys, and its CLL
+// checkpoint key) and returns the trusted ones. It returns an error only when
+// the keys listing cannot be fetched or parsed; every other problem is a
+// finding.
+func readKeys(ctx context.Context, client *http.Client, m *Manifest, findings *findingSet) (trustedKeys, error) {
+	trusted := trustedKeys{verifier: map[string]trustedKey{}}
 	if m.Keys == nil {
 		return trusted, nil
 	}
 	resp, err := fetchLimited(ctx, client, m.Keys.Listing, maxListingBytes)
 	if err != nil {
-		return nil, fmt.Errorf("the keys listing could not be fetched: %w", err)
+		return trustedKeys{}, fmt.Errorf("the keys listing could not be fetched: %w", err)
 	}
 	if resp.status != http.StatusOK {
 		hint := ""
 		if resp.status == http.StatusForbidden {
 			hint = fmt.Sprintf(" (the export's links expire at %s; export again if they have expired)", m.URLsExpireAt)
 		}
-		return nil, fmt.Errorf("the keys listing returned HTTP %d%s", resp.status, hint)
+		return trustedKeys{}, fmt.Errorf("the keys listing returned HTTP %d%s", resp.status, hint)
 	}
 	listing, err := ParseListVersions(resp.body)
 	if err != nil {
-		return nil, fmt.Errorf("the keys listing: %w", err)
+		return trustedKeys{}, fmt.Errorf("the keys listing: %w", err)
 	}
 	if listing.IsTruncated {
 		findings.add(CodeListingIncomplete, "The keys listing was cut off, so some key objects were not seen.", nil, "")
@@ -91,58 +111,61 @@ func readKeys(ctx context.Context, client *http.Client, m *Manifest, findings *f
 		findings.add(CodeUnexpectedKey, fmt.Sprintf("The keys folder holds an object that is not a key: %s.", k), nil, "")
 	}
 
-	for _, k := range m.Keys.Objects {
-		invalid := func(why string) {
-			findings.addKey(CodeKeyInvalid, fmt.Sprintf("Verifier key %s cannot be trusted: %s.", k.KeyID, why), k.KeyID)
+	trust := func(k ManifestKey, kind, label string) *trustedKey {
+		invalid := func(why string) *trustedKey {
+			findings.addKey(CodeKeyInvalid, fmt.Sprintf("%s %s cannot be trusted: %s.", label, k.KeyID, why), k.KeyID)
+			return nil
 		}
 		s := byKey[KeysPrefix+k.KeyID+".json"]
 		switch {
 		case s == nil || len(s.versions) == 0:
-			invalid("it is not in the bucket")
-			continue
+			return invalid("it is not in the bucket")
 		case len(s.markers) > 0:
-			invalid("it has a delete marker on top of it")
-			continue
+			return invalid("it has a delete marker on top of it")
 		case len(s.versions) > 1:
-			invalid(fmt.Sprintf("it has %d versions, and a key is written once", len(s.versions)))
-			continue
+			return invalid(fmt.Sprintf("it has %d versions, and a key is written once", len(s.versions)))
 		}
 		version := s.versions[0]
 		uploaded, ok := parseTime(version.LastModified)
 		if !ok {
-			invalid("its upload time cannot be read")
-			continue
+			return invalid("its upload time cannot be read")
 		}
 		resp, err := fetchLimited(ctx, client, k.URL, maxObjectBytes)
 		if err != nil {
-			invalid(fmt.Sprintf("it could not be read (%s)", err.Error()))
-			continue
+			return invalid(fmt.Sprintf("it could not be read (%s)", err.Error()))
 		}
 		if resp.status != http.StatusOK {
-			invalid(fmt.Sprintf("it could not be read (HTTP %d)", resp.status))
-			continue
+			return invalid(fmt.Sprintf("it could not be read (HTTP %d)", resp.status))
 		}
 		if resp.header.Get("x-amz-version-id") != version.VersionID {
-			invalid("it was read as a version other than its original")
-			continue
+			return invalid("it was read as a version other than its original")
 		}
 		if _, ok := parseTime(resp.header.Get("x-amz-object-lock-retain-until-date")); resp.header.Get("x-amz-object-lock-mode") != "COMPLIANCE" || !ok {
-			invalid("it has no compliance lock")
-			continue
+			return invalid("it has no compliance lock")
 		}
-		publicKey, why := parseKeyObject(resp.body, k.KeyID)
+		publicKey, why := parseKeyObject(resp.body, k.KeyID, kind)
 		if publicKey == nil {
-			invalid(why)
-			continue
+			return invalid(why)
 		}
-		trusted[k.KeyID] = trustedKey{publicKey: publicKey, uploaded: uploaded}
+		return &trustedKey{publicKey: publicKey, uploaded: uploaded}
+	}
+	for _, k := range m.Keys.Objects {
+		if key := trust(k, kindVerifierKey, "Verifier key"); key != nil {
+			trusted.verifier[k.KeyID] = *key
+		}
+	}
+	if m.CLL != nil {
+		trusted.cll = trust(m.CLL.CheckpointKey, kindCLLCheckpointKey, "The CLL checkpoint key")
+	}
+	if m.ManagementKey != nil {
+		trusted.management = trust(*m.ManagementKey, kindManagementKey, "Management's audit key")
 	}
 	return trusted, nil
 }
 
-// parseKeyObject reads a key object, checking it names keyID and that keyID
-// is its public key's id.
-func parseKeyObject(body []byte, keyID string) (ed25519.PublicKey, string) {
+// parseKeyObject reads a key object of the given kind, checking it names keyID
+// and that keyID is its public key's id.
+func parseKeyObject(body []byte, keyID, kind string) (ed25519.PublicKey, string) {
 	if !utf8.Valid(body) {
 		return nil, "it is not a key object"
 	}
@@ -151,10 +174,12 @@ func parseKeyObject(body []byte, keyID string) (ed25519.PublicKey, string) {
 		return nil, "it is not a key object"
 	}
 	format, _ := fields["format"].(float64)
-	kind, _ := fields["kind"].(string)
 	algorithm, _ := fields["algorithm"].(string)
-	if format != Format || kind != "verifier-audit-key" || algorithm != "ed25519" {
+	if format != Format || algorithm != "ed25519" {
 		return nil, "it is not a format 1 Ed25519 key object"
+	}
+	if named, _ := fields["kind"].(string); named != kind {
+		return nil, fmt.Sprintf("it is a %q key, not a %s", named, kind)
 	}
 	named, _ := fields["key_id"].(string)
 	if named != keyID {

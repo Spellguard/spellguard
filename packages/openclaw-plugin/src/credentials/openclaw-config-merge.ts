@@ -119,7 +119,7 @@ function buildManagedAccount(
       // account defaults to `groupPolicy: 'allowlist'` and OpenClaw DROPS every
       // group-channel mention (`slack: drop channel … groupPolicy=allowlist`)
       // — the bot connects its socket but never replies. Verified end-to-end
-      // (bare VM 2026.4.22 + Lightsail): moving these onto the account flips the
+      // (bare VM 2026.4.22): moving these onto the account flips the
       // gateway to `slack: allow channel … → dispatch → reply`, with NO binding
       // / agents.list needed (dispatch routes to the default agent). They match
       // the known-good account shape in `packages/agents/openclaw/openclaw.json`
@@ -172,8 +172,7 @@ const OPENROUTER_API_BASE_URL = 'https://openrouter.ai/api/v1';
  * Apply an OpenRouter `models.providers.openrouter` entry plus a default
  * model selection at `agents.defaults.model.primary`.
  *
- * Schema confirmed against OpenClaw 2026.4.22 (Lightsail blueprint default)
- * and 2026.5.26 (latest npm). The minimum-required shape both versions
+ * Schema confirmed against OpenClaw 2026.4.22 and 2026.5.26 (latest npm). The minimum-required shape both versions
  * accept is `{ baseUrl, apiKey, api, models: [] }` — see task #230 audit
  * notes. v5 adds optional fields (contextWindow, params, etc.) which we
  * leave to the operator to set if desired.
@@ -274,7 +273,7 @@ function applyOpenrouterEntry(
   //
   // NOTE — no `_spellguardManaged: true` marker on this block. OpenClaw's
   // `models.providers.openrouter` config IS strict (additionalProperties:
-  // false) — verified live against 2026.4.22 on a Lightsail instance:
+  // false) — verified live against 2026.4.22 on a cloud VM:
   // adding the marker caused `[reload] config reload skipped (invalid
   // config): models.providers.openrouter: Unrecognized key:
   // "_spellguardManaged"` and the whole openclaw.json reload was aborted.
@@ -318,16 +317,14 @@ function applyOpenrouterEntry(
   }
   const model = defaults.model as Record<string, unknown>;
   // Always set the primary to the delivered openrouter model. This
-  // intentionally OVERWRITES whatever was there — including the
-  // Lightsail blueprint's `bedrock/global.anthropic.claude-sonnet-4-6`
-  // default, which is what REQ-012 was created to sidestep (the customer
-  // brought their own OpenRouter key precisely BECAUSE they don't want
-  // to onboard their AWS account for Bedrock IAM access). Verified live
-  // on a Lightsail instance 2026-05-28: leaving the blueprint's bedrock
-  // primary in place caused the agent to fail with
-  // "is not authorized to perform: sts:AssumeRole on resource:
-  // LightsailRoleFor-{instanceId}" — exactly the customer-onboarding
-  // gap the credential channel delivery is meant to fix.
+  // intentionally OVERWRITES whatever was there — including a preinstalled
+  // image's `bedrock/global.anthropic.claude-sonnet-4-6` default, which is
+  // what REQ-012 was created to sidestep (the customer brought their own
+  // OpenRouter key precisely BECAUSE they don't want to onboard their AWS
+  // account for Bedrock IAM access). Verified live 2026-05-28: leaving a
+  // bedrock primary in place caused the agent to fail with
+  // "is not authorized to perform: sts:AssumeRole" — exactly the
+  // customer-onboarding gap the credential channel delivery is meant to fix.
   //
   // Tradeoff: an operator who has explicitly configured a non-openrouter
   // primary in openclaw.json + ALSO delivers an OpenRouter credential
@@ -481,12 +478,12 @@ function applyProviderEntry(
   // channel's divergence-replay — and a partial is unusable in BOTH modes (http
   // needs signingSecret, socket needs appToken). If we touched channels.slack
   // for a partial — the account OR the top-level UX defaults below — openclaw.json
-  // would change and OpenClaw would restart (a full restart on Railway) for a
+  // would change and OpenClaw would restart (a full restart in a container) for a
   // config that still can't run. So skip the WHOLE slack apply until the
   // credential is usable: the first openclaw.json write is then the COMPLETING
   // delivery → exactly one restart. A partial re-delivery is likewise skipped, so
   // it never downgrades an already-complete account. Platform-agnostic — the gate
-  // only ever skips a write, never forces one (on Lightsail it just collapses the
+  // only ever skips a write, never forces one (on a VM it just collapses the
   // same two writes into one). Revokes are NOT gated (a revoke must always apply).
   if (
     provider === 'slack' &&

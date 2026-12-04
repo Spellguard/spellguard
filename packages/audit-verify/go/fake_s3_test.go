@@ -34,6 +34,8 @@ type fakeEntry struct {
 	LockMode     *string `json:"lock_mode"`
 	RetainUntil  *string `json:"retain_until"`
 	Body         string  `json:"body"`
+	// BodyHex is a binary object's bytes (a CLL checkpoint's), in hex.
+	BodyHex      *string `json:"body_hex"`
 	GetStatus    int     `json:"get_status"`
 	GetVersionID string  `json:"get_version_id"`
 	deleteMarker bool
@@ -77,6 +79,15 @@ func loadFakeS3(path string) (*fakeS3, error) {
 		}
 	}
 	return f, nil
+}
+
+// bytes is the object's body: BodyHex decoded, or Body.
+func (e *fakeEntry) bytes() string {
+	if e.BodyHex != nil {
+		b, _ := hex.DecodeString(*e.BodyHex)
+		return string(b)
+	}
+	return e.Body
 }
 
 var xmlEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;", "'", "&apos;")
@@ -132,9 +143,10 @@ func (f *fakeS3) list(req *http.Request, q url.Values) *http.Response {
 			fmt.Fprintf(&items, "<DeleteMarker>%s<Owner><ID>%s</ID></Owner></DeleteMarker>", head, strings.Repeat("0", 64))
 			continue
 		}
-		sum := md5.Sum([]byte(e.Body))
+		body := e.bytes()
+		sum := md5.Sum([]byte(body))
 		fmt.Fprintf(&items, "<Version>%s<ETag>&quot;%s&quot;</ETag><ChecksumAlgorithm>SHA256</ChecksumAlgorithm><ChecksumType>FULL_OBJECT</ChecksumType><Size>%d</Size><Owner><ID>%s</ID></Owner><StorageClass>STANDARD</StorageClass></Version>",
-			head, hex.EncodeToString(sum[:]), len(e.Body), strings.Repeat("0", 64))
+			head, hex.EncodeToString(sum[:]), len(body), strings.Repeat("0", 64))
 	}
 	next := ""
 	if truncated && len(page) > 0 {
@@ -176,5 +188,5 @@ func (f *fakeS3) get(req *http.Request, key string) *http.Response {
 	if e.RetainUntil != nil {
 		header.Set("x-amz-object-lock-retain-until-date", *e.RetainUntil)
 	}
-	return respond(req, http.StatusOK, header, e.Body)
+	return respond(req, http.StatusOK, header, e.bytes())
 }

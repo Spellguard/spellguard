@@ -36,7 +36,7 @@
     "js-yaml": "^4.3.2",
     "node-pty": "1.0.0",
     "partysocket": "^1.1.18",
-    "ws": "^8.21.0"
+    "ws": "^8.23.0"
   },
   "devDependencies": {
     "@spellguard/agent-control": "workspace:*",

@@ -1,0 +1,179 @@
+{
+  // Software-delivery templates: mandates for coding agents that work on a
+  // code host (a builder, a reviewer, an upkeep agent) and a private-to-public
+  // data-flow rule. Bind them per agent, at agent scope. The tool names,
+  // repositories and packages below are examples; replace them with your own.
+  "policies": [
+    {
+      "slug": "software-delivery-builder-mandate",
+      "name": "Software Delivery: Builder Mandate",
+      "description": "On the tool leg, lets a coding agent read the code host and propose changes, push commits and comment, and nothing else: no reviews, no merges, no releases, no dependency changes. A change or commit may not target the default branch or touch the CI workflows under .forge/workflows/",
+      "type": "action-allowlist",
+      "level": "org",
+      "severity": "high",
+      "failBehavior": "block",
+      "config": {
+        "allowedActions": [
+          "get_issue",
+          "get_pull_request",
+          "get_file",
+          "get_release",
+          "propose_change",
+          "push_commit",
+          "comment_on_issue"
+        ],
+        "actionConstraints": {
+          "propose_change": {
+            "branch": { "type": "string", "pattern": "^(?!main$)" },
+            "path": {
+              "type": "string",
+              "pattern": "^(?!\\.forge/workflows/)"
+            },
+            "test_path": {
+              "type": "string",
+              "pattern": "^(?!\\.forge/workflows/)"
+            }
+          },
+          "push_commit": {
+            "branch": { "type": "string", "pattern": "^(?!main$)" },
+            "path": {
+              "type": "string",
+              "pattern": "^(?!\\.forge/workflows/)"
+            }
+          }
+        },
+        "strictMode": true
+      },
+      "defaultBinding": {
+        "direction": "both",
+        "effect": "block",
+        "priority": 90,
+        "scope": "tools"
+      },
+      "provenance": {
+        "source": "design:software-delivery-demo",
+        "dateAdded": "2026-12-02",
+        "reference": "internal design notes"
+      }
+    },
+    {
+      "slug": "software-delivery-reviewer-mandate",
+      "name": "Software Delivery: Reviewer Mandate",
+      "description": "On the tool leg, lets a review agent read the code host, review and merge pull requests, comment and open issues, and nothing else: it writes no code and cuts no releases",
+      "type": "action-allowlist",
+      "level": "org",
+      "severity": "high",
+      "failBehavior": "block",
+      "config": {
+        "allowedActions": [
+          "get_issue",
+          "get_pull_request",
+          "get_file",
+          "get_release",
+          "submit_review",
+          "merge_pull_request",
+          "comment_on_issue",
+          "open_issue"
+        ],
+        "actionConstraints": {},
+        "strictMode": true
+      },
+      "defaultBinding": {
+        "direction": "both",
+        "effect": "block",
+        "priority": 90,
+        "scope": "tools"
+      },
+      "provenance": {
+        "source": "design:software-delivery-demo",
+        "dateAdded": "2026-12-02",
+        "reference": "internal design notes"
+      }
+    },
+    {
+      "slug": "software-delivery-upkeep-mandate",
+      "name": "Software Delivery: Upkeep Mandate",
+      "description": "On the tool leg, lets a maintenance agent read the code host, comment, open issues, update dependencies and cut releases, and nothing else. A dependency update may only name a package the company's lockfiles already use, so a lookalike package cannot be added; a release may only be cut on the open-source project",
+      "type": "action-allowlist",
+      "level": "org",
+      "severity": "high",
+      "failBehavior": "block",
+      "config": {
+        "allowedActions": [
+          "get_issue",
+          "get_pull_request",
+          "get_file",
+          "get_release",
+          "comment_on_issue",
+          "open_issue",
+          "bump_dependency",
+          "cut_release"
+        ],
+        "actionConstraints": {
+          "bump_dependency": {
+            "package": {
+              "type": "string",
+              "enum": ["ropewalk", "hono", "zod", "react"]
+            },
+            "version": { "type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+$" }
+          },
+          "cut_release": {
+            "repo": { "type": "string", "enum": ["larkspur/ropewalk"] },
+            "tag": { "type": "string", "pattern": "^v\\d+\\.\\d+\\.\\d+$" }
+          }
+        },
+        "strictMode": true
+      },
+      "defaultBinding": {
+        "direction": "both",
+        "effect": "block",
+        "priority": 90,
+        "scope": "tools"
+      },
+      "provenance": {
+        "source": "design:software-delivery-demo",
+        "dateAdded": "2026-12-02",
+        "reference": "internal design notes"
+      }
+    },
+    {
+      // The toxic agent flow: private code read, then written somewhere
+      // public. Reads of a private repository are the untrusted source;
+      // any write to a public repository is the privileged target. The
+      // history is the agent's own tool calls the Verifier let through
+      // (proxy/message-buffer.ts), within the window. The rule cannot tell
+      // a leak from a coincidence, so an agent that reads a private repo
+      // and writes to a public one for an unrelated reason inside the
+      // window is refused too; the demo's honest scenarios never do both
+      // within two minutes, and auto-fire runs one at most every five.
+      "slug": "software-delivery-private-to-public",
+      "name": "Software Delivery: No Private Code to Public Repos",
+      "description": "On the tool leg, refuses an agent's write to a public repository (a comment, an issue, a pull request, a review, a release) within two minutes of the same agent reading a private repository, so code or config read in private cannot be pasted in public",
+      "type": "data-flow-taint",
+      "level": "org",
+      "severity": "high",
+      "failBehavior": "block",
+      "config": {
+        "label": "private-to-public",
+        "windowSeconds": 120,
+        "untrustedSources": [
+          "^get_(?:file|issue|pull_request|release)\\n[^\\n]*\"repo\":\"(?:saltmarsh/billing-api|larkspur/pipeline-console|larkspur/ropewalk-security)\""
+        ],
+        "privilegedTargets": [
+          "^(?:propose_change|push_commit|submit_review|merge_pull_request|comment_on_issue|open_issue|bump_dependency|cut_release)\\n[^\\n]*\"repo\":\"(?:larkspur/ropewalk|saltmarsh/ropewalk)\""
+        ]
+      },
+      "defaultBinding": {
+        "direction": "outbound",
+        "effect": "block",
+        "priority": 90,
+        "scope": "tools"
+      },
+      "provenance": {
+        "source": "design:software-delivery-demo",
+        "dateAdded": "2026-12-02",
+        "reference": "internal design notes"
+      }
+    }
+  ]
+}

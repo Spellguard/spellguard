@@ -10,6 +10,11 @@ speak the same agent-control protocol.
 ## Prerequisites
 
 - Claude Code (current version — uses the `/plugin` marketplace flow).
+- Claude Code model authentication on the machine or in the container where
+  Claude Code runs. Run `claude auth login`, or set `ANTHROPIC_API_KEY` for
+  headless use. If you use a Claude subscription, run `claude setup-token` on
+  a machine with a browser and set `CLAUDE_CODE_OAUTH_TOKEN` in the agent's
+  environment. [Claude Code authentication](https://code.claude.com/docs/en/authentication)
 - `git` ≥ 2.31. GitHub remotes transport over **HTTPS**; an SSH remote is
   rewritten to HTTPS automatically for the agent session, and only an
   unrewritable one (host alias / force-SSH rule) is refused — see

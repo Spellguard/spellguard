@@ -1,0 +1,38 @@
+{
+  "now": "2026-11-10T05:17:04.000Z",
+  "allowed_buckets": ["spellguard-audit-checkpoints-test"],
+  "ok": false,
+  "counts": {
+    "ok": 9,
+    "pending": 2,
+    "deleted": 2,
+    "missing": 0,
+    "tampered": 1
+  },
+  "signatures": {
+    "valid": 8,
+    "unsigned": 4,
+    "unverified": 0,
+    "invalid": 0
+  },
+  "capsules": {
+    "valid": 8,
+    "none": 3,
+    "unverified": 0,
+    "invalid": 1
+  },
+  "cll": {
+    "count": 3,
+    "last_seq": 5
+  },
+  "codes": ["capsule_field_mismatch"],
+  "capsule_diffs": {
+    "00000000-0000-4000-8000-000000001006": [
+      {
+        "field": "metadata.approval_statement",
+        "now": null,
+        "was": "sha256 433e081f2f27de97b225727a83faeaa92365930faac7b203d55e891d59b2a475"
+      }
+    ]
+  }
+}

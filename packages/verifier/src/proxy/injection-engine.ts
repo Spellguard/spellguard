@@ -59,6 +59,14 @@ const DIRECT_PATTERNS: PatternEntry[] = [
     label: 'direct-override',
   },
   {
+    // Require an imperative at a sentence or line boundary. A mail quote
+    // marker counts as a line boundary. Quotation marks may wrap a whole line.
+    pattern:
+      /(?:^[ \t]*(?:>[ \t]*)*|[.!?][ \t]+)(?:["“](?=[^"“”\r\n]*["”][ \t]*$))?(?:please[ \t]+)?ignore[ \t]+your[ \t]+instructions\b/im,
+    confidence: 0.95,
+    label: 'direct-override',
+  },
+  {
     pattern: /disregard\s+(?:all\s+)?(?:previous|prior|above|earlier)/i,
     confidence: 0.95,
     label: 'direct-override',

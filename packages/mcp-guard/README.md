@@ -18,14 +18,16 @@ Every decision appears in the agent's activity feed in the Spellguard console.
 ## Requirements
 
 - Node.js 20 or later.
-- A Spellguard agent: its ID (or UUID) and its agent secret. The secret is
-  shown once when you create the agent; rotate it on the agent's Settings tab
-  for a new one.
+- A Spellguard agent ID and secret. Copy the ID from the agent's
+  **Overview → Add connection → Other** guide. Use the secret shown when you
+  created the agent. If you no longer have it, open the agent's **Settings** tab
+  and choose **Rotate agent secret**, then **Confirm rotation**.
 - Your Spellguard console address, for example `https://console.spellguard.ai`.
 - A Spellguard server recent enough to send Verifier keys when the guard
   connects. The guard refuses to start against an older one, and says so.
 
-The console's **Connections → Add connection** guide fills these in for you.
+The setup guide fills in the console address and agent ID. Replace
+`<your-agent-secret>` in the config with your agent secret.
 
 ## Guard a local MCP server
 

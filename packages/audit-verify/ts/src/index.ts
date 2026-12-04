@@ -4,9 +4,28 @@
  * Lock. The format and every check are described in ../../SPEC.md; this file
  * follows it section by section.
  *
- * Runs unchanged in a browser and in Node 20+: it uses only the global
- * `fetch`, `crypto.subtle` and `TextEncoder`/`TextDecoder`.
+ * Runs unchanged in a browser and in Node 22+: it uses the global `fetch`,
+ * `crypto.subtle` and `TextEncoder`/`TextDecoder`, and Action State Group's
+ * reference libraries for the open Evidence Layer formats it checks (Agent
+ * Action Capsules, ./capsule.ts; CLL checkpoints, ./cll.ts).
  */
+
+import {
+  AUDIT_RECORD_MEMBER,
+  type CapsuleCheck,
+  capsuleSigner,
+  checkCapsule,
+} from './capsule';
+import {
+  type CllCheckpoint,
+  LeafMmr,
+  cllLogIdPrefix,
+  cllPrefix,
+  readCllCheckpoint,
+} from './cll';
+
+export { AUDIT_RECORD_MEMBER } from './capsule';
+export { cllLogIdPrefix, cllPrefix } from './cll';
 
 export const FORMAT = 1;
 export const PRODUCTION_BUCKET = 'spellguard-audit-checkpoints-production';
@@ -61,6 +80,23 @@ export interface Manifest {
   keys?: ManifestKeys;
   /** Links to archived message objects, for replaying a session. */
   archives?: ManifestArchive[];
+  /** The stream's CLL checkpoints; absent before it has any. */
+  cll?: ManifestCll;
+  /**
+   * Management's audit key, which signs human approval capsules; read through
+   * the keys listing. Absent before it is published.
+   */
+  management_key?: ManifestKey;
+}
+
+export interface ManifestCll {
+  log_id: string;
+  prefix: string;
+  /** Presigned ListObjectVersions URLs for `prefix`, paged like `listing`. */
+  listing: string[];
+  checkpoints: Array<{ seq: number; url: string }>;
+  /** The CLL checkpoint key, read through the keys listing. */
+  checkpoint_key: ManifestKey;
 }
 
 export interface ManifestArchive {
@@ -86,6 +122,10 @@ export interface ExportedRecord {
   checkpointed_record?: string;
   /** The exact text the Verifier signed, for signed records. */
   signed_record?: string;
+  /** The record as an Agent Action Capsule, exact text. */
+  capsule?: string;
+  /** The capsule's Producer Envelope, lowercase hex. */
+  capsule_envelope?: string;
 }
 
 export interface Bundle {
@@ -144,9 +184,19 @@ export type FindingCode =
   | 'signature_key_unknown'
   | 'signature_predates_key'
   | 'archive_unavailable'
-  | 'archive_changed';
+  | 'archive_changed'
+  | 'capsule_invalid'
+  | 'capsule_signature_invalid'
+  | 'capsule_key_unknown'
+  | 'capsule_field_mismatch'
+  | 'capsule_predates_key'
+  | 'cll_checkpoint_missing'
+  | 'cll_checkpoint_invalid'
+  | 'cll_root_mismatch'
+  | 'cll_pending';
 
 export type SignatureState = 'valid' | 'unsigned' | 'unverified' | 'invalid';
+export type CapsuleState = 'valid' | 'none' | 'unverified' | 'invalid';
 
 export type Severity = 'fail' | 'warning' | 'info';
 export type RecordStatus =
@@ -187,7 +237,22 @@ export interface RecordResult {
   signed_by?: string;
   /** Signed fields whose value differs: `now` the record's, `was` the signed. */
   signed_diff?: FieldDiff[];
+  /** Absent for deleted, missing and invalid records. */
+  capsule?: CapsuleState;
+  capsule_id?: string;
+  /** Stated values that differ: `now` the record's, `was` the capsule's. */
+  capsule_diff?: FieldDiff[];
   codes: FindingCode[];
+}
+
+export interface CllReport {
+  log_id: string;
+  /** CLL checkpoints read. */
+  count: number;
+  /** The highest CLL seq read, and that checkpoint's MMR size and root. */
+  last_seq: number | null;
+  mmr_size: string | null;
+  root: string | null;
 }
 
 export interface Report {
@@ -207,6 +272,9 @@ export interface Report {
   };
   counts: Record<RecordStatus, number>;
   signatures: Record<SignatureState, number>;
+  capsules: Record<CapsuleState, number>;
+  /** Null when the export has no CLL checkpoints. */
+  cll: CllReport | null;
   records: RecordResult[];
   findings: Finding[];
 }
@@ -226,9 +294,12 @@ const WARNINGS: ReadonlySet<FindingCode> = new Set<FindingCode>([
   'signature_key_unknown',
   'signature_predates_key',
   'archive_unavailable',
+  'capsule_key_unknown',
+  'capsule_predates_key',
 ]);
 const INFOS: ReadonlySet<FindingCode> = new Set<FindingCode>([
   'checkpoints_beyond_export',
+  'cll_pending',
 ]);
 /** Findings about a checkpoint object itself; such an object is never saved. */
 const CHECKPOINT_PROBLEMS: ReadonlySet<FindingCode> = new Set<FindingCode>([
@@ -258,8 +329,12 @@ export function seqName(seq: number): string {
   return String(seq).padStart(12, '0');
 }
 
-export function checkpointKey(prefix: string, seq: number): string {
-  return `${prefix}${seqName(seq)}.json`;
+export function checkpointKey(
+  prefix: string,
+  seq: number,
+  extension = '.json',
+): string {
+  return `${prefix}${seqName(seq)}${extension}`;
 }
 
 /** The key the audit checker expects for a stream. */
@@ -366,6 +441,11 @@ export function parseRecordsJsonl(text: string): ExportedRecord[] {
       !(
         value.signed_record === undefined ||
         typeof value.signed_record === 'string'
+      ) ||
+      !(value.capsule === undefined || typeof value.capsule === 'string') ||
+      !(
+        value.capsule_envelope === undefined ||
+        typeof value.capsule_envelope === 'string'
       )
     ) {
       throw new Error(
@@ -382,6 +462,10 @@ export function parseRecordsJsonl(text: string): ExportedRecord[] {
     }
     if (typeof value.signed_record === 'string') {
       record.signed_record = value.signed_record;
+    }
+    if (typeof value.capsule === 'string') record.capsule = value.capsule;
+    if (typeof value.capsule_envelope === 'string') {
+      record.capsule_envelope = value.capsule_envelope;
     }
     out.push(record);
   });
@@ -458,6 +542,48 @@ export function validateManifest(
       const id = (entry as { key_id: string }).key_id;
       if (keys.has(id)) bad(`key ${id} is listed twice`);
       keys.add(id);
+    }
+  }
+  if (m.cll !== undefined) {
+    const c = m.cll;
+    if (
+      !isObject(c) ||
+      typeof c.log_id !== 'string' ||
+      typeof c.prefix !== 'string' ||
+      !Array.isArray(c.listing) ||
+      c.listing.length === 0 ||
+      !c.listing.every((u) => typeof u === 'string') ||
+      !Array.isArray(c.checkpoints) ||
+      !isObject(c.checkpoint_key) ||
+      typeof c.checkpoint_key.key_id !== 'string' ||
+      typeof c.checkpoint_key.url !== 'string'
+    ) {
+      bad('the CLL checkpoints are malformed');
+    }
+    const cllSeqs = new Set<number>();
+    for (const entry of (c as { checkpoints: unknown[] }).checkpoints) {
+      if (
+        !isObject(entry) ||
+        !isPositiveInt(entry.seq) ||
+        typeof entry.url !== 'string'
+      ) {
+        bad('a CLL checkpoint entry is malformed');
+      }
+      const seq = (entry as { seq: number }).seq;
+      if (cllSeqs.has(seq)) bad(`CLL checkpoint ${seq} is listed twice`);
+      cllSeqs.add(seq);
+    }
+  }
+  if (m.management_key !== undefined) {
+    const k = m.management_key;
+    if (
+      !isObject(k) ||
+      typeof k.key_id !== 'string' ||
+      k.key_id === '' ||
+      typeof k.url !== 'string' ||
+      k.url === ''
+    ) {
+      bad("Management's key is malformed");
     }
   }
 }
@@ -618,6 +744,7 @@ export function checkListingUrl(
   raw: string,
   page: number,
   manifest: Pick<Manifest, 'bucket' | 'region' | 'prefix'>,
+  extension = '.json',
 ): string | null {
   const base = checkHost(raw, manifest);
   if (typeof base === 'string') return base;
@@ -634,7 +761,9 @@ export function checkListingUrl(
   }
   const markers = params.getAll('key-marker');
   const expected =
-    page === 0 ? null : checkpointKey(manifest.prefix, page * LIST_PAGE_SEQS);
+    page === 0
+      ? null
+      : checkpointKey(manifest.prefix, page * LIST_PAGE_SEQS, extension);
   if (
     expected === null
       ? markers.length !== 0
@@ -649,10 +778,11 @@ export function checkObjectUrl(
   raw: string,
   seq: number,
   manifest: Pick<Manifest, 'bucket' | 'region' | 'prefix'>,
+  extension = '.json',
 ): string | null {
   const base = checkHost(raw, manifest);
   if (typeof base === 'string') return base;
-  const expected = checkpointKey(manifest.prefix, seq);
+  const expected = checkpointKey(manifest.prefix, seq, extension);
   let key: string;
   try {
     key = base.pathname.slice(1).split('/').map(decodeURIComponent).join('/');
@@ -1053,6 +1183,8 @@ function emptyReport(manifest: Manifest): Report {
     },
     counts: { ok: 0, pending: 0, deleted: 0, missing: 0, tampered: 0 },
     signatures: { valid: 0, unsigned: 0, unverified: 0, invalid: 0 },
+    capsules: { valid: 0, none: 0, unverified: 0, invalid: 0 },
+    cll: null,
     records: [],
     findings: [],
   };
@@ -1064,6 +1196,7 @@ function finish(report: Report, findings: Findings): Report {
   for (const r of report.records) {
     report.counts[r.status] += 1;
     if (r.signature) report.signatures[r.signature] += 1;
+    if (r.capsule) report.capsules[r.capsule] += 1;
   }
   return report;
 }
@@ -1124,20 +1257,42 @@ export async function keyId(publicKey: Uint8Array): Promise<string> {
 
 interface TrustedKey {
   publicKey: CryptoKey;
+  /** The 32-byte public key itself. */
+  raw: Uint8Array;
   uploadedMs: number;
 }
 
+type KeyKind =
+  | 'verifier-audit-key'
+  | 'cll-checkpoint-key'
+  | 'management-audit-key';
+
+interface TrustedKeys {
+  /** Trusted Verifier keys by key id. */
+  verifier: Map<string, TrustedKey>;
+  /** The CLL checkpoint key, when the manifest has CLL checkpoints and it is trusted. */
+  cll: TrustedKey | null;
+  /** Management's audit key, when the manifest names it and it is trusted. */
+  management: TrustedKey | null;
+}
+
 /**
- * Reads the Verifier keys the manifest names and returns the trusted ones by
- * key id. Throws only when the keys listing cannot be fetched or parsed.
+ * Reads the keys the manifest names (its Verifier keys, and its CLL
+ * checkpoint key) and returns the trusted ones. Throws only when the keys
+ * listing cannot be fetched or parsed.
  */
 async function readKeys(
   fetchImpl: typeof fetch,
   m: Manifest,
   findings: Findings,
-): Promise<Map<string, TrustedKey>> {
+): Promise<TrustedKeys> {
   const trusted = new Map<string, TrustedKey>();
-  if (!m.keys) return trusted;
+  const result: TrustedKeys = {
+    verifier: trusted,
+    cll: null,
+    management: null,
+  };
+  if (!m.keys) return result;
   let fetched: Fetched;
   try {
     fetched = await fetchLimited(fetchImpl, m.keys.listing, MAX_LISTING_BYTES);
@@ -1196,73 +1351,88 @@ async function readKeys(
     );
   }
 
-  for (const k of m.keys.objects) {
-    const invalid = (why: string) =>
+  const trust = async (
+    k: ManifestKey,
+    kind: KeyKind,
+    label: string,
+  ): Promise<TrustedKey | null> => {
+    const invalid = (why: string) => {
       findings.addKey(
         'key_invalid',
-        `Verifier key ${k.key_id} cannot be trusted: ${why}.`,
+        `${label} ${k.key_id} cannot be trusted: ${why}.`,
         k.key_id,
       );
+      return null;
+    };
     const slot = byKey.get(`${KEYS_PREFIX}${k.key_id}.json`);
     if (!slot || slot.versions.length === 0) {
-      invalid('it is not in the bucket');
-      continue;
+      return invalid('it is not in the bucket');
     }
     if (slot.markers.length > 0) {
-      invalid('it has a delete marker on top of it');
-      continue;
+      return invalid('it has a delete marker on top of it');
     }
     if (slot.versions.length > 1) {
-      invalid(
+      return invalid(
         `it has ${slot.versions.length} versions, and a key is written once`,
       );
-      continue;
     }
     const version = slot.versions[0];
     const uploadedMs = parseTime(version.lastModified);
     if (uploadedMs === null) {
-      invalid('its upload time cannot be read');
-      continue;
+      return invalid('its upload time cannot be read');
     }
     let got: Fetched;
     try {
       got = await fetchLimited(fetchImpl, k.url, MAX_OBJECT_BYTES);
     } catch (error) {
-      invalid(
+      return invalid(
         `it could not be read (${error instanceof Error ? error.message : String(error)})`,
       );
-      continue;
     }
     if (got.status !== 200) {
-      invalid(`it could not be read (HTTP ${got.status})`);
-      continue;
+      return invalid(`it could not be read (HTTP ${got.status})`);
     }
     if (got.headers.get('x-amz-version-id') !== version.versionId) {
-      invalid('it was read as a version other than its original');
-      continue;
+      return invalid('it was read as a version other than its original');
     }
     if (
       got.headers.get('x-amz-object-lock-mode') !== 'COMPLIANCE' ||
       parseTime(got.headers.get('x-amz-object-lock-retain-until-date')) === null
     ) {
-      invalid('it has no compliance lock');
-      continue;
+      return invalid('it has no compliance lock');
     }
-    const publicKey = await parseKeyObject(got.bytes, k.key_id);
-    if (typeof publicKey === 'string') {
-      invalid(publicKey);
-      continue;
-    }
-    trusted.set(k.key_id, { publicKey, uploadedMs });
+    const parsed = await parseKeyObject(got.bytes, k.key_id, kind);
+    if (typeof parsed === 'string') return invalid(parsed);
+    return { ...parsed, uploadedMs };
+  };
+
+  for (const k of m.keys.objects) {
+    const key = await trust(k, 'verifier-audit-key', 'Verifier key');
+    if (key) trusted.set(k.key_id, key);
   }
-  return trusted;
+  if (m.cll) {
+    result.cll = await trust(
+      m.cll.checkpoint_key,
+      'cll-checkpoint-key',
+      'The CLL checkpoint key',
+    );
+  }
+  if (m.management_key) {
+    result.management = await trust(
+      m.management_key,
+      'management-audit-key',
+      "Management's audit key",
+    );
+  }
+  return result;
 }
 
 /** Reads a key object; a string says why it is not one for `name`. */
 async function parseKeyObject(
   bytes: Uint8Array,
   name: string,
-): Promise<CryptoKey | string> {
+  kind: KeyKind,
+): Promise<{ publicKey: CryptoKey; raw: Uint8Array } | string> {
   let fields: unknown;
   try {
     fields = JSON.parse(
@@ -1272,12 +1442,11 @@ async function parseKeyObject(
     return 'it is not a key object';
   }
   if (!isObject(fields)) return 'it is not a key object';
-  if (
-    fields.format !== FORMAT ||
-    fields.kind !== 'verifier-audit-key' ||
-    fields.algorithm !== 'ed25519'
-  ) {
+  if (fields.format !== FORMAT || fields.algorithm !== 'ed25519') {
     return 'it is not a format 1 Ed25519 key object';
+  }
+  if (fields.kind !== kind) {
+    return `it is a ${JSON.stringify(typeof fields.kind === 'string' ? fields.kind : '')} key, not a ${kind}`;
   }
   if (fields.key_id !== name) {
     return `it names key ${JSON.stringify(typeof fields.key_id === 'string' ? fields.key_id : '')}`;
@@ -1290,13 +1459,14 @@ async function parseKeyObject(
     return 'its public key does not match its key id';
   }
   try {
-    return await crypto.subtle.importKey(
+    const publicKey = await crypto.subtle.importKey(
       'raw',
       raw as BufferSource,
       { name: 'Ed25519' },
       false,
       ['verify'],
     );
+    return { publicKey, raw };
   } catch {
     return 'its public key is not an Ed25519 key';
   }
@@ -1576,6 +1746,502 @@ async function checkSignature(
   return { state: 'valid', keyId: id };
 }
 
+// ── Agent Action Capsules (SPEC "Agent Action Capsules", step 5) ────────────
+
+interface CapsuleOutcome {
+  state: CapsuleState;
+  capsuleId?: string;
+  code?: FindingCode;
+  message?: string;
+  diff?: FieldDiff[];
+}
+
+function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  return a.length === b.length && a.every((byte, i) => byte === b[i]);
+}
+
+/** Each stated value that differs from the record's, in order. */
+function compareCapsule(
+  record: Record<string, unknown>,
+  capsule: Record<string, unknown>,
+): FieldDiff[] {
+  const value = (o: Record<string, unknown>, name: string) =>
+    Object.hasOwn(o, name) ? o[name] : null;
+  const diff: FieldDiff[] = [];
+  for (const [member, field] of [
+    ['action_id', 'id'],
+    ['operator', 'organization_id'],
+    ['developer', 'agent_id'],
+  ] as const) {
+    if (
+      typeof record[field] !== 'string' ||
+      record[field] !== capsule[member]
+    ) {
+      diff.push({
+        field: member,
+        now: value(record, field),
+        was: capsule[member],
+      });
+    }
+  }
+  const at = parseTime(capsule.timestamp);
+  const recordAt = parseTime(record.timestamp);
+  if (at === null || recordAt === null || at !== recordAt) {
+    diff.push({
+      field: 'timestamp',
+      now: value(record, 'timestamp'),
+      was: capsule.timestamp,
+    });
+  }
+  const stated = capsule[AUDIT_RECORD_MEMBER] as Record<string, unknown>;
+  for (const d of compareSigned(record, stated)) {
+    if (!diff.some((x) => x.field === d.field)) diff.push(d);
+  }
+  return diff;
+}
+
+/** Describes a capsule diff the way the reports print it. */
+export function describeCapsuleDiff(diff: FieldDiff[]): string {
+  return diff
+    .map(
+      (d) =>
+        `${d.field} is ${compactJson(d.now)}, was stated as ${compactJson(d.was)}`,
+    )
+    .join('; ');
+}
+
+/** The approval statement a human approval record holds, if any. */
+function approvalStatement(record: Record<string, unknown>): string | null {
+  let metadata = record.metadata;
+  if (typeof metadata === 'string') {
+    try {
+      metadata = JSON.parse(metadata);
+    } catch {
+      return null;
+    }
+  }
+  if (!isObject(metadata)) return null;
+  const text = metadata.approval_statement;
+  return typeof text === 'string' ? text : null;
+}
+
+/** Applies SPEC.md's capsule table to one exported record. */
+async function checkRecordCapsule(
+  record: Record<string, unknown>,
+  line: ExportedRecord,
+  keys: TrustedKeys,
+): Promise<CapsuleOutcome> {
+  if (line.capsule === undefined) return { state: 'none' };
+  const checked: CapsuleCheck = await checkCapsule(
+    line.capsule,
+    line.capsule_envelope,
+  );
+  if (!checked.ok) {
+    return {
+      state: 'invalid',
+      capsuleId: checked.capsuleId,
+      code: checked.code,
+      message: checked.message,
+    };
+  }
+  // A person's decision is Management's to state, and every other capsule a
+  // Verifier's: each is checked only against its own signer's keys.
+  const signer = capsuleSigner(checked.capsule);
+  const id = await keyId(checked.publicKey);
+  const key =
+    signer === 'management' ? keys.management : (keys.verifier.get(id) ?? null);
+  const label =
+    signer === 'management' ? "Management's audit key" : 'Verifier key';
+  if (!key || !sameBytes(key.raw, checked.publicKey)) {
+    return {
+      state: 'unverified',
+      capsuleId: checked.capsuleId,
+      code: 'capsule_key_unknown',
+      message:
+        signer === 'management'
+          ? `The capsule states a person's decision, and its envelope is signed with key ${id}, which the export does not hold as Management's trusted audit key, so its values were not compared.`
+          : `The capsule's envelope is signed with key ${id}, which the export does not hold as a trusted Verifier key, so its values were not compared.`,
+    };
+  }
+  const diff = compareCapsule(record, checked.capsule);
+  if (signer === 'management') {
+    // The record names the person in its approval statement, and the capsule
+    // commits to it through message_hash: the statement must still hash to it.
+    // Management always writes the statement: one that is gone no longer
+    // names the person the capsule committed to.
+    const text = approvalStatement(record);
+    const digest = text === null ? null : await sha256Hex(text);
+    const stated = (
+      checked.capsule[AUDIT_RECORD_MEMBER] as Record<string, unknown>
+    ).message_hash;
+    if (
+      digest === null ||
+      typeof stated !== 'string' ||
+      digest !== stated.toLowerCase()
+    ) {
+      diff.push({
+        field: 'metadata.approval_statement',
+        now: digest === null ? null : `sha256 ${digest}`,
+        was: `sha256 ${String(stated)}`,
+      });
+    }
+  }
+  if (diff.length > 0) {
+    return {
+      state: 'invalid',
+      capsuleId: checked.capsuleId,
+      code: 'capsule_field_mismatch',
+      message: `Changed after ${signer === 'management' ? 'Management' : 'the Verifier'} stated it as a capsule: ${describeCapsuleDiff(diff)}.`,
+      diff,
+    };
+  }
+  const at = parseTime(checked.capsule.timestamp);
+  if (at === null || at < key.uploadedMs) {
+    return {
+      state: 'unverified',
+      capsuleId: checked.capsuleId,
+      code: 'capsule_predates_key',
+      message: `The capsule is signed with ${label} ${id}, published ${new Date(key.uploadedMs).toISOString()}, after the capsule's time ${String(checked.capsule.timestamp)}, so the key cannot vouch for it.`,
+    };
+  }
+  return { state: 'valid', capsuleId: checked.capsuleId };
+}
+
+// ── CLL checkpoints (SPEC "CLL checkpoints", step 3b) ───────────────────────
+
+const CLL_FILE = /^(\d{12})\.cbor$/;
+const CLL_SEGMENT = /^(\d{12})$/;
+
+/** A CLL checkpoint, with the first records seq of its segment. */
+type CllSegmentCheckpoint = CllCheckpoint & { segment: number };
+
+async function checkCllCheckpoints(
+  fetchImpl: typeof fetch,
+  c: ManifestCll,
+  key: TrustedKey | null,
+  read: Map<number, ReadCheckpoint>,
+  maxManifest: number,
+  findings: Findings,
+  concurrency: number,
+): Promise<CllReport> {
+  const report: CllReport = {
+    log_id: c.log_id,
+    count: 0,
+    last_seq: null,
+    mmr_size: null,
+    root: null,
+  };
+  const invalid = (message: string, seq: number | null = null) =>
+    findings.add('cll_checkpoint_invalid', message, seq);
+
+  // List the CLL prefix, as the stream is listed.
+  const entries = new Map<string, ListingEntry>();
+  const pages: ListingPage[] = [];
+  for (let page = 0; page < c.listing.length; page++) {
+    let fetched: Fetched;
+    try {
+      fetched = await fetchLimited(
+        fetchImpl,
+        c.listing[page],
+        MAX_LISTING_BYTES,
+      );
+    } catch (error) {
+      throw new Error(
+        `CLL listing page ${page + 1} could not be fetched: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+    if (fetched.status !== 200) {
+      throw new Error(
+        `CLL listing page ${page + 1} returned HTTP ${fetched.status}`,
+      );
+    }
+    const listing = parseListVersions(new TextDecoder().decode(fetched.bytes));
+    pages.push(listing);
+    for (const entry of listing.entries) {
+      entries.set(
+        `${entry.deleteMarker ? 'D' : 'V'}|${entry.key}|${entry.versionId}`,
+        entry,
+      );
+    }
+  }
+  pages.forEach((listing, page) => {
+    if (!listing.isTruncated) return;
+    const last = page === pages.length - 1;
+    const nextStart = last
+      ? null
+      : checkpointKey(c.prefix, (page + 1) * LIST_PAGE_SEQS, '.cbor');
+    if (
+      last ||
+      listing.nextKeyMarker === null ||
+      !(listing.nextKeyMarker > (nextStart as string))
+    ) {
+      invalid(
+        `CLL listing page ${page + 1} was cut off, so some CLL checkpoints were not seen.`,
+      );
+    }
+  });
+  const byKey = new Map<
+    string,
+    { versions: ListingEntry[]; markers: ListingEntry[] }
+  >();
+  for (const entry of entries.values()) {
+    let slot = byKey.get(entry.key);
+    if (!slot) {
+      slot = { versions: [], markers: [] };
+      byKey.set(entry.key, slot);
+    }
+    (entry.deleteMarker ? slot.markers : slot.versions).push(entry);
+  }
+  const listed = new Map<number, Listed>();
+  for (const [objectKey, slot] of [...byKey.entries()].sort(([a], [b]) =>
+    a < b ? -1 : a > b ? 1 : 0,
+  )) {
+    const name = objectKey.startsWith(c.prefix)
+      ? CLL_FILE.exec(objectKey.slice(c.prefix.length))
+      : null;
+    const seq = name ? Number(name[1]) : 0;
+    if (seq < 1) {
+      invalid(
+        `The CLL folder holds an object that is not a CLL checkpoint: ${objectKey}.`,
+      );
+      continue;
+    }
+    if (slot.markers.length > 0) {
+      invalid(`CLL checkpoint ${seq} has a delete marker on top of it.`, seq);
+    }
+    if (slot.versions.length > 1) {
+      invalid(
+        `CLL checkpoint ${seq} has ${slot.versions.length} versions; it is written once.`,
+        seq,
+      );
+    }
+    let oldest: ListingEntry | null = null;
+    let oldestMs = Number.POSITIVE_INFINITY;
+    for (const v of slot.versions) {
+      const ms = parseTime(v.lastModified) ?? Number.POSITIVE_INFINITY;
+      if (oldest === null || ms < oldestMs) {
+        oldest = v;
+        oldestMs = ms;
+      }
+    }
+    if (oldest)
+      listed.set(seq, { versionId: oldest.versionId, uploadedMs: oldestMs });
+  }
+
+  const manifestBySeq = new Map(c.checkpoints.map((e) => [e.seq, e]));
+  for (const entry of c.checkpoints) {
+    if (!listed.has(entry.seq)) {
+      findings.add(
+        'cll_checkpoint_missing',
+        `CLL checkpoint ${entry.seq} is not in the bucket.`,
+        entry.seq,
+      );
+    }
+  }
+  const toRead: number[] = [];
+  for (const seq of [...listed.keys()].sort((a, b) => a - b)) {
+    if (seq > maxManifest) continue;
+    if (manifestBySeq.has(seq)) toRead.push(seq);
+    else {
+      invalid(
+        `CLL checkpoint ${seq} is in the bucket, but the export has no link to read it.`,
+        seq,
+      );
+    }
+  }
+  const responses = new Map<number, Fetched | Error>();
+  await pool(toRead, concurrency, async (seq) => {
+    try {
+      responses.set(
+        seq,
+        await fetchLimited(
+          fetchImpl,
+          (manifestBySeq.get(seq) as { url: string }).url,
+          MAX_OBJECT_BYTES,
+        ),
+      );
+    } catch (error) {
+      responses.set(
+        seq,
+        error instanceof Error ? error : new Error(String(error)),
+      );
+    }
+  });
+  const keyHex = key ? toHex(key.raw) : null;
+  const valid = new Map<number, CllSegmentCheckpoint>();
+  for (const seq of toRead) {
+    const response = responses.get(seq) as Fetched | Error;
+    if (response instanceof Error || response.status !== 200) {
+      invalid(
+        `CLL checkpoint ${seq} could not be read (${response instanceof Error ? response.message : `HTTP ${response.status}`}).`,
+        seq,
+      );
+      continue;
+    }
+    const was = listed.get(seq) as Listed;
+    if (response.headers.get('x-amz-version-id') !== was.versionId) {
+      invalid(
+        `CLL checkpoint ${seq} was read as a version other than its original.`,
+        seq,
+      );
+      continue;
+    }
+    if (
+      response.headers.get('x-amz-object-lock-mode') !== 'COMPLIANCE' ||
+      parseTime(response.headers.get('x-amz-object-lock-retain-until-date')) ===
+        null
+    ) {
+      invalid(`CLL checkpoint ${seq} has no compliance lock.`, seq);
+      continue;
+    }
+    const parsed = await readCllCheckpoint(response.bytes);
+    if (typeof parsed === 'string') {
+      invalid(`CLL checkpoint ${seq} is not valid: ${parsed}.`, seq);
+      continue;
+    }
+    const segment = parsed.logId.startsWith(c.log_id)
+      ? CLL_SEGMENT.exec(parsed.logId.slice(c.log_id.length))
+      : null;
+    const first = segment ? Number(segment[1]) : 0;
+    if (
+      first < 1 ||
+      first > seq ||
+      read.get(first)?.parsed?.kind !== 'records'
+    ) {
+      invalid(
+        `CLL checkpoint ${seq} is for log ${JSON.stringify(parsed.logId)}, not a segment of this stream beginning at one of its records checkpoints.`,
+        seq,
+      );
+      continue;
+    }
+    if (keyHex === null) {
+      invalid(
+        `CLL checkpoint ${seq} cannot be authenticated: the CLL checkpoint key is not trusted.`,
+        seq,
+      );
+      continue;
+    }
+    if (parsed.keyHex !== keyHex) {
+      invalid(
+        `CLL checkpoint ${seq} is signed with a key other than the CLL checkpoint key.`,
+        seq,
+      );
+      continue;
+    }
+    if (read.get(seq)?.parsed?.kind !== 'records') {
+      invalid(
+        `CLL checkpoint ${seq} does not cover a records checkpoint ${seq}.`,
+        seq,
+      );
+      continue;
+    }
+    valid.set(seq, { ...parsed, segment: first });
+  }
+
+  // The records checkpoints, in seq order, as far as they could all be read.
+  const recordsSeqs: number[] = [];
+  for (let seq = 1; seq <= maxManifest; seq++) {
+    const parsed = read.get(seq)?.parsed;
+    if (!parsed) break;
+    if (parsed.kind === 'records') recordsSeqs.push(seq);
+  }
+  const readThrough = recordsSeqs.length
+    ? recordsSeqs[recordsSeqs.length - 1]
+    : 0;
+  const mismatch = (seq: number, why: string) =>
+    findings.add('cll_root_mismatch', `CLL checkpoint ${seq} ${why}.`, seq);
+
+  // Each segment's MMR, rebuilt from its records checkpoints, compared at
+  // each of its checkpoints.
+  const segments = new Map<number, number[]>();
+  for (const [seq, cll] of valid) {
+    const list = segments.get(cll.segment) ?? [];
+    list.push(seq);
+    segments.set(cll.segment, list);
+  }
+  const states = new Map<number, { size: bigint; root: string }>();
+  for (const [first, seqs] of segments) {
+    seqs.sort((a, b) => a - b);
+    const last = seqs[seqs.length - 1];
+    if (last > readThrough) continue;
+    const mmr = new LeafMmr();
+    for (const seq of recordsSeqs) {
+      if (seq < first || seq > last) continue;
+      const parsed = read.get(seq)?.parsed as ParsedCheckpoint;
+      if (parsed.kind !== 'records') continue;
+      for (const leaf of parsed.leaves) await mmr.append(leaf.sha256);
+      if (valid.has(seq)) {
+        states.set(seq, { size: mmr.size, root: await mmr.root() });
+      }
+    }
+  }
+  const firstRecords = recordsSeqs[0] ?? 0;
+  const nextRecords = (after: number) =>
+    recordsSeqs.find((seq) => seq > after) ?? null;
+  let previous: { seq: number; cll: CllSegmentCheckpoint } | 'unknown' | null =
+    null;
+  for (const seq of [...listed.keys()]
+    .filter((s) => s <= maxManifest)
+    .sort((a, b) => a - b)) {
+    const cll = valid.get(seq);
+    if (!cll) {
+      previous = 'unknown';
+      continue;
+    }
+    const state = states.get(seq);
+    if (state && (cll.size !== state.size || cll.root !== state.root)) {
+      mismatch(
+        seq,
+        `commits to MMR size ${cll.size} and root ${cll.root}, but the records of its segment through ${seq} give size ${state.size} and root ${state.root}`,
+      );
+    } else if (previous !== 'unknown' && seq <= readThrough) {
+      if (previous === null || previous.cll.segment !== cll.segment) {
+        const expectedFirst =
+          previous === null ? firstRecords : nextRecords(previous.seq);
+        if (cll.segment !== expectedFirst) {
+          mismatch(
+            seq,
+            `begins a segment at ${cll.segment}, but ${previous === null ? 'the first records checkpoint is' : `the CLL checkpoint before it ends at ${previous.seq}, so the next segment begins at`} ${expectedFirst}: records between them are in no log`,
+          );
+        } else if (cll.previousSize !== 0n) {
+          mismatch(seq, 'begins a segment but names a previous checkpoint');
+        }
+      } else if (
+        cll.previousSize !== previous.cll.size ||
+        cll.previousRoot !== previous.cll.root
+      ) {
+        mismatch(
+          seq,
+          `does not follow CLL checkpoint ${previous.seq} in its segment`,
+        );
+      }
+    }
+    previous = { seq, cll };
+  }
+
+  const listedCll = [...listed.keys()].filter((seq) => seq <= maxManifest);
+  const highest = listedCll.length > 0 ? Math.max(...listedCll) : 0;
+  const pending = recordsSeqs.filter((seq) => seq > highest);
+  if (pending.length > 0) {
+    findings.add(
+      'cll_pending',
+      `${pending.length} records checkpoint${pending.length === 1 ? ' has' : 's have'} no CLL checkpoint yet (from ${pending[0]}); Spellguard writes them in order.`,
+      pending[0],
+    );
+  }
+
+  const readSeqs = [...valid.keys()].sort((a, b) => a - b);
+  report.count = readSeqs.length;
+  const lastSeq = readSeqs.length ? readSeqs[readSeqs.length - 1] : null;
+  if (lastSeq !== null) {
+    const last = valid.get(lastSeq) as CllSegmentCheckpoint;
+    report.last_seq = lastSeq;
+    report.mmr_size = last.size.toString();
+    report.root = last.root;
+  }
+  return report;
+}
+
 /** Verifies an export. Throws only when the bundle cannot be verified at all. */
 export async function verify(
   bundle: Bundle,
@@ -1645,6 +2311,80 @@ export async function verify(
         findings.addKey(
           'url_mismatch',
           `The link for Verifier key ${k.key_id} does not read it from ${host}: ${keyWhy}.`,
+          k.key_id,
+        );
+      }
+    }
+  }
+  if (m.cll) {
+    const c = m.cll;
+    const expectedLog = cllLogIdPrefix(m.generation, m.stream);
+    const expectedCllPrefix = cllPrefix(m.generation, m.stream);
+    if (c.log_id !== expectedLog) {
+      findings.add(
+        'url_mismatch',
+        `The export's CLL log ${JSON.stringify(c.log_id)} is not this stream's (${JSON.stringify(expectedLog)}).`,
+      );
+    } else if (c.prefix !== expectedCllPrefix) {
+      findings.add(
+        'url_mismatch',
+        `The export's CLL prefix ${JSON.stringify(c.prefix)} is not this stream's (${JSON.stringify(expectedCllPrefix)}).`,
+      );
+    } else if (!m.keys) {
+      findings.add(
+        'url_mismatch',
+        'The export has CLL checkpoints but no keys listing to read their key through.',
+      );
+    } else {
+      const cllManifest = {
+        bucket: m.bucket,
+        region: m.region,
+        prefix: c.prefix,
+      };
+      c.listing.forEach((url, page) => {
+        const why = checkListingUrl(url, page, cllManifest, '.cbor');
+        if (why)
+          findings.add(
+            'url_mismatch',
+            `CLL listing page ${page + 1} does not list this stream's CLL checkpoints at ${host}: ${why}.`,
+          );
+      });
+      for (const entry of c.checkpoints) {
+        const why = checkObjectUrl(entry.url, entry.seq, cllManifest, '.cbor');
+        if (why)
+          findings.add(
+            'url_mismatch',
+            `The link for CLL checkpoint ${entry.seq} does not read it from ${host}: ${why}.`,
+            entry.seq,
+          );
+      }
+      const keyWhy = checkKeyUrl(
+        c.checkpoint_key.url,
+        c.checkpoint_key.key_id,
+        m,
+      );
+      if (keyWhy) {
+        findings.addKey(
+          'url_mismatch',
+          `The link for the CLL checkpoint key ${c.checkpoint_key.key_id} does not read it from ${host}: ${keyWhy}.`,
+          c.checkpoint_key.key_id,
+        );
+      }
+    }
+  }
+  if (m.management_key) {
+    const k = m.management_key;
+    if (!m.keys) {
+      findings.add(
+        'url_mismatch',
+        "The export names Management's audit key but has no keys listing to read it through.",
+      );
+    } else {
+      const keyWhy = checkKeyUrl(k.url, k.key_id, m);
+      if (keyWhy) {
+        findings.addKey(
+          'url_mismatch',
+          `The link for Management's audit key ${k.key_id} does not read it from ${host}: ${keyWhy}.`,
           k.key_id,
         );
       }
@@ -1770,8 +2510,9 @@ export async function verify(
       );
   }
 
-  // 2b. The Verifier keys.
-  const verifierKeys = await readKeys(fetchImpl, m, findings);
+  // 2b. The Verifier keys, the CLL checkpoint key and Management's key.
+  const trustedKeys = await readKeys(fetchImpl, m, findings);
+  const verifierKeys = trustedKeys.verifier;
 
   // 3. Read and chain the checkpoints.
   const manifestBySeq = new Map(m.checkpoints.map((c) => [c.seq, c]));
@@ -1921,6 +2662,19 @@ export async function verify(
         seq,
       );
     }
+  }
+
+  // 3b. The CLL checkpoints.
+  if (m.cll) {
+    report.cll = await checkCllCheckpoints(
+      fetchImpl,
+      m.cll,
+      trustedKeys.cll,
+      read,
+      maxManifest,
+      findings,
+      concurrency,
+    );
   }
 
   // Summary of the stream.
@@ -2130,6 +2884,19 @@ export async function verify(
         } else {
           if (!result.codes.includes(sig.code)) result.codes.push(sig.code);
           findings.add(sig.code, sig.message, result.seq, line.id);
+        }
+      }
+      // The capsule, pending records included.
+      const cap = await checkRecordCapsule(parsedRecord, line, trustedKeys);
+      result.capsule = cap.state;
+      if (cap.capsuleId) result.capsule_id = cap.capsuleId;
+      if (cap.code && cap.message) {
+        if (cap.state === 'invalid') {
+          if (cap.diff) result.capsule_diff = cap.diff;
+          tamper(cap.code, cap.message, result.seq);
+        } else {
+          if (!result.codes.includes(cap.code)) result.codes.push(cap.code);
+          findings.add(cap.code, cap.message, result.seq, line.id);
         }
       }
     }

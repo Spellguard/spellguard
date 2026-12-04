@@ -96,12 +96,16 @@ func parseRecordLine(line []byte) (ExportedRecord, error) {
 		}
 		rec.CheckpointedRecord = &text
 	}
-	if sr, ok := fields["signed_record"]; ok {
-		var text string
-		if json.Unmarshal(sr, &text) != nil {
-			return rec, bad
+	for name, into := range map[string]**string{
+		"signed_record": &rec.SignedRecord, "capsule": &rec.Capsule, "capsule_envelope": &rec.CapsuleEnvelope,
+	} {
+		if raw, ok := fields[name]; ok {
+			var text string
+			if json.Unmarshal(raw, &text) != nil {
+				return rec, bad
+			}
+			*into = &text
 		}
-		rec.SignedRecord = &text
 	}
 	return rec, nil
 }
@@ -147,6 +151,24 @@ func ValidateManifest(m *Manifest) error {
 			}
 			keys[k.KeyID] = true
 		}
+	}
+	if c := m.CLL; c != nil {
+		if c.LogID == "" || c.Prefix == "" || len(c.Listing) == 0 || c.CheckpointKey.KeyID == "" || c.CheckpointKey.URL == "" {
+			return bad("the CLL checkpoints are malformed")
+		}
+		seqs := map[int64]bool{}
+		for _, entry := range c.Checkpoints {
+			if entry.Seq < 1 || entry.URL == "" {
+				return bad("a CLL checkpoint entry is malformed")
+			}
+			if seqs[entry.Seq] {
+				return bad(fmt.Sprintf("CLL checkpoint %d is listed twice", entry.Seq))
+			}
+			seqs[entry.Seq] = true
+		}
+	}
+	if k := m.ManagementKey; k != nil && (k.KeyID == "" || k.URL == "") {
+		return bad("Management's key is malformed")
 	}
 	return nil
 }

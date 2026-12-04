@@ -24,10 +24,18 @@ type expectedOutcome struct {
 	OK             bool                       `json:"ok"`
 	Counts         Counts                     `json:"counts"`
 	Signatures     SignatureCounts            `json:"signatures"`
+	Capsules       CapsuleCounts              `json:"capsules"`
+	CLL            *expectedCLL               `json:"cll"`
 	Codes          []string                   `json:"codes"`
 	Diffs          map[string]json.RawMessage `json:"diffs"`
 	SignedDiffs    map[string]json.RawMessage `json:"signed_diffs"`
+	CapsuleDiffs   map[string]json.RawMessage `json:"capsule_diffs"`
 	Replay         *expectedReplay            `json:"replay"`
+}
+
+type expectedCLL struct {
+	Count   int    `json:"count"`
+	LastSeq *int64 `json:"last_seq"`
 }
 
 type expectedReplay struct {
@@ -150,8 +158,8 @@ func normalize(t *testing.T, v any) any {
 
 func TestSharedScenarios(t *testing.T) {
 	names := scenarioNames(t)
-	if len(names) < 29 {
-		t.Fatalf("found %d scenarios, want at least 29", len(names))
+	if len(names) < 70 {
+		t.Fatalf("found %d scenarios, want at least 70", len(names))
 	}
 	for _, name := range names {
 		t.Run(name, func(t *testing.T) {
@@ -173,9 +181,15 @@ func TestSharedScenarios(t *testing.T) {
 			if want == nil {
 				want = []string{}
 			}
-			if report.OK != sc.expected.OK || report.Counts != sc.expected.Counts || report.Signatures != sc.expected.Signatures || !reflect.DeepEqual(codes, want) {
-				t.Fatalf("got ok=%v counts=%+v signatures=%+v codes=%v\nwant ok=%v counts=%+v signatures=%+v codes=%v\nfindings: %+v",
-					report.OK, report.Counts, report.Signatures, codes, sc.expected.OK, sc.expected.Counts, sc.expected.Signatures, want, report.Findings)
+			var cll *expectedCLL
+			if report.CLL != nil {
+				cll = &expectedCLL{Count: report.CLL.Count, LastSeq: report.CLL.LastSeq}
+			}
+			if report.OK != sc.expected.OK || report.Counts != sc.expected.Counts || report.Signatures != sc.expected.Signatures ||
+				report.Capsules != sc.expected.Capsules || !reflect.DeepEqual(cll, sc.expected.CLL) || !reflect.DeepEqual(codes, want) {
+				t.Fatalf("got ok=%v counts=%+v signatures=%+v capsules=%+v cll=%s codes=%v\nwant ok=%v counts=%+v signatures=%+v capsules=%+v cll=%s codes=%v\nfindings: %+v",
+					report.OK, report.Counts, report.Signatures, report.Capsules, normalize(t, cll), codes,
+					sc.expected.OK, sc.expected.Counts, sc.expected.Signatures, sc.expected.Capsules, normalize(t, sc.expected.CLL), want, report.Findings)
 			}
 			checkDiffs := func(expected map[string]json.RawMessage, pick func(RecordResult) []FieldDiff) {
 				for id, diff := range expected {
@@ -195,6 +209,7 @@ func TestSharedScenarios(t *testing.T) {
 				}
 			}
 			checkDiffs(sc.expected.SignedDiffs, func(r RecordResult) []FieldDiff { return r.SignedDiff })
+			checkDiffs(sc.expected.CapsuleDiffs, func(r RecordResult) []FieldDiff { return r.CapsuleDiff })
 			if sc.expected.Replay != nil {
 				checkReplay(t, sc)
 			}
@@ -395,3 +410,75 @@ func TestRedirectsAreRefused(t *testing.T) {
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestEvidenceLayerReportShape(t *testing.T) {
+	render := func(name string) (*Report, string, map[string]any) {
+		sc := loadScenario(t, name)
+		report, err := Verify(context.Background(), sc.bundle, sc.options(t, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var buf bytes.Buffer
+		if err := report.WriteText(&buf); err != nil {
+			t.Fatal(err)
+		}
+		var decoded map[string]any
+		raw, _ := json.Marshal(report)
+		if err := json.Unmarshal(raw, &decoded); err != nil {
+			t.Fatal(err)
+		}
+		return report, buf.String(), decoded
+	}
+
+	report, text, decoded := render("evidence_pass")
+	for _, want := range []string{
+		"\nAgent Action Capsules\n", "VALID          8  stated by the Verifier",
+		"cll          logs spellguard.audit/00000000-0000-4000-8000-0000000000a0/00000000-0000-4000-8000-0000000000b0/<first seq>, 3 checkpoints read; checkpoint 5 has MMR size ",
+		"stated as a capsule.",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("report text lacks %q:\n%s", want, text)
+		}
+	}
+	cll, ok := decoded["cll"].(map[string]any)
+	if !ok {
+		t.Fatalf("report JSON has no cll: %v", decoded["cll"])
+	}
+	for _, field := range []string{"log_id", "count", "last_seq", "mmr_size", "root"} {
+		if _, ok := cll[field]; !ok {
+			t.Fatalf("cll JSON lacks %q", field)
+		}
+	}
+	if _, ok := decoded["capsules"].(map[string]any)["valid"]; !ok {
+		t.Fatalf("report JSON has no capsule counts")
+	}
+	stated := 0
+	for _, r := range report.Records {
+		if r.Capsule == CapsuleValid && r.CapsuleID != nil && hex64.MatchString(*r.CapsuleID) {
+			stated++
+		}
+	}
+	if stated != report.Capsules.Valid || stated == 0 {
+		t.Fatalf("%d records name their capsule, %d capsules are valid", stated, report.Capsules.Valid)
+	}
+
+	_, text, decoded = render("capsule_field_mismatch")
+	if !strings.Contains(text, `operator is "00000000-0000-4000-8000-0000000000b0", was stated as "00000000-0000-4000-8000-0000000000b1"`) {
+		t.Fatalf("report text lacks the capsule diff:\n%s", text)
+	}
+	found := false
+	for _, r := range decoded["records"].([]any) {
+		_, has := r.(map[string]any)["capsule_diff"]
+		found = found || has
+	}
+	if !found {
+		t.Fatal("no record JSON has a capsule_diff")
+	}
+
+	if _, text, _ = render("cll_root_mismatch"); !strings.Contains(text, "  CLL        CLL checkpoint ") {
+		t.Fatalf("a CLL problem is not labelled CLL:\n%s", text)
+	}
+	if _, _, decoded = render("pass"); decoded["cll"] != nil {
+		t.Fatalf("an export without CLL checkpoints reports cll %v", decoded["cll"])
+	}
+}

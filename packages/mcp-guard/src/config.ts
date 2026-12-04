@@ -176,7 +176,9 @@ export function parseCli(
     return {
       kind: 'error',
       message:
-        "SPELLGUARD_AGENT_ID and SPELLGUARD_AGENT_SECRET must be set. Copy them from the agent's Connections tab in the Spellguard console.",
+        'Set SPELLGUARD_AGENT_ID and SPELLGUARD_AGENT_SECRET.\n' +
+        "Copy the agent ID from the agent's Overview → Add connection → Other guide in the Spellguard console.\n" +
+        'Use the secret shown when you created the agent. If you no longer have it, generate a new one in Settings → Rotate agent secret.',
     };
   }
 

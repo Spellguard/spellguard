@@ -12,7 +12,7 @@ schema` remains the exhaustive machine-readable catalog.
 | --- | --- | --- |
 | Access Rules And Requests | `access-requests`, `access-requests list`, `access-requests submit`, `access-requests decide`, `access-rules`, `access-rules list`, `access-rules simulate`, `access-rules create`, …(+3) | [access-governance.md](access-governance.md) |
 | Activity | `activity`, `activity commits`, `activity commits list`, `activity events`, `activity events list`, `activity rollups`, `activity rollups packages`, `activity rollups packages get`, …(+11) | [activity.md](activity.md) |
-| Agents | `agents`, `agents login`, `agents github-grants`, `agents github-grants list`, `agents github-grants show`, `agents github-grants status`, `agents github-grants replace`, `agents github-grants set`, …(+59) | [agents.md](agents.md) |
+| Agents | `agents`, `agents login`, `agents github-grants`, `agents github-grants list`, `agents github-grants show`, `agents github-grants status`, `agents github-grants replace`, `agents github-grants set`, …(+62) | [agents.md](agents.md) |
 | Analytics | `analytics`, `analytics agents`, `analytics policies`, `analytics review-metrics`, `analytics summary`, `analytics timeseries`, `analytics tools` | [analytics.md](analytics.md) |
 | API Keys | `api-keys`, `api-keys list`, `api-keys create`, `api-keys delete` | [api-keys.md](api-keys.md) |
 | Raw API Escape Hatch (Uncurated) | `api` | [api.md](api.md) |
@@ -37,7 +37,7 @@ schema` remains the exhaustive machine-readable catalog.
 | Organizations | `orgs`, `orgs get`, `orgs list`, `orgs create`, `orgs update`, `orgs delete`, `orgs activate`, `orgs transfer` | [orgs.md](orgs.md) |
 | People | `people`, `people list` | [people.md](people.md) |
 | Policies | `policies`, `policies get`, `policies list`, `policies create`, `policies patch`, `policies publish`, `policies delete`, `policies apply-defaults`, …(+14) | [policies.md](policies.md) |
-| Providers And Integrations | `openrouter`, `openrouter management-key`, `openrouter management-key connect`, `openrouter management-key disconnect`, `openrouter management-key status`, `openrouter management-key disconnect-impact`, `openrouter management-key orphans`, `openrouter management-key orphans list`, …(+75) | [providers-integrations.md](providers-integrations.md) |
+| Providers And Integrations | `openrouter`, `openrouter management-key`, `openrouter management-key connect`, `openrouter management-key disconnect`, `openrouter management-key status`, `openrouter management-key disconnect-impact`, `openrouter management-key orphans`, `openrouter management-key orphans list`, …(+76) | [providers-integrations.md](providers-integrations.md) |
 | Provisioning | `provision`, `deprovision` | [provision.md](provision.md) |
 | A2A Repo Configs | `repo-configs`, `repo-configs create`, `repo-configs delete`, `repo-configs list`, `repo-configs update` | [repo-configs.md](repo-configs.md) |
 | A2A Review Delegation | `review-delegation`, `review-delegation get`, `review-delegation set`, `review-delegation clear`, `review-delegation teams`, `review-delegation activity` | [review-delegation.md](review-delegation.md) |

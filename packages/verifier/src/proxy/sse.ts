@@ -23,7 +23,14 @@
  * boundary, so verbatim replay is impossible there) and therefore never emits
  * tool calls incrementally — they are held and flushed after the final
  * evaluation, which is the design's tool_call buffer-and-scan fallback.
+ *
+ * The Anthropic Messages and OpenAI Responses routes use the frame helpers at
+ * the end of this file (`consumeSseFrames`, `relaySseFrames`), which keep each
+ * provider frame's bytes, `event:` line included, because the Anthropic SDK
+ * dispatches on that line.
  */
+
+import { type SseFrame, SseFrameReader } from '@spellguard/llm-wire-formats';
 
 /** Minimal shape of the assembled completion (structurally an OpenAI completion). */
 export interface AssembledCompletion {
@@ -283,6 +290,54 @@ const BOUNDARY = /[.!?\n](?=\s|$)/g;
 /** Evaluate at most this often (chars of new releasable text) to bound CPU. */
 const MIN_EVAL_STRIDE = 40;
 
+/**
+ * A stream controller that tolerates the caller going away. Once the client
+ * cancels (or the stream is closed), `enqueue` and `close` are no-ops instead
+ * of throwing, so the code after them, which releases the delivery guard and
+ * writes metering and audit, still runs.
+ */
+export interface StreamSink {
+  enqueue(bytes: Uint8Array): void;
+  close(): void;
+  /** True once the client cancelled the stream. */
+  readonly cancelled: boolean;
+  /** Mark the stream as cancelled by the client. */
+  cancel(): void;
+}
+
+export function streamSink(
+  controller: ReadableStreamDefaultController<Uint8Array>,
+): StreamSink {
+  let open = true;
+  let cancelled = false;
+  return {
+    enqueue(bytes) {
+      if (!open) return;
+      try {
+        controller.enqueue(bytes);
+      } catch {
+        open = false;
+      }
+    },
+    close() {
+      if (!open) return;
+      open = false;
+      try {
+        controller.close();
+      } catch {
+        // Already closed or errored: nothing left to tell the client.
+      }
+    },
+    get cancelled() {
+      return cancelled;
+    },
+    cancel() {
+      cancelled = true;
+      open = false;
+    },
+  };
+}
+
 export interface StreamPolicyVerdict {
   blocked: boolean;
   policyName?: string;
@@ -359,12 +414,29 @@ export function streamWithPolicy(
     maxDurationMs = MAX_STREAM_MS,
   } = opts;
   const encoder = new TextEncoder();
+  let out: StreamSink | undefined;
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
 
   return new ReadableStream<Uint8Array>({
     async start(controller) {
-      const reader = upstream.getReader();
+      const sink = streamSink(controller);
+      out = sink;
+      const upstreamReader = upstream.getReader();
+      reader = upstreamReader;
       const decoder = new TextDecoder();
       const startedAt = Date.now();
+      // `onComplete` releases the caller's delivery guard and meters the
+      // call, so it runs exactly once on every exit: completion, upstream
+      // error, timeout, or the client going away.
+      let completed = false;
+      const complete = (
+        completion: AssembledCompletion,
+        blocked: boolean,
+      ): void => {
+        if (completed) return;
+        completed = true;
+        onComplete?.(completion, blocked);
+      };
 
       let pending = '';
       let bytes = 0;
@@ -379,11 +451,11 @@ export function streamWithPolicy(
       const heldToolCalls: string[] = []; // raw events carrying tool_call deltas
 
       const emit = (payload: string) =>
-        controller.enqueue(encoder.encode(`data: ${payload}\n\n`));
+        sink.enqueue(encoder.encode(`data: ${payload}\n\n`));
 
       const finish = (): void => {
         emit('[DONE]');
-        controller.close();
+        sink.close();
       };
 
       try {
@@ -391,8 +463,8 @@ export function streamWithPolicy(
           if (Date.now() - startedAt > maxDurationMs) {
             throw new Error(`stream exceeded ${maxDurationMs}ms`);
           }
-          const read = await withIdleTimeout(reader.read(), idleMs);
-          if (read.done) break;
+          const read = await withIdleTimeout(upstreamReader.read(), idleMs);
+          if (read.done || sink.cancelled) break;
           bytes += read.value?.byteLength ?? 0;
           if (bytes > maxBytes)
             throw new Error(`stream exceeded ${maxBytes} bytes`);
@@ -499,7 +571,7 @@ export function streamWithPolicy(
           );
         }
 
-        onComplete?.(
+        complete(
           {
             id,
             model,
@@ -520,7 +592,7 @@ export function streamWithPolicy(
             'spellguard_stream_error',
           ),
         );
-        onComplete?.(
+        complete(
           {
             id,
             model,
@@ -531,9 +603,169 @@ export function streamWithPolicy(
         );
         finish();
       } finally {
-        reader.releaseLock();
+        upstreamReader.releaseLock();
         await upstream.cancel().catch(() => {});
       }
+    },
+    cancel() {
+      // The client went away: stop sending and stop reading upstream; the
+      // loop then ends and still completes the call.
+      out?.cancel();
+      reader?.cancel().catch(() => {});
+    },
+  });
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Frame-preserving streams (Anthropic Messages, OpenAI Responses)
+// ─────────────────────────────────────────────────────────────────────────────
+
+export interface SseFrameLimits {
+  idleMs?: number;
+  maxBytes?: number;
+}
+
+/**
+ * Read an SSE body to its end as frames, each with its bytes kept for replay.
+ * Throws on an idle timeout or when the body exceeds the size cap, as
+ * `consumeSseCompletion` does; nothing has reached the caller yet then.
+ */
+export async function consumeSseFrames(
+  body: ReadableStream<Uint8Array>,
+  opts?: SseFrameLimits,
+): Promise<SseFrame[]> {
+  const idleMs = opts?.idleMs ?? DEFAULT_IDLE_MS;
+  const maxBytes = opts?.maxBytes ?? MAX_BUFFER_BYTES;
+  const reader = body.getReader();
+  const frames = new SseFrameReader();
+  const out: SseFrame[] = [];
+  let bytes = 0;
+  let failed = true;
+  try {
+    while (true) {
+      const read = await withIdleTimeout(reader.read(), idleMs);
+      if (read.done) break;
+      bytes += read.value?.byteLength ?? 0;
+      if (bytes > maxBytes)
+        throw new Error(`stream exceeded ${maxBytes} bytes`);
+      out.push(...frames.push(read.value));
+    }
+    failed = false;
+  } finally {
+    reader.releaseLock();
+    // Stop the provider's generation when we give up on it.
+    if (failed) await body.cancel().catch(() => {});
+  }
+  out.push(...frames.end());
+  return out;
+}
+
+export interface RelaySseFramesOpts extends SseFrameLimits {
+  upstream: ReadableStream<Uint8Array>;
+  /** Called with each frame before it is sent on. */
+  onFrame: (frame: SseFrame) => void;
+  /**
+   * Called exactly once when the relay ends, on every exit; `failed` is true
+   * when it ended on an error (an error frame was sent instead of the rest)
+   * or because the client went away.
+   */
+  onEnd: (failed: boolean) => void | Promise<void>;
+  /** The wire format's error frame, sent when the stream fails mid-way. */
+  errorFrame: (message: string) => string;
+  maxDurationMs?: number;
+}
+
+/**
+ * Send provider frames on the moment they complete, byte for byte (the
+ * `passthrough` posture: nothing bound could withhold this response). The
+ * same idle, size and duration bounds as `streamWithPolicy` apply; a failure
+ * after bytes were sent ends the stream with the wire's error frame.
+ */
+export function relaySseFrames(
+  opts: RelaySseFramesOpts,
+): ReadableStream<Uint8Array> {
+  const {
+    upstream,
+    onFrame,
+    onEnd,
+    errorFrame,
+    idleMs = DEFAULT_IDLE_MS,
+    maxBytes = MAX_BUFFER_BYTES,
+    maxDurationMs = MAX_STREAM_MS,
+  } = opts;
+  const encoder = new TextEncoder();
+  let out: StreamSink | undefined;
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  return new ReadableStream<Uint8Array>({
+    async start(controller) {
+      const sink = streamSink(controller);
+      out = sink;
+      const upstreamReader = upstream.getReader();
+      reader = upstreamReader;
+      const frames = new SseFrameReader();
+      const startedAt = Date.now();
+      const send = (list: SseFrame[]) => {
+        for (const frame of list) {
+          onFrame(frame);
+          sink.enqueue(encoder.encode(frame.raw));
+        }
+      };
+      let failed = false;
+      let bytes = 0;
+      try {
+        while (true) {
+          if (Date.now() - startedAt > maxDurationMs) {
+            throw new Error(`stream exceeded ${maxDurationMs}ms`);
+          }
+          const read = await withIdleTimeout(upstreamReader.read(), idleMs);
+          if (read.done || sink.cancelled) break;
+          bytes += read.value?.byteLength ?? 0;
+          if (bytes > maxBytes) {
+            throw new Error(`stream exceeded ${maxBytes} bytes`);
+          }
+          send(frames.push(read.value));
+        }
+        if (!sink.cancelled) send(frames.end());
+      } catch (err) {
+        failed = true;
+        sink.enqueue(
+          encoder.encode(
+            errorFrame(
+              `Stream failed: ${err instanceof Error ? err.message : 'unknown'}`,
+            ),
+          ),
+        );
+      } finally {
+        upstreamReader.releaseLock();
+        await upstream.cancel().catch(() => {});
+      }
+      // `onEnd` releases the delivery guard, meters and audits, so it runs
+      // on every exit, and before the close: a Worker does not promise to
+      // finish work after its response has completed.
+      try {
+        await onEnd(failed || sink.cancelled);
+      } catch (err) {
+        console.warn(
+          `[llm-gateway] stream completion failed: ${err instanceof Error ? err.message : 'unknown'}`,
+        );
+      } finally {
+        sink.close();
+      }
+    },
+    cancel() {
+      out?.cancel();
+      reader?.cancel().catch(() => {});
+    },
+  });
+}
+
+/** A body that is already complete, as a stream. */
+export function textStream(text: string): ReadableStream<Uint8Array> {
+  const bytes = new TextEncoder().encode(text);
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(bytes);
+      controller.close();
     },
   });
 }

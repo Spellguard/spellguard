@@ -25,6 +25,7 @@ COPY packages/verifier/package.json packages/verifier/
 COPY packages/ctls/ts/package.json packages/ctls/ts/
 COPY packages/amp/ts/package.json  packages/amp/ts/
 COPY packages/gateway/package.json packages/gateway/
+COPY packages/llm-wire-formats/package.json packages/llm-wire-formats/
 
 # Install only the Verifier and its workspace dependencies. With pnpm 9,
 # peer deduplication otherwise expands a filtered install to the whole workspace.
@@ -35,6 +36,7 @@ RUN pnpm --filter @spellguard/verifier... install --frozen-lockfile --ignore-scr
 COPY packages/ctls/ts/ packages/ctls/ts/
 COPY packages/amp/ts/  packages/amp/ts/
 COPY packages/gateway/  packages/gateway/
+COPY packages/llm-wire-formats/ packages/llm-wire-formats/
 COPY packages/verifier/  packages/verifier/
 
 # Build library packages that Verifier depends on

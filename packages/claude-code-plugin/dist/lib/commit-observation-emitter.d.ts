@@ -15,4 +15,6 @@ export declare function emitCommitObservation(input: {
         sessionId: string;
         agentId: string;
     };
+    /** Test seam for the contest settle wait (`contestSettleDelayMs`). */
+    sleep?: (ms: number) => Promise<void>;
 }): Promise<void>;

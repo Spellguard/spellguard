@@ -160,7 +160,6 @@ curl -s -X POST http://localhost:3001/v1/discover \
 
 This server is a plain Node.js/Hono app — deploy it anywhere Node.js runs:
 
-- **Railway**: `railway up`
 - **Fly.io**: `fly launch && fly deploy`
 - **VPS**: `pnpm build && node dist/index.js`
 

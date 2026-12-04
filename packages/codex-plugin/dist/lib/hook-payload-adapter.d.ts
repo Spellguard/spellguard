@@ -11,11 +11,13 @@ export interface ClaudeCodeHookPayload {
 export interface AdaptedHookInput {
     toolName: string;
     /**
-     * For Bash tool calls we wrap the entire `tool_input.command` string in a
-     * single-element array. The plugin's downstream code (`detectGitOp`,
-     * `runPreToolUse`) joins this back with `' '`, so a one-element array
-     * round-trips the original command verbatim. For non-Bash tools this
-     * is empty — the typed input still has a non-undefined value.
+     * For shell calls (any tool carrying a `tool_input.command`, see
+     * `shell-tool.ts`) we wrap the whole command line in a single-element array.
+     * The plugin's downstream code (`detectGitOp`, `runPreToolUse`) joins this
+     * back with `' '`, so a one-element array round-trips the original command
+     * verbatim. `apply_patch` carries its patch text here instead, for
+     * PostToolUse edit attribution; it is never read as a shell command. For
+     * other tools this is empty; the typed input still has a non-undefined value.
      */
     toolArgs: string[];
     cwd: string;
@@ -38,6 +40,8 @@ export interface AdaptedHookInput {
      */
     githubTargetReason?: string;
     githubTargetContext: 'resolved' | 'execution-directory-missing';
+    /** A known shell tool whose command Spellguard could not read (#2073). */
+    shellCommandUnreadable: boolean;
     agentSecret: string;
     clientSessionId: string;
     /** Full `${spellguardBaseUrl}/v1/observations` URL. */

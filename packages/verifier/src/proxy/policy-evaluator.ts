@@ -8,6 +8,14 @@
  * and returns structured PolicyCheckResult[].
  */
 
+import {
+  BINDING_LEGS,
+  BINDING_SCOPE_LEGS,
+  type BindingLeg,
+  LEG_SCOPE,
+  bindingScopeCoversLeg,
+  networkBindingRefusal,
+} from '@spellguard/amp';
 import type { AgentOutput } from '../session/agent-output';
 import type { DecisionModelClient } from '../session/decision-model';
 import type { SessionHandle } from '../session/session-store';
@@ -40,8 +48,21 @@ const BIDI_OBSERVATION_TYPES = new Set<ResolvedPolicyBinding['policyType']>([
   'memory-injection-scan',
 ]);
 
+/** The legs a binding scope can cover (`BINDING_LEGS` in `@spellguard/amp`). */
+export type ScopeContext = BindingLeg;
+
 /**
- * Filter bindings by scope context. ONE uniform rule for every leg: a binding
+ * Legs that `'all'` and unscoped bindings never reach (`filterByScope`):
+ * every leg `BINDING_SCOPE_LEGS.all` does not list.
+ */
+export const EXPLICIT_ONLY_CONTEXTS: ReadonlySet<ScopeContext> =
+  new Set<ScopeContext>(
+    BINDING_LEGS.filter((leg) => !BINDING_SCOPE_LEGS.all.includes(leg)),
+  );
+
+/**
+ * Filter bindings by scope context. ONE uniform rule for the messages, tools
+ * and model-inference legs (the egress legs are below): a binding
  * governs a leg when it is scoped to that leg, or scoped `'all'`, or unscoped
  * (unscoped ≡ `'all'`, the documented historical default).
  *
@@ -56,26 +77,75 @@ const BIDI_OBSERVATION_TYPES = new Set<ResolvedPolicyBinding['policyType']>([
  * dropped it). `'all'` now means all three legs.
  *
  * Consequence to keep in mind when adding a leg: every `'all'`/unscoped binding
- * applies to it immediately.
+ * applies to it immediately, unless the leg is in `EXPLICIT_ONLY_CONTEXTS`.
  *
- * The one exception is `explicitOnly`, which keeps only the bindings that
+ * The one exception on those three legs is `explicitOnly`, which keeps only the bindings that
  * name the leg. `/v1/content/evaluate` (the OpenShell middleware, #1438) uses
  * it: the default catalog's unscoped policies are built for chat and block
  * almost all of a coding agent's model traffic, so that route applies only
  * bindings scoped exactly `'llm'`. On one Verifier, then, an `'all'` binding
  * governs the LLM gateway's model calls but not the content route's.
+ *
+ * The sandbox egress legs, `'egress'` (an outbound request that is not model
+ * traffic) and `'ingress'` (the response to it), are governed only by a
+ * binding scoped `'network'`, from the outbound and inbound lists
+ * respectively. They are not in `'all'`. Every `'all'` and unscoped binding
+ * was written before these legs existed, and extending them onto every web
+ * page, package index and API answer a box fetches would repeat outage #478
+ * on a larger surface. With no binding for one of them the leg is allowed,
+ * and its verdict says it applied none.
+ *
+ * Which legs a scope covers is one table, `BINDING_SCOPE_LEGS` in
+ * `@spellguard/amp`, which management's schema and the database CHECK
+ * follow too. A scope this build does not know governs no leg: it is never
+ * read as `'all'`.
  */
 export function filterByScope(
   bindings: ResolvedPolicyBinding[],
-  context: 'messages' | 'tools' | 'llm',
+  context: ScopeContext,
   options: { explicitOnly?: boolean } = {},
 ): ResolvedPolicyBinding[] {
-  if (options.explicitOnly) {
-    return bindings.filter((b) => b.scope === context);
+  if (EXPLICIT_ONLY_CONTEXTS.has(context)) {
+    const own = LEG_SCOPE[context];
+    return bindings.filter((b) => b.scope === own && runsOnNetworkTraffic(b));
   }
-  return bindings.filter(
-    (b) => !b.scope || b.scope === 'all' || b.scope === context,
-  );
+  if (options.explicitOnly) {
+    const own = LEG_SCOPE[context];
+    return bindings.filter((b) => b.scope === own);
+  }
+  return bindings.filter((b) => bindingScopeCoversLeg(b.scope, context));
+}
+
+/** Refusals already logged, so a refused binding is reported once. */
+const reportedNetworkRefusals = new Set<string>();
+const REPORTED_NETWORK_REFUSALS_MAX = 10_000;
+
+/**
+ * Whether a `network` binding may be evaluated on an egress leg: the same
+ * rule management applies when it writes and resolves one
+ * (`networkBindingRefusal`: the type's capability, the limits on its
+ * configuration, an external policy's timeout, the effect). One the rule
+ * refuses is never evaluated there, and is reported once (V3m recheck R4).
+ */
+function runsOnNetworkTraffic(binding: ResolvedPolicyBinding): boolean {
+  const refusal = networkBindingRefusal({
+    type: binding.policyType,
+    config: binding.config,
+    externalTimeout: binding.externalTimeout,
+    effect: binding.effect,
+  });
+  if (refusal === null) return true;
+  const key = `${binding.policyId}|${refusal}`;
+  if (!reportedNetworkRefusals.has(key)) {
+    if (reportedNetworkRefusals.size >= REPORTED_NETWORK_REFUSALS_MAX) {
+      reportedNetworkRefusals.clear();
+    }
+    reportedNetworkRefusals.add(key);
+    console.warn(
+      `[policy-evaluator] network binding of policy ${binding.policySlug} (${binding.policyId}) is not evaluated: ${refusal}`,
+    );
+  }
+  return false;
 }
 
 // Ensure builtin engine is registered
@@ -211,6 +281,7 @@ export async function evaluatePolicies(
     direction?: 'inbound' | 'outbound';
     toolName?: string;
     toolParams?: Record<string, unknown>;
+    requireExternalDecision?: boolean;
     recentMessages?: Array<{ content: string; timestamp: number }>;
     identity?: NormalizedIdentityClaims[];
     agentStatus?: 'active' | 'flagged' | 'quarantined';
@@ -248,6 +319,7 @@ export async function evaluatePolicies(
           direction: options?.direction,
           toolName: options?.toolName,
           toolParams: options?.toolParams,
+          requireExternalDecision: options?.requireExternalDecision,
           recentMessages: options?.recentMessages,
           identity: options?.identity,
           senderOrgId: options?.senderOrgId,

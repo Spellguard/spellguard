@@ -51,10 +51,10 @@ type Options struct {
 var warnings = map[string]bool{
 	CodeStreamStale: true, CodeStreamGenerationChanged: true, CodeStateNotSaved: true,
 	CodeSignatureKeyUnknown: true, CodeSignaturePredatesKey: true,
-	CodeArchiveUnavailable: true,
+	CodeArchiveUnavailable: true, CodeCapsuleKeyUnknown: true, CodeCapsulePredatesKey: true,
 }
 
-var infos = map[string]bool{CodeCheckpointsBeyondExport: true}
+var infos = map[string]bool{CodeCheckpointsBeyondExport: true, CodeCLLPending: true}
 
 // checkpointProblems are findings about a checkpoint object itself; such an
 // object's hash is never saved.
@@ -211,6 +211,123 @@ type listed struct {
 	uploadedOK bool
 }
 
+// versionSlot is what a listing shows of one key.
+type versionSlot struct{ versions, markers []ListingEntry }
+
+// listAll fetches every listing page in turn and groups the versions and
+// delete markers they list by key. label names a page in an error.
+func listAll(ctx context.Context, client *http.Client, urls []string, label, expiresAt string) ([]*ListingPage, map[string]*versionSlot, error) {
+	type entryKey struct {
+		marker bool
+		key    string
+		id     string
+	}
+	entries := map[entryKey]ListingEntry{}
+	var pages []*ListingPage
+	for page, u := range urls {
+		resp, err := fetchLimited(ctx, client, u, maxListingBytes)
+		if err != nil {
+			return nil, nil, fmt.Errorf("%s %d could not be fetched: %w", label, page+1, err)
+		}
+		if resp.status != http.StatusOK {
+			hint := ""
+			if resp.status == http.StatusForbidden {
+				hint = fmt.Sprintf(" (the export's links expire at %s; export again if they have expired)", expiresAt)
+			}
+			return nil, nil, fmt.Errorf("%s %d returned HTTP %d%s", label, page+1, resp.status, hint)
+		}
+		listing, err := ParseListVersions(resp.body)
+		if err != nil {
+			return nil, nil, fmt.Errorf("%s %d: %w", label, page+1, err)
+		}
+		pages = append(pages, listing)
+		for _, e := range listing.Entries {
+			entries[entryKey{e.DeleteMarker, e.Key, e.VersionID}] = e
+		}
+	}
+	byKey := map[string]*versionSlot{}
+	for _, e := range entries {
+		s := byKey[e.Key]
+		if s == nil {
+			s = &versionSlot{}
+			byKey[e.Key] = s
+		}
+		if e.DeleteMarker {
+			s.markers = append(s.markers, e)
+		} else {
+			s.versions = append(s.versions, e)
+		}
+	}
+	return pages, byKey, nil
+}
+
+// sortedKeys returns a listing's keys in order.
+func sortedKeys(byKey map[string]*versionSlot) []string {
+	keys := make([]string, 0, len(byKey))
+	for k := range byKey {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+// pageCutOff reports whether a truncated listing page may have left versions
+// unlisted: it is the last page, or it stopped at or before nextStart, the key
+// the next page starts after (SPEC.md step 2's coverage rule).
+func pageCutOff(listing *ListingPage, last bool, nextStart string) bool {
+	if !listing.IsTruncated {
+		return false
+	}
+	return last || listing.NextKeyMarker == nil || *listing.NextKeyMarker <= nextStart
+}
+
+// oldestVersion is a key's original version: its oldest listed version. The
+// versions are ordered first so ties and unparsable times resolve the same
+// way every run.
+func oldestVersion(versions []ListingEntry) *listed {
+	ordered := append([]ListingEntry{}, versions...)
+	sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].VersionID < ordered[j].VersionID })
+	var oldest *listed
+	for _, v := range ordered {
+		t, ok := parseTime(v.LastModified)
+		if oldest == nil || (ok && (!oldest.uploadedOK || t.Before(oldest.uploaded))) {
+			oldest = &listed{versionID: v.VersionID, uploaded: t, uploadedOK: ok}
+		}
+	}
+	return oldest
+}
+
+type fetchOutcome struct {
+	resp *fetched
+	err  error
+}
+
+// fetchAll reads the object for each seq, at most concurrency at a time.
+func fetchAll(ctx context.Context, client *http.Client, seqs []int64, url func(int64) string, concurrency int) map[int64]fetchOutcome {
+	responses := make(map[int64]fetchOutcome, len(seqs))
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	work := make(chan int64)
+	for i := 0; i < concurrency && i < len(seqs); i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for seq := range work {
+				resp, err := fetchLimited(ctx, client, url(seq), maxObjectBytes)
+				mu.Lock()
+				responses[seq] = fetchOutcome{resp, err}
+				mu.Unlock()
+			}
+		}()
+	}
+	for _, seq := range seqs {
+		work <- seq
+	}
+	close(work)
+	wg.Wait()
+	return responses
+}
+
 type readCheckpoint struct {
 	sha256     string
 	parsed     *parsedCheckpoint
@@ -258,6 +375,16 @@ func finish(r *Report, f *findingSet) *Report {
 			r.Signatures.Unverified++
 		case SignatureInvalid:
 			r.Signatures.Invalid++
+		}
+		switch rec.Capsule {
+		case CapsuleValid:
+			r.Capsules.Valid++
+		case CapsuleNone:
+			r.Capsules.None++
+		case CapsuleUnverified:
+			r.Capsules.Unverified++
+		case CapsuleInvalid:
+			r.Capsules.Invalid++
 		}
 	}
 	return r
@@ -342,49 +469,56 @@ func Verify(ctx context.Context, b *Bundle, opts Options) (*Report, error) {
 			}
 		}
 	}
+	if c := m.CLL; c != nil {
+		expectedLog, expectedPrefix := CLLLogIDPrefix(m.Generation, m.Stream), CLLPrefix(m.Generation, m.Stream)
+		switch {
+		case c.LogID != expectedLog:
+			findings.add(CodeURLMismatch, fmt.Sprintf("The export's CLL log %q is not this stream's (%q).", c.LogID, expectedLog), nil, "")
+		case c.Prefix != expectedPrefix:
+			findings.add(CodeURLMismatch, fmt.Sprintf("The export's CLL prefix %q is not this stream's (%q).", c.Prefix, expectedPrefix), nil, "")
+		case m.Keys == nil:
+			findings.add(CodeURLMismatch, "The export has CLL checkpoints but no keys listing to read their key through.", nil, "")
+		default:
+			for page, u := range c.Listing {
+				if why := checkListingURL(u, page, m.Bucket, m.Region, c.Prefix, ".cbor"); why != "" {
+					findings.add(CodeURLMismatch, fmt.Sprintf("CLL listing page %d does not list this stream's CLL checkpoints at %s: %s.", page+1, host, why), nil, "")
+				}
+			}
+			for _, entry := range c.Checkpoints {
+				if why := checkObjectURL(entry.URL, entry.Seq, m.Bucket, m.Region, c.Prefix, ".cbor"); why != "" {
+					findings.add(CodeURLMismatch, fmt.Sprintf("The link for CLL checkpoint %d does not read it from %s: %s.", entry.Seq, host, why), ptr(entry.Seq), "")
+				}
+			}
+			k := c.CheckpointKey
+			if why := CheckKeyURL(k.URL, k.KeyID, m); why != "" {
+				findings.addKey(CodeURLMismatch, fmt.Sprintf("The link for the CLL checkpoint key %s does not read it from %s: %s.", k.KeyID, host, why), k.KeyID)
+			}
+		}
+	}
+	if k := m.ManagementKey; k != nil {
+		if m.Keys == nil {
+			findings.add(CodeURLMismatch, "The export names Management's audit key but has no keys listing to read it through.", nil, "")
+		} else if why := CheckKeyURL(k.URL, k.KeyID, m); why != "" {
+			findings.addKey(CodeURLMismatch, fmt.Sprintf("The link for Management's audit key %s does not read it from %s: %s.", k.KeyID, host, why), k.KeyID)
+		}
+	}
 	if findings.has(CodeURLMismatch) {
 		return finish(report, findings), nil
 	}
 
 	// 2. List the stream.
-	type entryKey struct {
-		marker bool
-		key    string
-		id     string
-	}
-	entries := map[entryKey]ListingEntry{}
-	var pages []*ListingPage
-	for page, u := range m.Listing {
-		resp, err := fetchLimited(ctx, client, u, maxListingBytes)
-		if err != nil {
-			return nil, fmt.Errorf("listing page %d could not be fetched: %w", page+1, err)
-		}
-		if resp.status != http.StatusOK {
-			hint := ""
-			if resp.status == http.StatusForbidden {
-				hint = fmt.Sprintf(" (the export's links expire at %s; export again if they have expired)", m.URLsExpireAt)
-			}
-			return nil, fmt.Errorf("listing page %d returned HTTP %d%s", page+1, resp.status, hint)
-		}
-		listing, err := ParseListVersions(resp.body)
-		if err != nil {
-			return nil, fmt.Errorf("listing page %d: %w", page+1, err)
-		}
-		pages = append(pages, listing)
-		for _, e := range listing.Entries {
-			entries[entryKey{e.DeleteMarker, e.Key, e.VersionID}] = e
-		}
+	pages, byKey, err := listAll(ctx, client, m.Listing, "listing page", m.URLsExpireAt)
+	if err != nil {
+		return nil, err
 	}
 	for page, listing := range pages {
-		if !listing.IsTruncated {
-			continue
-		}
 		last := page == len(pages)-1
+		nextStart := ""
 		if !last {
-			nextStart := CheckpointKey(m.Prefix, int64(page+1)*ListPageSeqs)
-			if listing.NextKeyMarker != nil && *listing.NextKeyMarker > nextStart {
-				continue
-			}
+			nextStart = CheckpointKey(m.Prefix, int64(page+1)*ListPageSeqs)
+		}
+		if !pageCutOff(listing, last, nextStart) {
+			continue
 		}
 		if last {
 			findings.add(CodeListingIncomplete, "The last listing page was cut off, so some objects in the stream were not seen. A stream holds one version per checkpoint; more than the page can hold means objects were added.", nil, "")
@@ -393,27 +527,8 @@ func Verify(ctx context.Context, b *Bundle, opts Options) (*Report, error) {
 		}
 	}
 
-	type slot struct{ versions, markers []ListingEntry }
-	byKey := map[string]*slot{}
-	for _, e := range entries {
-		s := byKey[e.Key]
-		if s == nil {
-			s = &slot{}
-			byKey[e.Key] = s
-		}
-		if e.DeleteMarker {
-			s.markers = append(s.markers, e)
-		} else {
-			s.versions = append(s.versions, e)
-		}
-	}
-	keys := make([]string, 0, len(byKey))
-	for k := range byKey {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
 	listedSeqs := map[int64]*listed{}
-	for _, key := range keys {
+	for _, key := range sortedKeys(byKey) {
 		s := byKey[key]
 		var seq int64
 		if strings.HasPrefix(key, m.Prefix) {
@@ -431,18 +546,7 @@ func Verify(ctx context.Context, b *Bundle, opts Options) (*Report, error) {
 		if len(s.versions) > 1 {
 			findings.add(CodeExtraVersion, fmt.Sprintf("Checkpoint %d has %d versions. A checkpoint is written once; any other version was added on top of the locked original.", seq, len(s.versions)), ptr(seq), "")
 		}
-		// The oldest version is the original. Order the versions so ties and
-		// unparsable times resolve the same way every run.
-		versions := append([]ListingEntry{}, s.versions...)
-		sort.SliceStable(versions, func(i, j int) bool { return versions[i].VersionID < versions[j].VersionID })
-		var oldest *listed
-		for _, v := range versions {
-			t, ok := parseTime(v.LastModified)
-			if oldest == nil || (ok && (!oldest.uploadedOK || t.Before(oldest.uploaded))) {
-				oldest = &listed{versionID: v.VersionID, uploaded: t, uploadedOK: ok}
-			}
-		}
-		if oldest != nil {
+		if oldest := oldestVersion(s.versions); oldest != nil {
 			listedSeqs[seq] = oldest
 		}
 	}
@@ -461,11 +565,12 @@ func Verify(ctx context.Context, b *Bundle, opts Options) (*Report, error) {
 		}
 	}
 
-	// 2b. The Verifier keys.
-	verifierKeys, err := readKeys(ctx, client, m, findings)
+	// 2b. The Verifier keys, and the CLL checkpoint key.
+	keys, err := readKeys(ctx, client, m, findings)
 	if err != nil {
 		return nil, err
 	}
+	verifierKeys := keys.verifier
 
 	// 3. Read and chain the checkpoints.
 	manifestBySeq := map[int64]ManifestCheckpoint{}
@@ -498,31 +603,7 @@ func Verify(ctx context.Context, b *Bundle, opts Options) (*Report, error) {
 			ptr(beyond[0]), "")
 	}
 
-	type outcome struct {
-		resp *fetched
-		err  error
-	}
-	responses := make(map[int64]outcome, len(toRead))
-	var mu sync.Mutex
-	var wg sync.WaitGroup
-	work := make(chan int64)
-	for i := 0; i < concurrency && i < len(toRead); i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for seq := range work {
-				resp, err := fetchLimited(ctx, client, manifestBySeq[seq].URL, maxObjectBytes)
-				mu.Lock()
-				responses[seq] = outcome{resp, err}
-				mu.Unlock()
-			}
-		}()
-	}
-	for _, seq := range toRead {
-		work <- seq
-	}
-	close(work)
-	wg.Wait()
+	responses := fetchAll(ctx, client, toRead, func(seq int64) string { return manifestBySeq[seq].URL }, concurrency)
 
 	read := map[int64]*readCheckpoint{}
 	for _, seq := range toRead {
@@ -586,6 +667,13 @@ func Verify(ctx context.Context, b *Bundle, opts Options) (*Report, error) {
 				named = *cp.parsed.Previous
 			}
 			findings.add(CodeChainBroken, fmt.Sprintf("Checkpoint %d does not link to checkpoint %d: it names %s, but checkpoint %d hashes to %s.", seq, seq-1, named, seq-1, previous.sha256), ptr(seq), "")
+		}
+	}
+
+	// 3b. The CLL checkpoints.
+	if m.CLL != nil {
+		if report.CLL, err = checkCLLCheckpoints(ctx, client, m, keys.cll, read, maxManifest, findings, concurrency); err != nil {
+			return nil, err
 		}
 	}
 
@@ -787,6 +875,24 @@ func Verify(ctx context.Context, b *Bundle, opts Options) (*Report, error) {
 					result.Codes = append(result.Codes, sig.code)
 				}
 				findings.add(sig.code, sig.message, result.Seq, line.ID)
+			}
+			// The capsule, pending records included.
+			capsule := checkRecordCapsule(fields, line, keys)
+			result.Capsule = capsule.state
+			if capsule.capsuleID != "" {
+				id := capsule.capsuleID
+				result.CapsuleID = &id
+			}
+			switch {
+			case capsule.code == "":
+			case capsule.state == CapsuleInvalid:
+				result.CapsuleDiff = capsule.diff
+				tamper(capsule.code, capsule.message, result.Seq)
+			default:
+				if !containsString(result.Codes, capsule.code) {
+					result.Codes = append(result.Codes, capsule.code)
+				}
+				findings.add(capsule.code, capsule.message, result.Seq, line.ID)
 			}
 		}
 		if d, ok := disposalByID[line.ID]; ok {

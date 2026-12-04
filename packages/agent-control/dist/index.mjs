@@ -235,7 +235,7 @@ function isA2aTask(input) {
 }
 
 // src/protocol.ts
-var AGENT_CONTROL_PROTOCOL_VERSION = "5";
+var AGENT_CONTROL_PROTOCOL_VERSION = "6";
 function isGithubCredentialScope(value) {
   if (typeof value !== "object" || value === null) return false;
   const mode = value.mode;
@@ -265,6 +265,10 @@ var A2A_PROTOCOL_LIMITS = {
   diagnosticsBytesPerUpdate: 8192
 };
 var A2A_TASK_TYPE_PATTERN = /^[a-z][a-z0-9_]{0,63}$/;
+var INBOX_FRAME_TYPES = /* @__PURE__ */ new Set([
+  "inbox_item",
+  "inbox_ack"
+]);
 var FRAME_FAMILY = {
   // lifecycle — connection/session control
   hello: "lifecycle",
@@ -284,6 +288,8 @@ var FRAME_FAMILY = {
   github_grants_applied: "credential",
   cloudflare_credential_applied: "credential",
   config_updated: "credential",
+  // The receipt of a runtime config_updated (I1, sandbox daemons only).
+  runtime_config_applied: "credential",
   credential_request: "credential",
   // login — headless managed-login relay
   login_code: "login",
@@ -307,7 +313,10 @@ var FRAME_FAMILY = {
   a2a_session_register: "a2a",
   a2a_supervision_keepalive: "a2a",
   a2a_task_create: "a2a",
-  a2a_task_read: "a2a"
+  a2a_task_read: "a2a",
+  // inbox — a sandbox agent's durable inbox (I1)
+  inbox_item: "inbox",
+  inbox_ack: "inbox"
 };
 var SERVER_FRAME_QOS = {
   hello: "reliable",
@@ -330,7 +339,9 @@ var SERVER_FRAME_QOS = {
   // login-family pattern. Durability = server-side task store + watchdog.
   a2a_task_dispatch: "transient",
   a2a_message: "transient",
-  a2a_maintenance: "transient"
+  a2a_maintenance: "transient",
+  // inbox: never sequenced or in the ring; durability is the inbox store.
+  inbox_item: "transient"
 };
 function frameFamily(type) {
   return FRAME_FAMILY[type];
@@ -1668,10 +1679,8 @@ var AgentControlClient = class {
       case "hello": {
         const hasStaleState = this.#lastServerSeq !== "0" || this.#knownCredentials.length > 0;
         if (frame.is_fresh_channel && hasStaleState) {
-          this.opts.onError?.(
-            new Error(
-              `agent-control: server signaled fresh channel; resetting cursor (was=${this.#lastServerSeq}, server=${frame.current_seq})`
-            )
+          this.#reportInfo(
+            `agent-control: server signaled fresh channel; resetting cursor (was=${this.#lastServerSeq}, server=${frame.current_seq})`
           );
           const preResetKnown = this.#knownCredentials;
           this.#lastServerSeq = "0";
@@ -1986,13 +1995,17 @@ var AgentControlClient = class {
     this.#knownCredentials = next;
     await this.opts.onKnownCredentialsChanged?.(this.#knownCredentials);
   }
-  #reportIncomplete(logLabel) {
-    const notice = `agent-control: redacted/replay-incomplete ${logLabel} \u2014 preserving existing credential and awaiting authoritative hydration`;
+  #reportInfo(message) {
     if (this.opts.onInfo) {
-      this.opts.onInfo(notice);
+      this.opts.onInfo(message);
     } else {
-      this.opts.onError?.(new Error(notice));
+      this.opts.onError?.(new Error(message));
     }
+  }
+  #reportIncomplete(logLabel) {
+    this.#reportInfo(
+      `agent-control: redacted/replay-incomplete ${logLabel} \u2014 preserving existing credential and awaiting authoritative hydration`
+    );
   }
   /**
    * Queue a fire-and-forget `credential_request` for each ISSUED (github)
@@ -2149,15 +2162,13 @@ var INSTANCE_FINGERPRINT_MAX_LEN = 255;
 var ENV = {
   BOOTSTRAP_NONCE: "SPELLGUARD_BOOTSTRAP_NONCE",
   ENDPOINT: "SPELLGUARD_ENDPOINT",
-  AGENT_ID: "SPELLGUARD_AGENT_ID",
-  RAILWAY_SERVICE_ID: "RAILWAY_SERVICE_ID"
+  AGENT_ID: "SPELLGUARD_AGENT_ID"
 };
 function shouldRunManagedBootstrap(env = process.env) {
   const v = env[ENV.BOOTSTRAP_NONCE];
   return typeof v === "string" && v.length > 0;
 }
 async function resolveInstanceFingerprint(opts = {}) {
-  const env = opts.env ?? process.env;
   const warn = opts.warn ?? ((m) => console.warn(m));
   const fetchInstanceId = opts.fetchInstanceId ?? defaultFetchInstanceId;
   try {
@@ -2165,14 +2176,10 @@ async function resolveInstanceFingerprint(opts = {}) {
     if (id && id.length > 0) return truncate(id, INSTANCE_FINGERPRINT_MAX_LEN);
   } catch {
   }
-  const railwayId = env[ENV.RAILWAY_SERVICE_ID];
-  if (typeof railwayId === "string" && railwayId.length > 0) {
-    return truncate(railwayId, INSTANCE_FINGERPRINT_MAX_LEN);
-  }
   const host = (opts.hostnameImpl ?? hostname)();
   const now = (opts.nowImpl ?? Date.now)();
   warn(
-    "spellguard: instance fingerprint detection failed (no AWS IMDS, no RAILWAY_SERVICE_ID); using fallback. Server-side correlation will be best-effort."
+    "spellguard: instance fingerprint detection failed (no AWS IMDS); using fallback. Server-side correlation will be best-effort."
   );
   return truncate(`unknown-${host}-${now}`, INSTANCE_FINGERPRINT_MAX_LEN);
 }
@@ -2630,6 +2637,7 @@ export {
   AUTH_SUPERSEDED_CLOSE_REASONS,
   AgentControlClient,
   ENV,
+  INBOX_FRAME_TYPES,
   INSTANCE_FINGERPRINT_HEADER,
   INSTANCE_FINGERPRINT_MAX_LEN,
   MANAGED_MARKER_BASENAME,

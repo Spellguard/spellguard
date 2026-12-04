@@ -49,6 +49,7 @@
   },
   "scripts": {
     "build": "tsc",
+    "prepack": "pnpm run build && node ../../../scripts/add-esm-extensions.mjs dist",
     "dev": "tsc --watch --preserveWatchOutput",
     "test": "vitest",
     "typecheck": "tsc --noEmit",
@@ -67,5 +68,15 @@
     "vitest": "^4.1.11"
   },
   "keywords": ["messaging", "audit", "logging", "transparency", "commitment"],
-  "license": "MIT"
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Spellguard/spellguard.git",
+    "directory": "packages/amp/ts"
+  },
+  "homepage": "https://spellguard.ai",
+  "files": ["dist", "README.md", "LICENSE"],
+  "publishConfig": {
+    "access": "public"
+  }
 }

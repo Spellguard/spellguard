@@ -159,6 +159,12 @@ export default defineConfig({
       ),
       // The Demo page's demo registry, read by the demo fleet, management
       // and the dashboard (closed-only, like the fleet).
+      // The Managed Agents v2 contracts (C1 to C6), read by the worker and
+      // the contract tests by package name.
+      '@spellguard/runtime-contracts': resolve(
+        __dirname,
+        'packages/runtime-contracts/src/index.ts',
+      ),
       '@spellguard/policy-catalog': resolve(
         __dirname,
         'packages/policy-catalog/src/index.ts',

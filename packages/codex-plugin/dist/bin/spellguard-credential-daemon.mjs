@@ -274,6 +274,7 @@ var require_bufferutil = __commonJS({
 var require_buffer_util = __commonJS({
   "../../node_modules/ws/lib/buffer-util.js"(exports, module) {
     "use strict";
+    var { websocketMask, websocketUnmask } = __require("http");
     var { EMPTY_BUFFER } = require_constants();
     var FastBuffer = Buffer[Symbol.species];
     function concat(list, totalLength) {
@@ -328,7 +329,16 @@ var require_buffer_util = __commonJS({
       toBuffer,
       unmask: _unmask
     };
-    if (!process.env.WS_NO_BUFFER_UTIL) {
+    if (websocketMask) {
+      module.exports.mask = function(source, mask, output, offset, length) {
+        if (length < 24) _mask(source, mask, output, offset, length);
+        else websocketMask(source, mask, output, offset, length);
+      };
+      module.exports.unmask = function(buffer, mask) {
+        if (buffer.length < 24) _unmask(buffer, mask);
+        else websocketUnmask(buffer, mask);
+      };
+    } else if (!process.env.WS_NO_BUFFER_UTIL) {
       try {
         const bufferUtil = require_bufferutil();
         module.exports.mask = function(source, mask, output, offset, length) {
@@ -524,7 +534,7 @@ var require_permessage_deflate = __commonJS({
       acceptAsServer(offers) {
         const opts = this._options;
         const accepted = offers.find((params) => {
-          if (opts.serverNoContextTakeover === false && params.server_no_context_takeover || params.server_max_window_bits && (opts.serverMaxWindowBits === false || typeof opts.serverMaxWindowBits === "number" && opts.serverMaxWindowBits > params.server_max_window_bits) || typeof opts.clientMaxWindowBits === "number" && !params.client_max_window_bits) {
+          if (opts.serverNoContextTakeover === false && params.server_no_context_takeover || params.server_max_window_bits && (opts.serverMaxWindowBits === false || typeof opts.serverMaxWindowBits === "number" && opts.serverMaxWindowBits > params.server_max_window_bits) || typeof opts.clientMaxWindowBits === "number" && (typeof params.client_max_window_bits === "number" ? opts.clientMaxWindowBits > params.client_max_window_bits : !params.client_max_window_bits)) {
             return false;
           }
           return true;
@@ -1093,6 +1103,7 @@ var require_receiver = __commonJS({
         this._opcode = 0;
         this._totalPayloadLength = 0;
         this._messageLength = 0;
+        this._numFragments = 0;
         this._fragments = [];
         this._errored = false;
         this._loop = false;
@@ -1439,8 +1450,20 @@ var require_receiver = __commonJS({
             unmask(data, this._mask);
           }
         }
+        this._mask = void 0;
         if (this._opcode > 7) {
           this.controlMessage(data, cb);
+          return;
+        }
+        if (this._maxFragments > 0 && ++this._numFragments > this._maxFragments) {
+          const error = this.createError(
+            RangeError,
+            "Too many message fragments",
+            false,
+            1008,
+            "WS_ERR_TOO_MANY_BUFFERED_PARTS"
+          );
+          cb(error);
           return;
         }
         if (this._compressed) {
@@ -1449,17 +1472,6 @@ var require_receiver = __commonJS({
           return;
         }
         if (data.length) {
-          if (this._maxFragments > 0 && this._fragments.length >= this._maxFragments) {
-            const error = this.createError(
-              RangeError,
-              "Too many message fragments",
-              false,
-              1008,
-              "WS_ERR_TOO_MANY_BUFFERED_PARTS"
-            );
-            cb(error);
-            return;
-          }
           this._messageLength = this._totalPayloadLength;
           this._fragments.push(data);
         }
@@ -1489,17 +1501,6 @@ var require_receiver = __commonJS({
               cb(error);
               return;
             }
-            if (this._maxFragments > 0 && this._fragments.length >= this._maxFragments) {
-              const error = this.createError(
-                RangeError,
-                "Too many message fragments",
-                false,
-                1008,
-                "WS_ERR_TOO_MANY_BUFFERED_PARTS"
-              );
-              cb(error);
-              return;
-            }
             this._fragments.push(buf);
           }
           this.dataMessage(cb);
@@ -1522,6 +1523,7 @@ var require_receiver = __commonJS({
         this._totalPayloadLength = 0;
         this._messageLength = 0;
         this._fragmented = 0;
+        this._numFragments = 0;
         this._fragments = [];
         if (this._opcode === 2) {
           let data;
@@ -1781,12 +1783,15 @@ var require_sender = __commonJS({
           target[2] = target[3] = 0;
           target.writeUIntBE(dataLength, 4, 6);
         }
-        if (!options.mask) return [target, data];
+        if (!options.mask) {
+          return dataLength ? [target, data] : [target];
+        }
         target[1] |= 128;
         target[offset - 4] = mask[0];
         target[offset - 3] = mask[1];
         target[offset - 2] = mask[2];
         target[offset - 1] = mask[3];
+        if (!dataLength) return [target];
         if (skipMasking) return [target, data];
         if (merge) {
           applyMask(data, mask, target, offset, dataLength);
@@ -2543,6 +2548,7 @@ var require_websocket = __commonJS({
     var https = __require("https");
     var http = __require("http");
     var net = __require("net");
+    var querystring = __require("querystring");
     var tls = __require("tls");
     var { randomBytes, createHash: createHash2 } = __require("crypto");
     var { Duplex, Readable } = __require("stream");
@@ -2600,21 +2606,38 @@ var require_websocket = __commonJS({
           this._isServer = false;
           this._redirects = 0;
           if (protocols === void 0) {
-            protocols = [];
+            if (!options || options.protocols === void 0) {
+              protocols = [];
+            } else if (Array.isArray(options.protocols)) {
+              protocols = options.protocols;
+            } else {
+              protocols = [options.protocols];
+            }
           } else if (!Array.isArray(protocols)) {
             if (typeof protocols === "object" && protocols !== null) {
               options = protocols;
-              protocols = [];
+              if (options.protocols === void 0) {
+                protocols = [];
+              } else if (Array.isArray(options.protocols)) {
+                protocols = options.protocols;
+              } else {
+                protocols = [options.protocols];
+              }
             } else {
               protocols = [protocols];
             }
           }
-          initAsClient(this, address, protocols, options);
+          options = initAsClient(this, address, protocols, options);
         } else {
-          this._autoPong = options.autoPong;
-          this._closeTimeout = options.closeTimeout;
           this._isServer = true;
         }
+        if (options.autoPong) {
+          this._autoPong = true;
+          this._autoPongComplete = () => autoPongComplete(this);
+          this._pendingAutoPongs = 0;
+          this._maxPendingAutoPongs = options.maxPendingAutoPongs | 0;
+        }
+        this._closeTimeout = options.closeTimeout;
       }
       /**
        * For historical reasons, the custom "nodebuffer" type is used by the default
@@ -2801,7 +2824,6 @@ var require_websocket = __commonJS({
           }
           return;
         }
-        this._readyState = _WebSocket.CLOSING;
         this._sender.close(code, data, !this._isServer, (err) => {
           if (err) return;
           this._closeFrameSent = true;
@@ -2809,6 +2831,7 @@ var require_websocket = __commonJS({
             this._socket.end();
           }
         });
+        this._readyState = _WebSocket.CLOSING;
         setCloseTimer(this);
       }
       /**
@@ -3022,9 +3045,10 @@ var require_websocket = __commonJS({
         autoPong: true,
         closeTimeout: CLOSE_TIMEOUT,
         protocolVersion: protocolVersions[1],
-        maxBufferedChunks: 1024 * 1024,
-        maxFragments: 128 * 1024,
+        maxBufferedChunks: 256 * 1024,
+        maxFragments: 16 * 1024,
         maxPayload: 100 * 1024 * 1024,
+        maxPendingAutoPongs: 60,
         skipUTF8Validation: false,
         perMessageDeflate: true,
         followRedirects: false,
@@ -3033,14 +3057,13 @@ var require_websocket = __commonJS({
         socketPath: void 0,
         hostname: void 0,
         protocol: void 0,
+        protocols: void 0,
         timeout: void 0,
         method: "GET",
         host: void 0,
         path: void 0,
         port: void 0
       };
-      websocket._autoPong = opts.autoPong;
-      websocket._closeTimeout = opts.closeTimeout;
       if (!protocolVersions.includes(opts.protocolVersion)) {
         throw new RangeError(
           `Unsupported protocol version: ${opts.protocolVersion} (supported versions: ${protocolVersions.join(", ")})`
@@ -3056,10 +3079,9 @@ var require_websocket = __commonJS({
           throw new SyntaxError(`Invalid URL: ${address}`);
         }
       }
-      if (parsedUrl.protocol === "http:") {
-        parsedUrl.protocol = "ws:";
-      } else if (parsedUrl.protocol === "https:") {
-        parsedUrl.protocol = "wss:";
+      if (parsedUrl.protocol === "http:" || parsedUrl.protocol === "https:") {
+        parsedUrl = new URL2(parsedUrl);
+        parsedUrl.protocol = parsedUrl.protocol === "http:" ? "ws:" : "wss:";
       }
       websocket._url = parsedUrl.href;
       const isSecure = parsedUrl.protocol === "wss:";
@@ -3128,12 +3150,19 @@ var require_websocket = __commonJS({
         }
       }
       if (parsedUrl.username || parsedUrl.password) {
-        opts.auth = `${parsedUrl.username}:${parsedUrl.password}`;
+        const username = querystring.unescape(parsedUrl.username);
+        const password = querystring.unescape(parsedUrl.password);
+        opts.auth = `${username}:${password}`;
       }
       if (isIpcUrl) {
-        const parts = opts.path.split(":");
-        opts.socketPath = parts[0];
-        opts.path = parts[1];
+        const i = opts.path.indexOf(":");
+        if (i === -1) {
+          opts.socketPath = opts.path;
+          opts.path = "";
+        } else {
+          opts.socketPath = opts.path.slice(0, i);
+          opts.path = opts.path.slice(i + 1);
+        }
       }
       let req;
       if (opts.followRedirects) {
@@ -3277,6 +3306,7 @@ var require_websocket = __commonJS({
       } else {
         req.end();
       }
+      return opts;
     }
     function emitErrorAndClose(websocket, err) {
       websocket._readyState = WebSocket3.CLOSING;
@@ -3328,8 +3358,13 @@ var require_websocket = __commonJS({
     function receiverOnConclude(code, reason) {
       const websocket = this[kWebSocket];
       websocket._closeFrameReceived = true;
-      websocket._closeMessage = reason;
       websocket._closeCode = code;
+      if (reason.length === 0) {
+        websocket._closeMessage = EMPTY_BUFFER;
+      } else {
+        websocket._closeMessage = Buffer.allocUnsafeSlow(reason.length);
+        websocket._closeMessage.set(reason);
+      }
       if (websocket._socket[kWebSocket] === void 0) return;
       websocket._socket.removeListener("data", socketOnData);
       process.nextTick(resume, websocket._socket);
@@ -3360,8 +3395,18 @@ var require_websocket = __commonJS({
     }
     function receiverOnPing(data) {
       const websocket = this[kWebSocket];
-      if (websocket._autoPong) websocket.pong(data, !this._isServer, NOOP);
+      if (websocket._autoPong && websocket.readyState === WebSocket3.OPEN) {
+        if (websocket._maxPendingAutoPongs > 0 && websocket._pendingAutoPongs >= websocket._maxPendingAutoPongs) {
+          websocket.terminate();
+        } else {
+          websocket._pendingAutoPongs++;
+          websocket.pong(data, !this._isServer, websocket._autoPongComplete);
+        }
+      }
       websocket.emit("ping", data);
+    }
+    function autoPongComplete(websocket) {
+      websocket._pendingAutoPongs--;
     }
     function receiverOnPong(data) {
       this[kWebSocket].emit("pong", data);
@@ -3610,12 +3655,14 @@ var require_websocket_server = __commonJS({
        *     called
        * @param {Function} [options.handleProtocols] A hook to handle protocols
        * @param {String} [options.host] The hostname where to bind the server
-       * @param {Number} [options.maxBufferedChunks=1048576] The maximum number of
+       * @param {Number} [options.maxBufferedChunks=262144] The maximum number of
        *     buffered data chunks
-       * @param {Number} [options.maxFragments=131072] The maximum number of message
+       * @param {Number} [options.maxFragments=16384] The maximum number of message
        *     fragments
        * @param {Number} [options.maxPayload=104857600] The maximum allowed message
        *     size
+       * @param {Number} [options.maxPendingAutoPongs=60] The maximum number of
+       *     pending automatic pongs
        * @param {Boolean} [options.noServer=false] Enable no server mode
        * @param {String} [options.path] Accept only connections matching this path
        * @param {(Boolean|Object)} [options.perMessageDeflate=false] Enable/disable
@@ -3635,9 +3682,10 @@ var require_websocket_server = __commonJS({
         options = {
           allowSynchronousEvents: true,
           autoPong: true,
-          maxBufferedChunks: 1024 * 1024,
-          maxFragments: 128 * 1024,
+          maxBufferedChunks: 256 * 1024,
+          maxFragments: 16 * 1024,
           maxPayload: 100 * 1024 * 1024,
+          maxPendingAutoPongs: 60,
           skipUTF8Validation: false,
           perMessageDeflate: false,
           handleProtocols: null,
@@ -6621,10 +6669,8 @@ var AgentControlClient = class {
       case "hello": {
         const hasStaleState = this.#lastServerSeq !== "0" || this.#knownCredentials.length > 0;
         if (frame.is_fresh_channel && hasStaleState) {
-          this.opts.onError?.(
-            new Error(
-              `agent-control: server signaled fresh channel; resetting cursor (was=${this.#lastServerSeq}, server=${frame.current_seq})`
-            )
+          this.#reportInfo(
+            `agent-control: server signaled fresh channel; resetting cursor (was=${this.#lastServerSeq}, server=${frame.current_seq})`
           );
           const preResetKnown = this.#knownCredentials;
           this.#lastServerSeq = "0";
@@ -6939,13 +6985,17 @@ var AgentControlClient = class {
     this.#knownCredentials = next;
     await this.opts.onKnownCredentialsChanged?.(this.#knownCredentials);
   }
-  #reportIncomplete(logLabel) {
-    const notice = `agent-control: redacted/replay-incomplete ${logLabel} \u2014 preserving existing credential and awaiting authoritative hydration`;
+  #reportInfo(message) {
     if (this.opts.onInfo) {
-      this.opts.onInfo(notice);
+      this.opts.onInfo(message);
     } else {
-      this.opts.onError?.(new Error(notice));
+      this.opts.onError?.(new Error(message));
     }
+  }
+  #reportIncomplete(logLabel) {
+    this.#reportInfo(
+      `agent-control: redacted/replay-incomplete ${logLabel} \u2014 preserving existing credential and awaiting authoritative hydration`
+    );
   }
   /**
    * Queue a fire-and-forget `credential_request` for each ISSUED (github)
@@ -8313,7 +8363,7 @@ function installCodexCredentialHelper(args) {
 }
 
 // src/lib/commit-observation-emitter.ts
-import { posix } from "node:path";
+import { posix as posix2 } from "node:path";
 
 // src/lib/diff-overlap.ts
 function linesAddedByEdit(edit) {
@@ -8367,6 +8417,80 @@ function computeAttribution(input) {
   };
 }
 
+// src/lib/edit-contest.ts
+import { posix } from "node:path";
+var STRUCTURED_RECORD_LATENCY_MS = 3e3;
+var OTHER_AGENT_ACTIVE_MS = 10 * 60 * 1e3;
+function fileKey(path) {
+  return posix.normalize(path).replace(/^\.\//, "");
+}
+function landingInterval(row) {
+  const recorded = Date.parse(row.timestamp);
+  const start = row.windowStart ? Date.parse(row.windowStart) : recorded - STRUCTURED_RECORD_LATENCY_MS;
+  const end = row.windowEnd ? Date.parse(row.windowEnd) : recorded;
+  return Number.isNaN(start) || Number.isNaN(end) ? null : { start, end };
+}
+function overlaps(a, b) {
+  if (!a || !b) return true;
+  return a.start <= b.end && b.start <= a.end;
+}
+function isInferred(row) {
+  return row.origin === "inferred";
+}
+function claimInterval(row) {
+  const landing = landingInterval(row);
+  if (!landing || !row.claimStart) return landing;
+  const start = Date.parse(row.claimStart);
+  return Number.isNaN(start) ? null : { start, end: landing.end };
+}
+function inBaseline(other, row) {
+  if (!wasVisibleTo(other, row)) return false;
+  const otherLanding = landingInterval(other);
+  const realStart = landingInterval(row)?.start;
+  return otherLanding !== null && realStart !== void 0 && otherLanding.end < realStart;
+}
+function wasVisibleTo(other, row) {
+  const seen = row.baselineSeenId;
+  return seen != null && other.id != null && other.id <= seen;
+}
+function isContested(row, sameFile) {
+  if (!isInferred(row)) return false;
+  const claim = claimInterval(row);
+  return sameFile.some(
+    (other) => other.agentId !== row.agentId && overlaps(claim, landingInterval(other)) && !inBaseline(other, row)
+  );
+}
+function groupByFile(spans) {
+  const byFile = /* @__PURE__ */ new Map();
+  for (const span of spans) {
+    const key = fileKey(span.filePath);
+    const list = byFile.get(key);
+    if (list) list.push(span);
+    else byFile.set(key, [span]);
+  }
+  return byFile;
+}
+function uncontestedEdits(rows, spans) {
+  const byFile = groupByFile(spans);
+  return rows.filter(
+    (row) => !isContested(row, byFile.get(fileKey(row.filePath)) ?? [])
+  );
+}
+function contestSettleDelayMs(own, spans, agentId, nowMs) {
+  let newestInferredEnd = Number.NEGATIVE_INFINITY;
+  for (const row of own) {
+    if (!isInferred(row)) continue;
+    const end = landingInterval(row)?.end ?? Number.NEGATIVE_INFINITY;
+    newestInferredEnd = Math.max(newestInferredEnd, end);
+  }
+  const settlesAt = newestInferredEnd + STRUCTURED_RECORD_LATENCY_MS;
+  if (!(settlesAt > nowMs)) return 0;
+  const otherActive = spans.some(
+    (span) => span.agentId !== agentId && nowMs - Date.parse(span.timestamp) < OTHER_AGENT_ACTIVE_MS
+  );
+  return otherActive ? Math.min(settlesAt - nowMs, STRUCTURED_RECORD_LATENCY_MS) : 0;
+}
+
 // src/lib/git-remote-canonicalizer.ts
 var GITHUB_HOST_ALIASES = /* @__PURE__ */ new Set(["github.com", "ssh.github.com"]);
 function canonicalizeGitRemote(raw) {
@@ -8411,7 +8535,10 @@ function canonicalizeGitRemote(raw) {
 
 // src/lib/commit-observation-emitter.ts
 function normalizePath(p) {
-  return posix.normalize(p).replace(/^\.\//, "");
+  return posix2.normalize(p).replace(/^\.\//, "");
+}
+function defaultSleep(ms) {
+  return new Promise((resolve4) => setTimeout(resolve4, ms));
 }
 async function emitCommitObservation(input) {
   const canon = canonicalizeGitRemote(input.remoteUrl);
@@ -8435,10 +8562,23 @@ async function emitCommitObservation(input) {
   const sinceIso = new Date(Date.now() - 24 * 60 * 60 * 1e3).toISOString();
   let edits;
   try {
-    edits = await input.store.queryByDir({
+    const agentId = input.sessionContext.agentId;
+    const spansNow = () => input.store.querySpansAllAgents({
       workingDir: input.workingDir,
       sinceIso
     });
+    const own = await input.store.queryByDir({
+      workingDir: input.workingDir,
+      agentId,
+      sinceIso
+    });
+    let spans = await spansNow();
+    const delay = contestSettleDelayMs(own, spans, agentId, Date.now());
+    if (delay > 0) {
+      await (input.sleep ?? defaultSleep)(delay);
+      spans = await spansNow();
+    }
+    edits = uncontestedEdits(own, spans);
   } catch (err) {
     console.error(
       "[commit-observation-emitter] store.queryByDir failed:",
@@ -9640,11 +9780,50 @@ function noopStore() {
     async queryByDir(_input) {
       return [];
     },
+    async queryByDirAllAgents(_input) {
+      return [];
+    },
+    async querySpansAllAgents(_input) {
+      return [];
+    },
+    async queryFileHistory(_input) {
+      return [];
+    },
     async pruneOlderThan(_input) {
     },
     close() {
     }
   };
+}
+var ADDED_COLUMNS = [
+  ["origin", "TEXT"],
+  ["fragment", "INTEGER"],
+  ["window_start", "TEXT"],
+  ["window_end", "TEXT"],
+  ["claim_start", "TEXT"],
+  ["baseline_seen_id", "INTEGER"]
+];
+function ensureAddedColumns(db) {
+  const present = new Set(
+    db.prepare("SELECT name FROM pragma_table_info('edits')").all().map((column) => column.name)
+  );
+  for (const [name, type] of ADDED_COLUMNS) {
+    if (present.has(name)) continue;
+    try {
+      db.exec(`ALTER TABLE edits ADD COLUMN ${name} ${type}`);
+    } catch (err) {
+      if (!/duplicate column/i.test(String(err?.message))) throw err;
+    }
+  }
+}
+var SELECT_COLUMNS = `
+  id, working_dir AS workingDir, file_path AS filePath,
+  content_before AS contentBefore, content_after AS contentAfter,
+  session_id AS sessionId, agent_id AS agentId, timestamp, origin,
+  fragment, window_start AS windowStart, window_end AS windowEnd,
+  claim_start AS claimStart, baseline_seen_id AS baselineSeenId`;
+function fromRow(row) {
+  return { ...row, fragment: row.fragment === 1 || row.fragment === true };
 }
 function openEditStore(opts) {
   if (!backend) return noopStore();
@@ -9652,9 +9831,9 @@ function openEditStore(opts) {
   tryChmod(opts.rootDir, 448);
   const dbPath = join7(opts.rootDir, "edits.db");
   const db = backend.open(dbPath);
+  db.pragma("busy_timeout = 5000");
   db.pragma("journal_mode = WAL");
   db.pragma("synchronous = NORMAL");
-  db.pragma("busy_timeout = 5000");
   db.exec(`
     CREATE TABLE IF NOT EXISTS edits (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -9664,18 +9843,49 @@ function openEditStore(opts) {
       content_after TEXT NOT NULL,
       session_id TEXT NOT NULL,
       agent_id TEXT NOT NULL,
-      timestamp TEXT NOT NULL
+      timestamp TEXT NOT NULL,
+      origin TEXT,
+      fragment INTEGER,
+      window_start TEXT,
+      window_end TEXT,
+      claim_start TEXT,
+      baseline_seen_id INTEGER
     );
     CREATE INDEX IF NOT EXISTS edits_dir_ts ON edits (working_dir, timestamp);
   `);
+  ensureAddedColumns(db);
   const insert = db.prepare(`
-    INSERT INTO edits (working_dir, file_path, content_before, content_after, session_id, agent_id, timestamp)
-    VALUES (@workingDir, @filePath, @contentBefore, @contentAfter, @sessionId, @agentId, @timestamp)
+    INSERT INTO edits (working_dir, file_path, content_before, content_after,
+                       session_id, agent_id, timestamp, origin, fragment,
+                       window_start, window_end, claim_start, baseline_seen_id)
+    VALUES (@workingDir, @filePath, @contentBefore, @contentAfter, @sessionId,
+            @agentId, @timestamp, @origin, @fragment, @windowStart, @windowEnd,
+            @claimStart, @baselineSeenId)
   `);
   const queryStmt = db.prepare(`
-    SELECT working_dir AS workingDir, file_path AS filePath,
-           content_before AS contentBefore, content_after AS contentAfter,
-           session_id AS sessionId, agent_id AS agentId, timestamp
+    SELECT ${SELECT_COLUMNS}
+    FROM edits
+    WHERE working_dir = @workingDir AND agent_id = @agentId
+      AND (@since IS NULL OR timestamp >= @since)
+    ORDER BY timestamp ASC
+  `);
+  const queryAllAgentsStmt = db.prepare(`
+    SELECT ${SELECT_COLUMNS}
+    FROM edits
+    WHERE working_dir = @workingDir AND (@since IS NULL OR timestamp >= @since)
+    ORDER BY timestamp ASC
+  `);
+  const queryFileStmt = db.prepare(`
+    SELECT ${SELECT_COLUMNS}
+    FROM edits
+    WHERE working_dir = @workingDir AND file_path = @filePath
+      AND (@since IS NULL OR timestamp >= @since)
+    ORDER BY timestamp DESC, id DESC
+  `);
+  const querySpansStmt = db.prepare(`
+    SELECT id, file_path AS filePath, agent_id AS agentId, timestamp, origin,
+           window_start AS windowStart, window_end AS windowEnd,
+           claim_start AS claimStart, baseline_seen_id AS baselineSeenId
     FROM edits
     WHERE working_dir = @workingDir AND (@since IS NULL OR timestamp >= @since)
     ORDER BY timestamp ASC
@@ -9690,13 +9900,41 @@ function openEditStore(opts) {
   }
   return {
     async record(r) {
-      insert.run(r);
+      insert.run({
+        ...r,
+        origin: r.origin ?? null,
+        fragment: r.fragment ? 1 : 0,
+        windowStart: r.windowStart ?? null,
+        windowEnd: r.windowEnd ?? null,
+        claimStart: r.claimStart ?? null,
+        baselineSeenId: r.baselineSeenId ?? null
+      });
     },
     async queryByDir(input) {
       return queryStmt.all({
         workingDir: input.workingDir,
+        agentId: input.agentId,
+        since: input.sinceIso ?? null
+      }).map(fromRow);
+    },
+    async queryByDirAllAgents(input) {
+      return queryAllAgentsStmt.all({
+        workingDir: input.workingDir,
+        since: input.sinceIso ?? null
+      }).map(fromRow);
+    },
+    async querySpansAllAgents(input) {
+      return querySpansStmt.all({
+        workingDir: input.workingDir,
         since: input.sinceIso ?? null
       });
+    },
+    async queryFileHistory(input) {
+      return queryFileStmt.all({
+        workingDir: input.workingDir,
+        filePath: input.filePath,
+        since: input.sinceIso ?? null
+      }).map(fromRow);
     },
     async pruneOlderThan(input) {
       pruneStmt.run({ cutoff: input.olderThanIso });

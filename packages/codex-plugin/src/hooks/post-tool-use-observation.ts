@@ -37,7 +37,7 @@ import { captureBashEdits } from '../lib/bash-edit-capture';
 import { emitCommitObservation } from '../lib/commit-observation-emitter';
 import { openEditStore } from '../lib/edit-store';
 import {
-  detectGitOp,
+  detectGitOps,
   detectTreeMaterializingGitOp,
   isAmendCommit,
 } from '../lib/git-command-parser';
@@ -117,8 +117,9 @@ export async function runPostToolUse(
   }
 
   const cmd = input.toolArgs.join(' ');
-  const op = isBash ? detectGitOp(cmd) : null;
-  const isCommit = op === 'commit';
+  // Any commit in the command, not only a first one: `git push && git commit`
+  // commits too (#2081).
+  const isCommit = isBash && detectGitOps(cmd).has('commit');
 
   // Capture tool-authored file changes into the edit store so diff-overlap can
   // attribute them (see captureToolEditsForCommand). Non-fatal — it never throws.
@@ -365,30 +366,31 @@ async function recordStructuredEdit(input: PostToolUseInput): Promise<void> {
   // enforced at the natural call site.
   if (input.toolName !== 'Edit' && input.toolName !== 'Write') return;
 
-  const editStore = openEditStore({
-    rootDir: input.editsRootDir ?? join(homedir(), '.spellguard'),
-  });
+  let editStore: ReturnType<typeof openEditStore> | undefined;
   try {
-    try {
-      // Key edits by git toplevel so the SessionStart watcher's emit-time
-      // queryByDir lookup aligns with what `git show` emits.
-      const workingDir = resolveGitRoot(input.cwd);
-      await recordEditFromToolUse({
-        store: editStore,
-        sessionContext: {
-          sessionId: input.clientSessionId,
-          agentId: input.agentId,
-          workingDir,
-        },
-        toolName: input.toolName,
-        toolInput: (input.toolInput ?? {}) as ToolInput,
-      });
-    } catch (err) {
-      // Edit-store failures must not break the unrelated git-commit
-      // observation path. Log and continue.
-      console.error('[post-tool-use] edit-store record failed:', err);
-    }
+    // Opening can fail too (another hook can hold the store's lock); it must
+    // not break the git-commit observation path either.
+    editStore = openEditStore({
+      rootDir: input.editsRootDir ?? join(homedir(), '.spellguard'),
+    });
+    // Key edits by git toplevel so the SessionStart watcher's emit-time
+    // queryByDir lookup aligns with what `git show` emits.
+    const workingDir = resolveGitRoot(input.cwd);
+    await recordEditFromToolUse({
+      store: editStore,
+      sessionContext: {
+        sessionId: input.clientSessionId,
+        agentId: input.agentId,
+        workingDir,
+      },
+      toolName: input.toolName,
+      toolInput: (input.toolInput ?? {}) as ToolInput,
+    });
+  } catch (err) {
+    // Edit-store failures must not break the unrelated git-commit
+    // observation path. Log and continue.
+    console.error('[post-tool-use] edit-store record failed:', err);
   } finally {
-    editStore.close();
+    editStore?.close();
   }
 }

@@ -1,0 +1,22 @@
+{
+  "name": "@spellguard/llm-wire-formats",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Model API wire formats (Anthropic Messages, OpenAI Responses, OpenAI Chat Completions): request and response parsers, SSE framing and tool-call withholding, shared by the Verifier LLM gateway and the OpenShell middleware",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "files": ["src", "README.md"],
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.7.0"
+  }
+}
