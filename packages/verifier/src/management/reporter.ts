@@ -11,6 +11,7 @@
 import type { AuditCommitment } from '@spellguard/amp';
 import { getActiveProfile } from '../profile/registry';
 import type { PolicyCheckResult } from '../proxy/policy-evaluator';
+import { auditCapsuleFor, capsulesEnabled } from './audit-capsule';
 import { loadAuditSigningKey, signAuditEntry } from './audit-signing';
 import { getAgentAuditBinding, refreshAgentAuditBinding } from './policy-cache';
 import { signRequest } from './request-signer';
@@ -53,6 +54,12 @@ interface AuditLogEntry {
   verifierSignature: string;
   /** The exact text signed (packages/audit-verify/SPEC.md, "Signed records"). */
   signedRecord?: string;
+  /**
+   * The record as an Agent Action Capsule, and its Producer Envelope as hex
+   * (SPEC.md, "Agent Action Capsules"); only with VERIFIER_AUDIT_CAPSULES on.
+   */
+  capsule?: string;
+  capsuleEnvelope?: string;
   commitmentTxId?: string;
   eventType?: string;
   needsReview?: boolean;
@@ -429,19 +436,45 @@ async function flushNextBatch(): Promise<void> {
  * Signs each entry not yet signed, after its metadata is final and just before
  * it leaves this Verifier (audit-signing.ts). An entry keeps its signature
  * across retries. Without a key, entries go unsigned.
+ *
+ * With VERIFIER_AUDIT_CAPSULES on, a newly signed entry is also stated as an
+ * Agent Action Capsule over the same values (audit-capsule.ts). A capsule that
+ * cannot be made is left out; the entry is reported signed, as before.
  */
 async function signEntries(entries: AuditLogEntry[]): Promise<void> {
   const key = await loadAuditSigningKey();
   if (!key) return;
+  const withCapsules = capsulesEnabled();
   for (const entry of entries) {
     if (entry.signedRecord) continue;
+    let values: Awaited<ReturnType<typeof signAuditEntry>>['values'];
     try {
       const signed = await signAuditEntry(entry, key);
       entry.signedRecord = signed.signedRecord;
       entry.verifierSignature = signed.verifierSignature;
+      values = signed.values;
     } catch (err) {
       console.error(
         '[ManagementReporter] Could not sign an audit entry; reporting it unsigned:',
+        err,
+      );
+      continue;
+    }
+    if (!withCapsules) continue;
+    try {
+      const capsule = await auditCapsuleFor(
+        values,
+        getAgentAuditBinding(entry.agentId)?.organizationId,
+        key,
+        withCapsules,
+      );
+      if (capsule) {
+        entry.capsule = capsule.capsule;
+        entry.capsuleEnvelope = capsule.capsuleEnvelope;
+      }
+    } catch (err) {
+      console.error(
+        '[ManagementReporter] Could not state an audit entry as a capsule; reporting it without one:',
         err,
       );
     }

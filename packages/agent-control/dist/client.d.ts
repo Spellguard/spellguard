@@ -61,8 +61,8 @@ export type StartCredentials = {
     /**
      * Managed-provisioning bootstrap mode.
      *
-     * Used when the client is started on a managed agent host (Lightsail
-     * instance / Railway service) via cloud-init / start-script. The
+     * Used when the client is started on a managed agent host (an EC2
+     * instance) via its boot script. The
      * server-side bootstrap nonce was minted at provision time with
      * `kind:'managed-provisioning'` and carries the agent_id + org binding,
      * so the URL query elides `ct` and `orgId` — the server resolves both

@@ -51,7 +51,7 @@ import { type A2aArtifact, type A2aMessage, type A2aTask, type A2aTaskState } fr
  *
  * MUST match the server-side value.
  */
-export declare const AGENT_CONTROL_PROTOCOL_VERSION: "5";
+export declare const AGENT_CONTROL_PROTOCOL_VERSION: "6";
 export type AgentControlProtocolVersion = typeof AGENT_CONTROL_PROTOCOL_VERSION;
 /** Provider-specific GitHub identity payload. */
 export interface GithubProviderData {
@@ -708,6 +708,15 @@ export interface ResumeFrame extends ClientFrameBase {
      * plugin can hold one GitHub credential per GitHub org simultaneously.
      * The server persists these on the agent row; absence = legacy. */
     capabilities?: string[];
+    /**
+     * I1 (C4 version 8 `InboxCursorSchema`): sent with the `inbox_v1`
+     * capability by a sandbox box daemon only. The highest inbox sequence the
+     * box has settled in its ledger.
+     */
+    inbox_cursor?: {
+        v: 1;
+        last_handled_inbox_seq: string;
+    };
 }
 export interface CredentialRequestFrame extends ClientFrameBase {
     type: 'credential_request';
@@ -918,16 +927,55 @@ export interface A2aMessageDeliveryFrame extends ClientFrameBase {
 }
 export type ClientFrame = BootstrapRequestFrame | ResumeFrame | CredentialRequestFrame | AckClientFrame | CloudflareCredentialAppliedFrame | GithubGrantsAppliedFrame | PingFrame | ChannelReadyFrame | LoginRelayUpdateFrame | A2aConfigAppliedFrame | A2aHandlerInventoryFrame | A2aMaintenanceResultFrame | A2aSupervisionKeepaliveFrame | A2aSessionRegisterFrame | A2aTaskCreateFrame | A2aTaskReadFrame | A2aDeferredAcceptedFrame | A2aMessageDeliveryFrame | A2aTaskUpdateFrame | A2aMessageClientFrame;
 /** The five frame families multiplexed over the single agent-control socket. */
-export type FrameFamily = 'lifecycle' | 'credential' | 'login' | 'relay' | 'a2a';
+export type FrameFamily = 'lifecycle' | 'credential' | 'login' | 'relay' | 'a2a' | 'inbox';
+/** Control plane → box: one allowed inbox item. */
+export interface InboxItemServerFrame {
+    type: 'inbox_item';
+    v: 1;
+    inbox_seq: string;
+    source: string;
+    item_id: string;
+    received_at: string;
+    delivery: number;
+    verdict: 'allow';
+    payload: string;
+    content_type: 'application/json';
+}
+/** Box → control plane: the acknowledgement of one inbox item. */
+export interface InboxAckClientFrame {
+    type: 'inbox_ack';
+    v: 1;
+    client_msg_id: string;
+    inbox_seq: string;
+    outcome: 'handled' | 'refused' | 'unreadable';
+    reason?: 'unknown_source' | 'framework_refused' | 'unsupported_version' | 'malformed';
+}
+/**
+ * Box to control plane: what the box did with the runtime section of the
+ * `config_updated` of ring sequence `config_seq` (C4 version 8
+ * `RuntimeConfigAppliedFrameSchema`, C6 version 5). Sent only by a sandbox
+ * box daemon that advertised `runtime_config_v1`; like the inbox frames it
+ * is outside `ClientFrame` and read only from such a connection.
+ */
+export interface RuntimeConfigAppliedClientFrame {
+    type: 'runtime_config_applied';
+    v: 1;
+    client_msg_id: string;
+    config_seq: string;
+    outcome: 'applied' | 'placeholders_refused' | 'not_applied';
+    reason?: 'malformed' | 'write_failed';
+}
+/** The inbox frame types. */
+export declare const INBOX_FRAME_TYPES: ReadonlySet<string>;
 /** Every frame `type` on the wire — server-emitted or client-emitted. */
-type AnyFrameType = ServerFrame['type'] | ClientFrame['type'];
+type AnyFrameType = ServerFrame['type'] | ClientFrame['type'] | InboxItemServerFrame['type'] | InboxAckClientFrame['type'] | RuntimeConfigAppliedClientFrame['type'];
 /** Total classifier: the family of any server- or client-frame `type`. */
 export declare function frameFamily(type: AnyFrameType): FrameFamily;
 /**
  * Total classifier: the QoS of any SERVER frame `type`. Reliable frames enter
  * the seq stream and the resume ring buffer; transient frames never do.
  */
-export declare function frameQos(type: ServerFrame['type']): 'reliable' | 'transient';
+export declare function frameQos(type: ServerFrame['type'] | InboxItemServerFrame['type']): 'reliable' | 'transient';
 /**
  * Conservative cross-language normalized-size budget for arbitrary JSON.
  *

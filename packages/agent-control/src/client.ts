@@ -142,8 +142,8 @@ export type StartCredentials =
       /**
        * Managed-provisioning bootstrap mode.
        *
-       * Used when the client is started on a managed agent host (Lightsail
-       * instance / Railway service) via cloud-init / start-script. The
+       * Used when the client is started on a managed agent host (an EC2
+       * instance) via its boot script. The
        * server-side bootstrap nonce was minted at provision time with
        * `kind:'managed-provisioning'` and carries the agent_id + org binding,
        * so the URL query elides `ct` and `orgId` — the server resolves both
@@ -1231,10 +1231,8 @@ export class AgentControlClient {
         const hasStaleState =
           this.#lastServerSeq !== '0' || this.#knownCredentials.length > 0;
         if (frame.is_fresh_channel && hasStaleState) {
-          this.opts.onError?.(
-            new Error(
-              `agent-control: server signaled fresh channel; resetting cursor (was=${this.#lastServerSeq}, server=${frame.current_seq})`,
-            ),
+          this.#reportInfo(
+            `agent-control: server signaled fresh channel; resetting cursor (was=${this.#lastServerSeq}, server=${frame.current_seq})`,
           );
           // Capture the pre-reset projection BEFORE zeroing local state,
           // then send a one-shot Resume with the captured known_credentials
@@ -1752,13 +1750,18 @@ export class AgentControlClient {
     await this.opts.onKnownCredentialsChanged?.(this.#knownCredentials);
   }
 
-  #reportIncomplete(logLabel: string): void {
-    const notice = `agent-control: redacted/replay-incomplete ${logLabel} — preserving existing credential and awaiting authoritative hydration`;
+  #reportInfo(message: string): void {
     if (this.opts.onInfo) {
-      this.opts.onInfo(notice);
+      this.opts.onInfo(message);
     } else {
-      this.opts.onError?.(new Error(notice));
+      this.opts.onError?.(new Error(message));
     }
+  }
+
+  #reportIncomplete(logLabel: string): void {
+    this.#reportInfo(
+      `agent-control: redacted/replay-incomplete ${logLabel} — preserving existing credential and awaiting authoritative hydration`,
+    );
   }
 
   /**
@@ -2025,7 +2028,7 @@ export function makeErrorSafeWebSocket(
     // listeners while tearing the socket down, so without a permanent listener
     // here that emit becomes an uncaught exception that crashes the whole
     // process — killing a managed-bootstrap claim before PartySocket's
-    // `maxRetries: Infinity` can reconnect. (This bricked a real Lightsail
+    // `maxRetries: Infinity` can reconnect. (This bricked a real managed
     // agent on first boot: the transient connect timeout crashed `spellguard-
     // setup`, the agent secret was never persisted, and the box was stuck
     // `no-agent-secret` forever.) The no-op listener guarantees the emit is

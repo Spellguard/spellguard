@@ -199,6 +199,163 @@ It is locked in compliance mode like a checkpoint. Its **upload time**, the
 records: a key cannot vouch for a record dated before it was published, so a
 key stolen later cannot be used to sign records into the past.
 
+## Agent Action Capsules
+
+A Verifier can also state each record it signs as an **Agent Action Capsule**:
+the record format of the open Evidence Layer,
+[draft-mih-scitt-agent-action-capsule](https://datatracker.ietf.org/doc/draft-mih-scitt-agent-action-capsule/)
+(format 4), a profile of IETF SCITT (RFC 9943). It signs the capsule's id with
+the same audit signing key, in a **Producer Envelope**: a COSE_Sign1 object
+whose payload is the capsule id's 32 bytes and whose `kid` is the key's 32-byte
+public key (the draft's "Producer Envelope wire profile"). Anyone with a
+conforming capsule verifier can then check the capsule without Spellguard's
+code.
+
+A capsule states the same decision as the signed record, in a shared format; it
+adds no claim of its own. It is not part of the checkpointed record. A record
+may have no capsule: records written before capsules were turned on, records
+whose organization the Verifier did not know, and records Spellguard's control
+plane writes, except a person's decision
+([Human approval capsules](#human-approval-capsules)). A missing capsule proves
+nothing either way.
+
+### The capsule
+
+A capsule is a JSON object. Its `capsule_id` is the SHA-256 of the JSON
+Canonicalization Scheme (RFC 8785) text of every other member, as the draft
+defines. Spellguard's capsules hold exactly these members:
+
+| Member | Value |
+|---|---|
+| `spec_version` | `"draft-mih-scitt-agent-action-capsule-05"` |
+| `format_version` | `"4"` |
+| `canonicalization_id` | `"jcs"` |
+| `capsule_id` | 64 lowercase hex characters |
+| `action_id` | the record's `id` |
+| `action_type` | `"decide"` |
+| `operator` | the record's `organization_id` |
+| `developer` | the record's `agent_id` |
+| `timestamp` | the record's `timestamp` (RFC 3339, UTC, ending in `Z`) |
+| `disposition` | see below |
+| `assurance` | `{"attestation_mode": "self_attested", "effect_mode": "not_applicable", "ledger_mode": "standalone"}` |
+| `constraints` | one constraint record per policy check, in order; see below |
+| `ai.spellguard.audit_record` | the signed record's values, see below |
+
+**`disposition`** follows from `response_level`:
+
+| `response_level` | `disposition` |
+|---|---|
+| `block`, `quarantine` | `{"approver": "policy", "decision": "reject", "human_disposed": false, "verdict_class": "blocked"}` |
+| `rate_limit` | `{"approver": "policy", "decision": "reject", "human_disposed": false, "verdict_class": "denied"}` |
+| anything else | `{"approver": "policy", "decision": "accept", "human_disposed": false}` |
+
+A capsule records the Verifier's decision, not its effect, so it has no
+`effect` member and `effect_mode` is `not_applicable`. A Verifier does not
+observe whether a message it let through was delivered, and claims nothing
+about it.
+
+**`constraints`** holds, for each policy check in `ai.spellguard.audit_record`,
+in the same order:
+
+```json
+{"id": "ai.spellguard.policy_check", "result": "pass", "severity": "info", "blocking": false}
+```
+
+- `result` is `"fail"` when the check's `decision` is `deny`, and `"pass"`
+  otherwise.
+- `blocking` is `true` when the check's `decision` is `deny` and its
+  `response_level` is `block`, `quarantine` or `rate_limit`.
+- `severity` is the check's `severity`, or `"unspecified"` when it has none.
+
+**`ai.spellguard.audit_record`** is a JSON object with the signed record's
+fields ([The signed record](#the-signed-record)) except `key_id` and
+`signed_at`: `format` (always `1`), `id`, `agent_id`, `direction`, `sender_id`,
+`recipient_id`, `timestamp`, `message_hash`, `attestation_level`,
+`correlation_id`, `event_type`, `response_level`, `policy_checks`,
+`archive_ref`, `archive_sha256` and `verifier_id`, with the same types and
+values the Verifier signs.
+
+The export carries the capsule's exact text and the envelope's bytes beside the
+record (`capsule` and `capsule_envelope`, below).
+
+### Human approval capsules
+
+Spellguard's control plane (Management) records each decision a person makes
+on an agent's work, such as approving or rejecting a pull request, as an audit
+record of its own, and states it as a capsule. Its `event_type` is
+`hitl.accepted` or `hitl.rejected`, its `verifier_id` is `management-worker`,
+and its `policy_checks` is `[]`. Such a capsule differs from a Verifier's in
+three ways:
+
+- `disposition` follows from `event_type`, not `response_level`:
+  `{"approver": "human", "decision": "accept", "human_disposed": true}` for
+  `hitl.accepted`, and the same with `"reject"` for `hitl.rejected`.
+- `constraints` is `[]`: a person's decision runs no policy.
+- Management signs its Producer Envelope with **Management's audit key**, an
+  Ed25519 key published once at `audit-checkpoints/keys/<key id>.json`, like a
+  Verifier key and with the same fields, except that `kind` is
+  `management-audit-key`. A Verifier key never vouches for a person's decision,
+  and Management's key never vouches for a Verifier's.
+
+The record names the person; the capsule does not. The capsule draft keeps
+identifiers out of capsules, even as digests a guess could match, so the
+record's `metadata.approval_statement` holds a one-line JSON **approval
+statement** (who decided, how, on what, and when, with a random 32-byte salt),
+and the record's `message_hash` is the SHA-256 of that statement's UTF-8 bytes.
+The capsule states `message_hash`, so it commits to the person without naming
+them: whoever holds the record can show who decided, and no one can swap the
+person out unnoticed.
+
+## CLL checkpoints
+
+Each stream is also kept as **Checkpointed Local Logs** (CLL,
+[draft-mih-scitt-checkpointed-local-log](https://datatracker.ietf.org/doc/draft-mih-scitt-checkpointed-local-log/)):
+append-only Merkle Mountain Ranges over the record SHA-256s, in the order the
+`records` objects list them, seq 1 first.
+
+The stream is cut into **segments**, each a CLL log of its own, so that no log
+grows past what one writer can hold in memory. A segment holds whole `records`
+objects, one after another. Spellguard starts a new segment when the next
+`records` object would take the current one past 25,000 leaves. A segment's log
+id names the seq of its first `records` object, as 12 digits:
+
+```
+spellguard.audit/<generation>/<organization id>/<first seq>
+```
+
+A checker needs no limit: each CLL checkpoint names its segment.
+
+When it adds `records` objects to a segment, Spellguard signs a **CLL
+checkpoint** over the segment through the last of them, and stores its exact
+bytes, locked in compliance mode like the JSON objects, at:
+
+```
+audit-checkpoints/cll/<generation>/<organization id>/<seq>.cbor
+```
+
+where `seq` is the seq of the last `records` object it covers, as 12 digits.
+Not every `records` object has a CLL checkpoint of its own: one checkpoint
+covers every leaf of its segment before it. A segment always has a checkpoint
+through its last `records` object before the next segment begins. `disposal`
+and `heartbeat` objects add no leaves: the log is append-only, and a deleted
+record's SHA-256 stays in it.
+
+A CLL checkpoint is the CLL draft's COSE_Sign1 checkpoint
+(`application/cll-checkpoint+cbor`). It names the log id, the MMR size, its
+root and the previous checkpoint's in the same segment, and carries a
+consistency proof from the previous one.
+
+CLL checkpoints are signed with Spellguard's **CLL checkpoint key**, an Ed25519
+key published once at `audit-checkpoints/keys/<key id>.json`, like a Verifier
+key and with the same fields, except that `kind` is `cll-checkpoint-key`.
+
+The CLL logs commit to the same records as the `records` objects. They add a
+signed commitment in a shared format: a CLL verifier or witness can check a
+record's inclusion, or that one checkpoint extends another, without this
+format. Spellguard writes CLL checkpoints for a stream from seq 1, so an older
+stream gets them for its earlier objects first, and until then the newest
+`records` objects have none.
+
 ## The export bundle
 
 An export is a directory with two files.
@@ -223,7 +380,15 @@ An export is a directory with two files.
   "keys": {
     "listing": "https://…",
     "objects": [{"key_id": "…", "url": "https://…"}]
-  }
+  },
+  "cll": {
+    "log_id": "spellguard.audit/<generation>/<stream>/",
+    "prefix": "audit-checkpoints/cll/<generation>/<stream>/",
+    "listing": ["https://…"],
+    "checkpoints": [{"seq": 1, "url": "https://…"}],
+    "checkpoint_key": {"key_id": "…", "url": "https://…"}
+  },
+  "management_key": {"key_id": "…", "url": "https://…"}
 }
 ```
 
@@ -244,7 +409,18 @@ An export is a directory with two files.
 - `keys` holds the Verifier keys: a presigned `ListObjectVersions` URL for
   the prefix `audit-checkpoints/keys/` (one page, no start key), and a
   presigned `GetObject` URL for each published key. Absent in exports made
-  before records were signed; then no signature can be checked.
+  before records were signed; then no signature can be checked. It lists
+  Verifier keys only, never the CLL checkpoint key.
+- `cll` holds the stream's CLL checkpoints: presigned `ListObjectVersions`
+  URLs for `prefix`, paged as `listing` is (page `i` starts after the key of
+  seq `i × 500`, here ending in `.cbor`), a presigned `GetObject` URL for each
+  CLL checkpoint Spellguard knows of, oldest first, and, in `checkpoint_key`,
+  one for the CLL checkpoint key. Absent when the stream has no CLL checkpoints yet. It needs
+  `keys`: the CLL checkpoint key is read through the keys listing.
+- `management_key` holds a presigned `GetObject` URL for Management's audit
+  key, which signs [human approval capsules](#human-approval-capsules). Absent
+  before Management has published it. It needs `keys`: the key is read through
+  the keys listing, and `keys.objects` never lists it.
 
 Nothing in the manifest is trusted except the URLs' destination, which the
 audit checker checks (below). A manifest too malformed to read (another `format`, a
@@ -256,12 +432,15 @@ a finding.
 One JSON object per line:
 
 ```json
-{"id": "…", "checkpoint_seq": 7, "record": "<record text>", "checkpointed_record": "<record text>", "signed_record": "<signed record text>"}
+{"id": "…", "checkpoint_seq": 7, "record": "<record text>", "checkpointed_record": "<record text>", "signed_record": "<signed record text>", "capsule": "<capsule text>", "capsule_envelope": "<hex>"}
 ```
 
 - `record` is the record as it is in Spellguard's database now.
 - `signed_record` is present when the record was signed: the exact text its
   Verifier signed.
+- `capsule` and `capsule_envelope` are present when the Verifier stated the
+  record as a capsule: the capsule's exact text, and its Producer Envelope's
+  bytes as lowercase hex.
 - `checkpoint_seq` is the checkpoint Spellguard says lists it, or `null` when
   it is not checkpointed yet.
 - `checkpointed_record` is optional: the text Spellguard stored when it
@@ -290,7 +469,16 @@ have a path that, percent-decoded, is `/<prefix><seq as 12 digits>.json`. The
 keys listing URL follows the listing rules with `prefix` exactly
 `audit-checkpoints/keys/` and no `key-marker`; each key URL must have the path
 `/audit-checkpoints/keys/<key id>.json`, where the key id is 16 lowercase hex
-characters and equals the entry's `key_id`. Any other URL is `url_mismatch`
+characters and equals the entry's `key_id`. When the manifest has `cll`, its
+`log_id` must be `spellguard.audit/<generation>/<stream>/` (the log ids of the
+stream's segments begin with it), its `prefix` must be
+`audit-checkpoints/cll/<generation>/<stream>/`, and `keys` must be present.
+Its listing URLs follow the listing rules for that prefix, with `key-marker`
+the key of seq `i × 500` ending in `.cbor` on page `i` (none on page 0); its
+checkpoint URLs must have the path `/<cll prefix><seq as 12 digits>.cbor`; and
+its `checkpoint_key` URL follows the rule for a key URL. When the manifest has
+`management_key`, `keys` must be present and its URL follows the rule for a
+key URL. Any other URL is `url_mismatch`
 (**fails**, and verification stops).
 
 The production bucket is `spellguard-audit-checkpoints-production` in
@@ -340,6 +528,14 @@ otherwise report `key_invalid` (**fails**) saying which:
 
 A trusted key vouches for records from its upload time on.
 
+When the manifest has `cll`, read its CLL checkpoint key the same way, from the
+same keys listing: it is trusted only if the same rules hold, with `kind`
+`cll-checkpoint-key`. Otherwise report `key_invalid` (**fails**).
+
+When the manifest has `management_key`, read Management's audit key the same
+way: it is trusted only if the same rules hold, with `kind`
+`management-audit-key`. Otherwise report `key_invalid` (**fails**).
+
 ### 3. Read and chain the checkpoints
 
 For every listed seq up to the highest seq in the manifest's `checkpoints`:
@@ -374,6 +570,55 @@ Every `disposal` leaf must match the `records` leaf it names: the same SHA-256,
 and `checkpoint_seq` equal to the seq that lists the record. A leaf that does
 not, or that names a `records` checkpoint which does not list the record, is
 `disposal_mismatch` (**fails**), whichever records the bundle holds.
+
+### 3b. Check the CLL checkpoints
+
+Skip this step when the manifest has no `cll`. Otherwise list the CLL prefix as
+in step 2; a page that cannot be fetched, or that answers with anything but
+HTTP 200, stops verification with an error. CLL checkpoints have findings of
+their own, so a problem with one is never mistaken for one with the JSON object
+of the same seq. Each of these is `cll_checkpoint_invalid` (**fails**), saying
+which:
+
+- a listing page not complete by step 2's coverage rule;
+- a key that is not `<cll prefix><12 digits>.cbor`;
+- a delete marker, or more than one version, on a listed CLL checkpoint.
+
+Listed CLL seqs above the highest seq in the manifest's `checkpoints` are newer
+than the export and are not read. A seq in the manifest that S3 does not list
+is `cll_checkpoint_missing` (**fails**). For every other listed CLL seq, each of
+these is `cll_checkpoint_invalid` (**fails**):
+
+- no URL for it in the manifest;
+- a failed fetch, a version other than the original, or no compliance lock
+  with a retain-until date;
+- it does not verify as a CLL checkpoint (the CLL draft's checks, including its
+  Ed25519 signature under its own key), or is not signed by the trusted CLL
+  checkpoint key;
+- its log id is not `<cll log_id><first seq>`, where `first seq` is 12 digits
+  naming a `records` object read in step 3 at or before the checkpoint's seq;
+- its seq is not the seq of a `records` object read in step 3.
+
+Then, for each CLL checkpoint that passed those checks, in seq order, build a
+Merkle Mountain Range as the CLL draft does, appending the 32 bytes of each
+leaf's SHA-256 from every `records` object from its segment's first seq through
+its own seq, in seq order. It must have that MMR's size and root. Its previous
+size and root must be the previous checkpoint's when the previous checkpoint
+is in the same segment, and size 0 when it begins a segment. Otherwise it is
+`cll_root_mismatch` (**fails**). If a `records` object in that range could not
+be read, the checkpoint is not compared.
+
+The segments must follow one another with no leaf left out. Take the CLL
+checkpoints in seq order. The first must be in a segment that begins at the
+stream's first `records` object. Each later one must be either in the same
+segment as the one before it, or in a segment that begins at the first
+`records` object after the one before it. Otherwise it is `cll_root_mismatch`
+(**fails**), since records between them are in no log. A checkpoint that could
+not be read or failed the checks above breaks this comparison at that point,
+not twice.
+
+`records` objects above the highest CLL seq are reported as `cll_pending`
+(information only: Spellguard has not written their CLL checkpoints yet).
 
 ### 4. Compare with saved checkpoints
 
@@ -431,6 +676,40 @@ record's first, as in `response_level is "allow", was signed as "block"`. A
 record whose key is unknown cannot have its signature checked, so its signed
 values are not compared either.
 
+Then check each exported record's capsule, pending ones included (skip a
+`record_invalid` one). Use a conforming implementation of the capsule draft for
+its Class 1 verification and for the Producer Envelope; the audit checkers in
+this package use Action State Group's reference libraries. Its **capsule
+state** is the first that applies:
+
+| Situation | Capsule | Status | Code |
+|---|---|---|---|
+| No `capsule` in the export | `none` | unchanged | |
+| `capsule` is not a JSON object, or its Class 1 verification is not `ok` (which includes a `capsule_id` that does not recompute) | `invalid` | tampered | `capsule_invalid` (**fails**) |
+| It does not hold exactly the members of [The capsule](#the-capsule) with their fixed values, or its `disposition` or `constraints` are not the ones its `ai.spellguard.audit_record` gives (for a `disposition` whose `approver` is `human`, by the rules of [Human approval capsules](#human-approval-capsules), which also require `event_type` `hitl.accepted` or `hitl.rejected` and `verifier_id` `management-worker`) | `invalid` | tampered | `capsule_invalid` (**fails**) |
+| No `capsule_envelope`, or the envelope is not a valid Producer Envelope over the `capsule_id` | `invalid` | tampered | `capsule_signature_invalid` (**fails**) |
+| The envelope's key is not the public key of a trusted key of the capsule's signer: Management's audit key when the `disposition`'s `approver` is `human`, a Verifier key otherwise | `unverified` | unchanged | `capsule_key_unknown` (warning) |
+| A value differs from the record's (below) | `invalid` | tampered | `capsule_field_mismatch` (**fails**) |
+| The capsule's `timestamp` is before the key's upload time | `unverified` | unchanged | `capsule_predates_key` (warning) |
+| Otherwise | `valid` | unchanged | |
+
+The values compared: `action_id` with the record's `id`, `operator` with
+`organization_id`, `developer` with `agent_id`, `timestamp` with `timestamp`
+(as instants, to the millisecond), and each field of
+`ai.spellguard.audit_record` with the record's, by the rules of the signed
+record's table (`archive_sha256` is not compared). For a human approval
+capsule, the SHA-256 of the record's `metadata.approval_statement` is also
+compared with the capsule's `message_hash`, and a missing statement differs;
+the field is named `metadata.approval_statement`, with the values
+`sha256 <hex>` (or `null` when the statement is missing). Name each differing
+field with both values, the record's first, as for `signed_field_mismatch`;
+the `ai.spellguard.audit_record` fields are named as they are in the record. A
+capsule whose key is unknown is not compared.
+
+A capsule's envelope key is a trusted key's when its key id (the first 16 hex
+characters of the SHA-256 of the 32-byte key) is that key's and the bytes are
+equal.
+
 Then, for every leaf of every `records` object with `from_seq ≤ seq ≤ to_seq`
 (or `from_seq ≤ seq` when `to_seq` is null) whose id has no line in
 `records.jsonl`:
@@ -450,9 +729,17 @@ removed without notice.
 
 Report the stream (bucket, generation, organization), the checkpoints (count,
 first and last upload time, earliest lock expiry), the count of records in each
-status, the count of exported records by signature state, each record's
-signature state, and every finding. Verification passes when no finding
-**fails**.
+status, the count of exported records by signature state and by capsule state,
+each record's signature and capsule states, the CLL checkpoints when the
+manifest has them (the log id, the count read, the highest seq, and that
+checkpoint's MMR size and root), and every finding. Verification passes when
+no finding **fails**.
+
+A record whose capsule is `valid` was stated as that capsule by the Verifier
+whose key signed its envelope, or, for a person's decision, by Management, and
+is unchanged since: a capsule verifier holding only the capsule, its envelope
+and that key reaches the same conclusion. For a person's decision, the record's
+approval statement is also the one the capsule committed to.
 
 A record whose signature is `valid` was reported by that Verifier with the
 signed values; the claim is "signed by the Verifier and unchanged since". An
@@ -511,3 +798,8 @@ when the verification passes and no archive is `changed`.
 would read and the expected outcome of each; `testdata/s3-xml/` holds real
 `ListObjectVersions` responses from an Object Lock bucket. See
 `testdata/README.md`.
+
+`testdata/aac-vectors/` holds the capsule draft's own conformance vectors,
+copied from its source repository at a fixed commit. Both audit checkers run
+every capsule and Producer Envelope vector through the checks they use for
+capsules, and must reach each vector's expected result.

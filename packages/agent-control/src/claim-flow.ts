@@ -4,7 +4,7 @@
  * Managed-provisioning claim-flow client.
  *
  * Sits on top of `AgentControlClient` and orchestrates the first-boot path
- * on a managed agent host (Lightsail instance / Railway service):
+ * on a managed agent host (an EC2 instance):
  *
  *   1. Detects env vars:
  *      - `SPELLGUARD_BOOTSTRAP_NONCE`  — single-use bootstrap nonce minted at
@@ -18,19 +18,16 @@
  *        path which is client-driven).
  *
  *   2. Extracts the instance fingerprint, in order:
- *      - Lightsail / AWS EC2: IMDS v2 (session-token PUT to
+ *      - AWS EC2: IMDS v2 (session-token PUT to
  *        `http://169.254.169.254/latest/api/token`, then a token-authed GET of
  *        `/latest/meta-data/instance-id`), falling back to the tokenless v1
  *        GET only when the token endpoint answers but rejects the PUT.
- *        Lightsail blueprints and hardened EC2 launch templates set
- *        `HttpTokens=required`, so the v1 GET 401s there — proven live on the
- *        `openclaw_ls_1_0` blueprint (v1 → 401, v2 → `i-…`). A v1-only fetch
- *        therefore degraded EVERY Lightsail box to the unstable fallback
+ *        Hardened EC2 launch templates set `HttpTokens=required`, so the v1
+ *        GET 401s there (proven live: v1 → 401, v2 → `i-…`). A v1-only fetch
+ *        therefore degraded every such box to the unstable fallback
  *        fingerprint below, which broke same-box claim recovery (the DO
  *        rejects a different-fingerprint redeem as a replay), stranding the
  *        box in `provisioning` whenever the first claim attempt died.
- *      - Railway: `RAILWAY_SERVICE_ID` env var (Railway exposes it in every
- *        service's runtime env).
  *      - Fallback: `unknown-${hostname()}-${Date.now()}` — the server
  *        accepts any value <=255 chars; the warning is for observability.
  *
@@ -79,7 +76,6 @@ export const ENV = {
   BOOTSTRAP_NONCE: 'SPELLGUARD_BOOTSTRAP_NONCE',
   ENDPOINT: 'SPELLGUARD_ENDPOINT',
   AGENT_ID: 'SPELLGUARD_AGENT_ID',
-  RAILWAY_SERVICE_ID: 'RAILWAY_SERVICE_ID',
 } as const;
 
 /**
@@ -111,7 +107,7 @@ export interface RunManagedBootstrapOptions {
   /**
    * Env var lookup — swappable for tests. Defaults to `process.env`.
    * Reads `SPELLGUARD_BOOTSTRAP_NONCE` + `SPELLGUARD_ENDPOINT` +
-   * `SPELLGUARD_AGENT_ID` + `RAILWAY_SERVICE_ID`.
+   * `SPELLGUARD_AGENT_ID`.
    */
   env?: NodeJS.ProcessEnv;
   /**
@@ -130,7 +126,7 @@ export interface RunManagedBootstrapOptions {
    */
   nowImpl?: () => number;
   /**
-   * Logging hook for the IMDS-failed / Railway-missing warning.
+   * Logging hook for the IMDS-failed warning.
    * Defaults to `console.warn`.
    */
   warn?: (msg: string) => void;
@@ -146,35 +142,28 @@ export interface RunManagedBootstrapOptions {
 /**
  * Resolve the instance fingerprint following the priority order documented
  * in this module's header. Always returns a string; the fallback never
- * throws so the bootstrap upgrade can proceed even when neither detection
- * succeeds. Truncates to `INSTANCE_FINGERPRINT_MAX_LEN` characters.
+ * throws so the bootstrap upgrade can proceed even when IMDS detection
+ * fails. Truncates to `INSTANCE_FINGERPRINT_MAX_LEN` characters.
  */
 export async function resolveInstanceFingerprint(
   opts: RunManagedBootstrapOptions = {},
 ): Promise<string> {
-  const env = opts.env ?? process.env;
   const warn = opts.warn ?? ((m: string) => console.warn(m));
 
-  // 1. Lightsail / AWS IMDS v1 (no auth required).
+  // 1. AWS IMDS (v2 with a v1 fallback).
   const fetchInstanceId = opts.fetchInstanceId ?? defaultFetchInstanceId;
   try {
     const id = await fetchInstanceId();
     if (id && id.length > 0) return truncate(id, INSTANCE_FINGERPRINT_MAX_LEN);
   } catch {
-    // Fall through to Railway / hostname.
+    // Fall through to the hostname fallback.
   }
 
-  // 2. Railway env var.
-  const railwayId = env[ENV.RAILWAY_SERVICE_ID];
-  if (typeof railwayId === 'string' && railwayId.length > 0) {
-    return truncate(railwayId, INSTANCE_FINGERPRINT_MAX_LEN);
-  }
-
-  // 3. Fallback — observability warning + unique-per-boot value.
+  // 2. Fallback — observability warning + unique-per-boot value.
   const host = (opts.hostnameImpl ?? hostname)();
   const now = (opts.nowImpl ?? Date.now)();
   warn(
-    'spellguard: instance fingerprint detection failed (no AWS IMDS, no RAILWAY_SERVICE_ID); using fallback. Server-side correlation will be best-effort.',
+    'spellguard: instance fingerprint detection failed (no AWS IMDS); using fallback. Server-side correlation will be best-effort.',
   );
   return truncate(`unknown-${host}-${now}`, INSTANCE_FINGERPRINT_MAX_LEN);
 }
@@ -208,9 +197,8 @@ async function fetchWithTimeout(
 /**
  * Default IMDS fetcher: **IMDS v2 first, v1 fallback**.
  *
- * Lightsail blueprints (proven live on `openclaw_ls_1_0`: the tokenless v1
- * GET returns 401) and hardened EC2 launch templates set
- * `HttpTokens=required`, so the instance-id is only readable with a v2
+ * Hardened EC2 launch templates set `HttpTokens=required` (proven live: the
+ * tokenless v1 GET returns 401), so the instance-id is only readable with a v2
  * session token. Sequence:
  *
  *   1. PUT `/latest/api/token`. A NETWORK failure here (timeout / refused)

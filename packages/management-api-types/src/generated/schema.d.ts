@@ -501,7 +501,7 @@ export interface paths {
             'application/json': components['schemas']['CommitObservationResponse'];
           };
         };
-        /** @description Invalid payload (validation_error) or unknown agent (not_found) */
+        /** @description Invalid payload (validation_error) */
         400: {
           headers: {
             [name: string]: unknown;
@@ -512,6 +512,15 @@ export interface paths {
         };
         /** @description Missing or invalid agent credentials */
         401: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ErrorEnvelope'];
+          };
+        };
+        /** @description Invalid agent secret (FORBIDDEN), or agent_id does not name the authenticated agent (forbidden) */
+        403: {
           headers: {
             [name: string]: unknown;
           };

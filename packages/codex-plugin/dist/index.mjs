@@ -2059,10 +2059,8 @@ var AgentControlClient = class {
       case "hello": {
         const hasStaleState = this.#lastServerSeq !== "0" || this.#knownCredentials.length > 0;
         if (frame.is_fresh_channel && hasStaleState) {
-          this.opts.onError?.(
-            new Error(
-              `agent-control: server signaled fresh channel; resetting cursor (was=${this.#lastServerSeq}, server=${frame.current_seq})`
-            )
+          this.#reportInfo(
+            `agent-control: server signaled fresh channel; resetting cursor (was=${this.#lastServerSeq}, server=${frame.current_seq})`
           );
           const preResetKnown = this.#knownCredentials;
           this.#lastServerSeq = "0";
@@ -2377,13 +2375,17 @@ var AgentControlClient = class {
     this.#knownCredentials = next;
     await this.opts.onKnownCredentialsChanged?.(this.#knownCredentials);
   }
-  #reportIncomplete(logLabel) {
-    const notice = `agent-control: redacted/replay-incomplete ${logLabel} \u2014 preserving existing credential and awaiting authoritative hydration`;
+  #reportInfo(message) {
     if (this.opts.onInfo) {
-      this.opts.onInfo(notice);
+      this.opts.onInfo(message);
     } else {
-      this.opts.onError?.(new Error(notice));
+      this.opts.onError?.(new Error(message));
     }
+  }
+  #reportIncomplete(logLabel) {
+    this.#reportInfo(
+      `agent-control: redacted/replay-incomplete ${logLabel} \u2014 preserving existing credential and awaiting authoritative hydration`
+    );
   }
   /**
    * Queue a fire-and-forget `credential_request` for each ISSUED (github)
@@ -6583,105 +6585,331 @@ function pruneStale(dir, nowMs) {
 // src/lib/git-command-parser.ts
 var WHITESPACE = /\s/;
 var SHELL_WRAPPERS = ["sh", "bash", "zsh", "dash", "ksh"];
-var SHELL_COMMAND_FLAG_RE = /^-[A-Za-z]*c$/;
+var SHELL_LONG_VALUE_OPTIONS = /* @__PURE__ */ new Set(["--rcfile", "--init-file"]);
+var MAX_NESTED_SHELL_DEPTH = 3;
+function shellScriptPayload(words, shellIndex) {
+  let commandFlag = false;
+  let index = shellIndex + 1;
+  while (index < words.length) {
+    const word = words[index];
+    if (word === "--" || word === "-") {
+      index++;
+      break;
+    }
+    const width = shellOptionWidth(word);
+    if (width === 0) break;
+    if (clusterHasFlag(word, "c")) commandFlag = true;
+    index += width;
+  }
+  const script = commandFlag ? words[index] : void 0;
+  return script ?? scriptAfterCommandFlag(words, shellIndex);
+}
+var SHORT_CLUSTER_RE = /^-[A-Za-z]+$/;
+var LINE_TERMINATOR_RE = /[\n\r\u2028\u2029]/;
+function clusterHasFlag(word, flag) {
+  return SHORT_CLUSTER_RE.test(word) && word.includes(flag, 1);
+}
+function clusterFlagValue(word, flag, which) {
+  if (!word.startsWith("-")) return null;
+  let end = 1;
+  while (end < word.length && /[A-Za-z]/.test(word[end])) end++;
+  const letters = word.slice(1, end);
+  const at = which === "last" ? letters.lastIndexOf(flag) : letters.indexOf(flag);
+  if (at < 0) return null;
+  const value = word.slice(at + 2);
+  return LINE_TERMINATOR_RE.test(value) ? null : value;
+}
+function scriptAfterCommandFlag(words, shellIndex) {
+  for (let index = shellIndex + 1; index < words.length; index++) {
+    if (!clusterHasFlag(words[index], "c")) continue;
+    const next = words[index + 1] === "--" ? index + 2 : index + 1;
+    return words[next] ?? null;
+  }
+  return null;
+}
+function shellOptionWidth(word) {
+  if (SHELL_LONG_VALUE_OPTIONS.has(word)) return 2;
+  if (word.startsWith("--")) return 1;
+  if (!/^[-+][A-Za-z]+$/.test(word)) return 0;
+  return 1 + (word.match(/[oO]/g)?.length ?? 0);
+}
 function nestedShellPayload(words) {
   for (const shell of SHELL_WRAPPERS) {
     const shellIndex = commandWordIndex(words, shell);
-    if (shellIndex < 0) continue;
-    for (let index = shellIndex + 1; index < words.length; index++) {
-      if (SHELL_COMMAND_FLAG_RE.test(words[index])) {
-        return words[index + 1] ?? null;
-      }
-    }
-    return null;
+    if (shellIndex >= 0) return shellScriptPayload(words, shellIndex);
   }
   const evalIndex = commandWordIndex(words, "eval");
   if (evalIndex >= 0 && words.length > evalIndex + 1) {
     return words.slice(evalIndex + 1).join(" ");
   }
+  return envSplitStringPayload(words) ?? findExecPayload(words) ?? submoduleForeachPayload(words) ?? flockCommandPayload(words);
+}
+var ENV_RUNNER = /* @__PURE__ */ new Set(["env"]);
+function runnerIndex(words, names) {
+  let index = skipOpeners(words, 0);
+  while (index < words.length) {
+    if (names.has(commandName(words[index]) ?? "")) return index;
+    const next = skipCommandPrefix(words, index);
+    if (next === index || next < 0) return -1;
+    index = skipOpeners(words, next);
+  }
+  return -1;
+}
+function envSplitStringPayload(words) {
+  const envIndex = runnerIndex(words, ENV_RUNNER);
+  if (envIndex < 0) return null;
+  const envValueOptions = PREFIX_VALUE_OPTIONS.get("env") ?? /* @__PURE__ */ new Set();
+  for (let index = envIndex + 1; index < words.length; index++) {
+    const word = words[index];
+    if (!word.startsWith("-")) return null;
+    const clustered = clusterFlagValue(word, "S", "last");
+    const long = clustered === null ? /^--split-string(?:=(.*))?$/.exec(word) : null;
+    if (clustered !== null || long) {
+      const value = clustered ?? long?.[1];
+      const rest = words.slice(index + 1);
+      return value ? [value, ...rest].join(" ") : rest.join(" ") || null;
+    }
+    if (takesValue(word, envValueOptions)) index++;
+  }
   return null;
 }
-function tokenizeShellCommand(command, depth = 0) {
-  if (typeof command !== "string") return null;
+function findExecPayload(words) {
+  const findIndex = commandWordIndex(words, "find");
+  if (findIndex < 0) return null;
+  const commands = [];
+  for (let index = findIndex + 1; index < words.length; index++) {
+    if (!/^-(?:exec|execdir|ok|okdir)$/.test(words[index])) continue;
+    const start = index + 1;
+    let end = start;
+    while (end < words.length && words[end] !== ";" && words[end] !== "+") {
+      end++;
+    }
+    const argv = words.slice(start, end).map((word) => word.replaceAll("{}", "$FIND_PATH"));
+    commands.push(argv.map(shellQuote).join(" "));
+    index = end;
+  }
+  return commands.length > 0 ? commands.join("; ") : null;
+}
+function shellQuote(word) {
+  return `'${word.replaceAll("'", "'\\''")}'`;
+}
+function submoduleForeachPayload(words) {
+  const git = parseGitCommand(words);
+  if (git?.subcommand !== "submodule" || git.args[0] !== "foreach") {
+    return null;
+  }
+  const rest = git.args.slice(1).filter((arg) => !arg.startsWith("--"));
+  if (rest.length === 0) return null;
+  return rest.length === 1 ? rest[0] : rest.map(shellQuote).join(" ");
+}
+var COMMAND_STRING_RUNNERS = /* @__PURE__ */ new Set([
+  "flock",
+  "su",
+  "runuser",
+  "script"
+]);
+function flockCommandPayload(words) {
+  const runner = runnerIndex(words, COMMAND_STRING_RUNNERS);
+  if (runner < 0) return null;
+  for (let index = runner + 1; index < words.length; index++) {
+    const word = words[index];
+    if (word === "--command") return words[index + 1] ?? null;
+    if (word.startsWith("--command=")) return word.slice("--command=".length);
+    const short = clusterFlagValue(word, "c", "first");
+    if (short !== null) return short || (words[index + 1] ?? null);
+  }
+  return null;
+}
+function tokenizeShellCommandDetailed(command, depth = 0) {
+  if (typeof command !== "string") return { failure: "syntax" };
   const segments = [];
   let words = [];
+  let scripts = [];
+  let hereStrings = [];
+  let pipedInto = false;
+  let casePattern = false;
+  let cleanLineEnd = 0;
   let current = "";
   let started = false;
-  let failed = false;
+  let wordsOpenCommand = true;
+  let failure = null;
   const heredocs = [];
   let index = 0;
+  const fail = (reason) => {
+    if (failure !== "too-deep") failure = reason;
+  };
+  const followNested = (bodies) => {
+    const nested = [];
+    for (const body of bodies) {
+      if (depth >= MAX_NESTED_SHELL_DEPTH) {
+        fail("too-deep");
+        continue;
+      }
+      const inner = tokenizeShellCommandDetailed(body, depth + 1);
+      if (inner.failure) fail(inner.failure);
+      else nested.push(...inner.segments);
+    }
+    return nested;
+  };
   const flushWord = () => {
     if (!started) return;
     words.push(current);
+    wordsOpenCommand &&= OPENING_RESERVED_WORDS.has(current) || ARITHMETIC_LEADERS.has(current);
     current = "";
     started = false;
   };
   const flushSegment = () => {
     flushWord();
+    casePattern = nextIsCasePattern(words, casePattern);
     const segment = { words };
-    if (depth === 0) {
-      const payload = nestedShellPayload(words);
-      if (payload !== null) {
-        const nested = tokenizeShellCommand(payload, depth + 1);
-        if (!nested) failed = true;
-        else segment.nested = nested;
-      }
+    const payload = nestedShellPayload(words);
+    const fed = segmentShellReadsStdin(words) ? hereStrings : [];
+    const nested = followNested([
+      ...scripts,
+      ...fed,
+      ...payload === null ? [] : [payload]
+    ]);
+    if (nested.length > 0) segment.nested = nested;
+    if (payload !== null && commandWordIndex(words, "eval") >= 0) {
+      segment.inline = true;
+    }
+    if (pipedInto && words.length > 0) {
+      segment.pipeline = true;
+      pipedInto = false;
     }
     segments.push(segment);
     words = [];
+    wordsOpenCommand = true;
+    scripts = [];
+    hereStrings = [];
   };
   const append = (value) => {
     current += value;
     started = true;
   };
-  const readWord = (from) => {
-    let cursor = from;
-    while (cursor < command.length && WHITESPACE.test(command[cursor])) {
-      if (command[cursor] === "\n") return { value: "", next: cursor };
-      cursor++;
+  const noteSeparator = (separator) => {
+    const ended = segments[segments.length - 1];
+    if (ended) ended.after = separator;
+    if (CASE_BRANCH_ENDS.has(separator)) casePattern = true;
+    if (separator === ")") casePattern = false;
+    if (separator !== "|" && separator !== "|&") return;
+    if (ended) ended.pipeline = true;
+    pipedInto = true;
+  };
+  const expansions = [];
+  const readExpansion = (at) => {
+    const inside = expansions[expansions.length - 1];
+    const opened = expansionOpener(command, at, {
+      current,
+      words,
+      inside,
+      inCase: casePattern
+    });
+    if (opened) {
+      expansions.push(opened.closer);
+      append(command.slice(at, opened.next));
+      return opened.next;
     }
-    let value = "";
-    while (cursor < command.length) {
-      const char = command[cursor];
-      if (WHITESPACE.test(char) || isSeparatorStart(command, cursor)) break;
-      if (char === "\\") {
-        if (cursor + 1 >= command.length) return null;
-        value += command[cursor + 1];
-        cursor += 2;
-        continue;
-      }
-      if (char === "'" || char === '"') {
-        const end = command.indexOf(char, cursor + 1);
-        if (end < 0) return null;
-        value += command.slice(cursor + 1, end);
-        cursor = end + 1;
-        continue;
-      }
-      value += char;
-      cursor++;
+    if (inside === void 0 || readsOnItsOwn(command, at)) return null;
+    if (command[at] === inside) expansions.pop();
+    append(command[at]);
+    return at + 1;
+  };
+  const readWord = (from) => readShellWord(command, from);
+  const followHeredocSubstitutions = (doc, body) => {
+    const substitutions = substitutionBodies(body);
+    if (substitutions === null) {
+      fail("syntax");
+      return;
     }
-    return { value, next: cursor };
+    const owner = segments[doc.owner];
+    if (owner) attachNested(owner, followNested(substitutions));
+  };
+  const followHeredoc = (doc, body, terminated) => {
+    const owner = segments[doc.owner];
+    if (owner && (!terminated || segmentShellReadsStdin(owner.words))) {
+      attachNested(owner, followNested([body]));
+    } else if (doc.expand) {
+      followHeredocSubstitutions(doc, body);
+    }
+  };
+  const readRedirectionTarget = (redirection) => {
+    if (redirection.heredoc) {
+      const delimiter = readWord(redirection.next);
+      const text = command.slice(redirection.next, delimiter?.next);
+      if (!delimiter || expandingDelimiter(text)) return null;
+      heredocs.push({
+        delimiter: delimiter.value,
+        stripTabs: redirection.stripTabs,
+        expand: !delimiter.quoted,
+        owner: segments.length
+      });
+      return delimiter.next;
+    }
+    const target = readWord(redirection.next);
+    if (!target) return null;
+    const targetScripts = substitutionBodies(
+      command.slice(redirection.next, target.next)
+    );
+    if (targetScripts === null) return null;
+    scripts.push(...targetScripts);
+    if (redirection.hereString) hereStrings.push(target.value);
+    return target.next;
+  };
+  const readArithmeticCommand = (at) => {
+    if (started || !wordsOpenCommand || !command.startsWith("((", at)) {
+      return null;
+    }
+    const end = matchingParenthesis(command, at, true);
+    if (end < 0) return "unterminated";
+    const substitutions = substitutionBodies(command.slice(at + 2, end - 1));
+    if (substitutions === null) return "unterminated";
+    scripts.push(command.slice(at + 1, end), ...substitutions);
+    return end + 1;
+  };
+  const readEmbedded = (at) => {
+    const arithmetic = readArithmeticCommand(at);
+    if (arithmetic !== null) return arithmetic;
+    const substitution = scanSubstitution(command, at);
+    if (substitution === "unterminated" || substitution === null) {
+      return substitution;
+    }
+    append(command.slice(at, substitution.next));
+    scripts.push(...substitution.bodies);
+    return substitution.next;
   };
   const consumeHeredocBodies = (from) => {
     let cursor = from;
     while (heredocs.length > 0) {
       const doc = heredocs.shift();
       if (!doc) break;
-      for (; ; ) {
-        const end = command.indexOf("\n", cursor);
-        const raw = command.slice(cursor, end < 0 ? command.length : end);
-        const line = doc.stripTabs ? raw.replace(/^\t+/, "") : raw;
-        cursor = end < 0 ? command.length : end + 1;
-        if (line === doc.delimiter || end < 0) break;
-      }
+      const read = readHeredocBody(command, doc, cursor);
+      cursor = read.next;
+      followHeredoc(doc, read.body, read.terminated);
     }
     return cursor;
   };
-  while (index < command.length) {
+  const readLineBreak = (at) => {
+    if (command[at] !== "\n") return null;
+    flushSegment();
+    noteSeparator("\n");
+    const next = consumeHeredocBodies(at + 1);
+    if (failure === null) cleanLineEnd = next;
+    return next;
+  };
+  const failedHere = () => ({
+    failure: "syntax",
+    parsedUpTo: cleanLineEnd
+  });
+  const finish = () => {
+    if (expansions.length > 0) return failedHere();
+    return failure ? { failure, parsedUpTo: cleanLineEnd } : { segments };
+  };
+  while (index < command.length && failure !== "syntax") {
     const char = command[index];
-    if (char === "\n") {
-      flushSegment();
-      index = consumeHeredocBodies(index + 1);
+    const early = readExpansion(index) ?? readLineBreak(index);
+    if (early !== null) {
+      index = early;
       continue;
     }
     if (char === "#" && !started) {
@@ -6690,7 +6918,7 @@ function tokenizeShellCommand(command, depth = 0) {
       continue;
     }
     if (char === "\\") {
-      if (index + 1 >= command.length) return null;
+      if (index + 1 >= command.length) return failedHere();
       if (command[index + 1] === "\n") {
         index += 2;
         continue;
@@ -6701,37 +6929,30 @@ function tokenizeShellCommand(command, depth = 0) {
     }
     if (char === "'") {
       const end = command.indexOf("'", index + 1);
-      if (end < 0) return null;
+      if (end < 0) return failedHere();
       append(command.slice(index + 1, end));
       index = end + 1;
       continue;
     }
     if (char === '"') {
       const scanned = scanDoubleQuoted(command, index);
-      if (!scanned) return null;
+      if (!scanned) return failedHere();
       append(scanned.value);
+      scripts.push(...scanned.substitutions);
       index = scanned.next;
       continue;
     }
     if (char === "$" && command[index + 1] === "'") {
       const scanned = scanDollarQuoted(command, index + 1);
-      if (!scanned) return null;
+      if (!scanned) return failedHere();
       append(scanned.value);
       index = scanned.next;
       continue;
     }
-    if (char === "`") {
-      const end = command.indexOf("`", index + 1);
-      if (end < 0) return null;
-      append(command.slice(index, end + 1));
-      index = end + 1;
-      continue;
-    }
-    if (char === "$" && command[index + 1] === "(") {
-      const end = matchingParenthesis(command, index + 1);
-      if (end < 0) return null;
-      append(command.slice(index, end + 1));
-      index = end + 1;
+    const embedded = readEmbedded(index);
+    if (embedded === "unterminated") return failedHere();
+    if (embedded !== null) {
+      index = embedded;
       continue;
     }
     const redirection = scanRedirection(command, index, current, started);
@@ -6741,24 +6962,15 @@ function tokenizeShellCommand(command, depth = 0) {
         started = current.length > 0;
       }
       flushWord();
-      if (redirection.heredoc) {
-        const delimiter = readWord(redirection.next);
-        if (!delimiter) return null;
-        heredocs.push({
-          delimiter: delimiter.value,
-          stripTabs: redirection.stripTabs
-        });
-        index = delimiter.next;
-        continue;
-      }
-      const target = readWord(redirection.next);
-      if (!target) return null;
-      index = target.next;
+      const next = readRedirectionTarget(redirection);
+      if (next === null) return failedHere();
+      index = next;
       continue;
     }
     const separator = separatorAt(command, index);
     if (separator) {
       flushSegment();
+      noteSeparator(separator);
       if (separator === "(" || separator === ")") {
         segments.push({
           words: [],
@@ -6777,61 +6989,268 @@ function tokenizeShellCommand(command, depth = 0) {
     index++;
   }
   flushSegment();
-  return failed ? null : segments;
+  return finish();
+}
+function expansionOpener(command, at, word) {
+  const pair = command.slice(at, at + 2);
+  const closer = SPAN_OPENERS.get(pair);
+  if (closer && opensSpan(command, at, closer, word.inside)) {
+    return { closer, next: at + 2 };
+  }
+  const char = command[at];
+  const nests = NESTED_OPENERS.get(word.inside ?? "") === char;
+  const subscript = char === "[" && !word.inCase && /^[A-Za-z_][A-Za-z0-9_]*$/.test(word.current) && word.words.every(precedesAssignment);
+  return nests || subscript ? { closer: char === "[" ? "]" : ")", next: at + 1 } : null;
+}
+function opensSpan(command, at, closer, inside) {
+  if (closer !== ")") return true;
+  const outside = inside === void 0 || inside === ")";
+  return outside && !/^[ \t]*\)/.test(command.slice(at + 2, at + 64));
+}
+function precedesAssignment(word) {
+  return ENV_ASSIGNMENT_RE.test(word) || OPENING_RESERVED_WORDS.has(word) || ARITHMETIC_LEADERS.has(word);
+}
+function nextIsCasePattern(words, pattern) {
+  const start = words.findIndex((word) => !OPENING_RESERVED_WORDS.has(word));
+  if (words[start] === "esac") return false;
+  if (pattern) return true;
+  return words[start] === "case" && words[start + 2] === "in";
+}
+var SPAN_OPENERS = /* @__PURE__ */ new Map([
+  ["${", "}"],
+  ["$[", "]"],
+  ["@(", ")"],
+  ["+(", ")"],
+  ["?(", ")"],
+  ["*(", ")"]
+]);
+var NESTED_OPENERS = /* @__PURE__ */ new Map([
+  ["]", "["],
+  [")", "("]
+]);
+function readsOnItsOwn(command, at) {
+  const char = command[at];
+  if (char === "`" || char === "'" || char === '"' || char === "\\") {
+    return true;
+  }
+  const next = command[at + 1];
+  return char === "$" && next === "'" || "$<>".includes(char) && next === "(";
+}
+function heredocEnd(command, at) {
+  const opener = readHeredocOpener(command, at);
+  if (!opener) return at + 1;
+  const lineEnd = command.indexOf("\n", opener.next);
+  return lineEnd < 0 ? -1 : heredocBodyEnd(command, lineEnd + 1, opener);
+}
+function opaqueSpanEnd(command, index, arithmetic) {
+  const char = command[index];
+  if (char === "\\") return index + 1;
+  if (char === "'" || char === '"') return command.indexOf(char, index + 1);
+  const heredoc = !arithmetic && command.startsWith("<<", index) && command[index + 2] !== "<";
+  return heredoc ? heredocEnd(command, index) : null;
+}
+function readHeredocOpener(command, at) {
+  let cursor = at + 2;
+  const stripTabs = command[cursor] === "-";
+  if (stripTabs) cursor++;
+  const word = readShellWord(command, cursor);
+  if (!word || word.value === "") return null;
+  if (expandingDelimiter(command.slice(cursor, word.next))) return null;
+  return { delimiter: word.value, stripTabs, next: word.next };
+}
+function readShellWord(command, from) {
+  let cursor = from;
+  while (cursor < command.length && WHITESPACE.test(command[cursor])) {
+    if (command[cursor] === "\n") {
+      return { value: "", next: cursor, quoted: false };
+    }
+    cursor++;
+  }
+  let value = "";
+  let quoted = false;
+  while (cursor < command.length && !isWordEnd(command, cursor)) {
+    const span = quotedSpan(command, cursor);
+    if (span === null) return null;
+    quoted ||= span.quoted;
+    value += span.value;
+    cursor = span.next;
+  }
+  return { value, next: cursor, quoted };
+}
+function isWordEnd(command, at) {
+  const char = command[at];
+  return WHITESPACE.test(char) || char === "<" || char === ">" || isSeparatorStart(command, at);
+}
+function expandingDelimiter(text) {
+  return /[$`]/.test(text);
+}
+function quotedSpan(command, at) {
+  const char = command[at];
+  if (char === "\\") {
+    if (at + 1 >= command.length) return null;
+    return { value: command[at + 1], next: at + 2, quoted: true };
+  }
+  if (char !== "'" && char !== '"') {
+    return { value: char, next: at + 1, quoted: false };
+  }
+  const end = command.indexOf(char, at + 1);
+  if (end < 0) return null;
+  return { value: command.slice(at + 1, end), next: end + 1, quoted: true };
+}
+function heredocBodyEnd(command, from, opener) {
+  let lineStart = from;
+  for (; ; ) {
+    const end = command.indexOf("\n", lineStart);
+    const raw = command.slice(lineStart, end < 0 ? command.length : end);
+    const line = opener.stripTabs ? raw.replace(/^\t+/, "") : raw;
+    if (line === opener.delimiter) {
+      return (end < 0 ? command.length : end) - 1;
+    }
+    if (end < 0) return -1;
+    lineStart = end + 1;
+  }
+}
+function attachNested(segment, nested) {
+  if (nested.length > 0)
+    segment.nested = [...segment.nested ?? [], ...nested];
+}
+function readHeredocBody(command, doc, from) {
+  const body = [];
+  let cursor = from;
+  for (; ; ) {
+    const end = command.indexOf("\n", cursor);
+    const raw = command.slice(cursor, end < 0 ? command.length : end);
+    const line = doc.stripTabs ? raw.replace(/^\t+/, "") : raw;
+    cursor = end < 0 ? command.length : end + 1;
+    const terminated = line === doc.delimiter;
+    if (!terminated) body.push(line);
+    if (terminated || end < 0) {
+      return { body: body.join("\n"), next: cursor, terminated };
+    }
+  }
+}
+function scanSubstitution(command, index) {
+  const char = command[index];
+  if (char === "`") {
+    const end2 = command.indexOf("`", index + 1);
+    if (end2 < 0) return "unterminated";
+    return { next: end2 + 1, bodies: [command.slice(index + 1, end2)] };
+  }
+  const opensParen = (char === "$" || char === "<" || char === ">") && command[index + 1] === "(";
+  if (!opensParen) return null;
+  const arithmetic = char === "$" && command[index + 2] === "(";
+  const end = matchingParenthesis(command, index + 1, arithmetic);
+  if (end < 0) return "unterminated";
+  const inner = command.slice(index + 2, end);
+  if (char !== "$" || command[index + 2] !== "(") {
+    return { next: end + 1, bodies: [inner] };
+  }
+  const bodies = substitutionBodies(inner);
+  return bodies === null ? "unterminated" : { next: end + 1, bodies };
+}
+function substitutionBodies(text) {
+  const bodies = [];
+  for (let index = 0; index < text.length; index++) {
+    if (text[index] === "\\") {
+      index++;
+      continue;
+    }
+    if (text[index] !== "`" && text[index] !== "$") continue;
+    const substitution = scanSubstitution(text, index);
+    if (substitution === "unterminated") return null;
+    if (!substitution) continue;
+    bodies.push(...substitution.bodies);
+    index = substitution.next - 1;
+  }
+  return bodies;
 }
 function scanDoubleQuoted(command, start) {
   let value = "";
+  const substitutions = [];
   let index = start + 1;
   while (index < command.length) {
-    const char = command[index];
-    if (char === "\\" && index + 1 < command.length) {
-      value += command[index + 1];
-      index += 2;
-      continue;
-    }
-    if (char === "$" && command[index + 1] === "(") {
-      const end = matchingParenthesis(command, index + 1);
-      if (end < 0) return null;
-      value += command.slice(index, end + 1);
-      index = end + 1;
-      continue;
-    }
-    if (char === '"') return { value, next: index + 1 };
-    value += char;
-    index++;
+    if (command[index] === '"')
+      return { value, next: index + 1, substitutions };
+    const step = doubleQuotedStep(command, index);
+    if (!step) return null;
+    value += step.text;
+    substitutions.push(...step.bodies);
+    index = step.next;
   }
   return null;
 }
+function doubleQuotedStep(command, index) {
+  const char = command[index];
+  if (char === "\\" && index + 1 < command.length) {
+    return { text: command[index + 1], next: index + 2, bodies: [] };
+  }
+  if (char === "`" || char === "$" && command[index + 1] === "(") {
+    const substitution = scanSubstitution(command, index);
+    if (substitution === "unterminated" || !substitution) return null;
+    return {
+      text: command.slice(index, substitution.next),
+      next: substitution.next,
+      bodies: substitution.bodies
+    };
+  }
+  return { text: char, next: index + 1, bodies: [] };
+}
+var ANSI_C_ESCAPES = {
+  a: "\x07",
+  b: "\b",
+  e: "\x1B",
+  E: "\x1B",
+  f: "\f",
+  n: "\n",
+  r: "\r",
+  t: "	",
+  v: "\v"
+};
 function scanDollarQuoted(command, start) {
   let value = "";
   let index = start + 1;
   while (index < command.length) {
     const char = command[index];
-    if (char === "\\" && index + 1 < command.length) {
-      value += command[index + 1];
-      index += 2;
-      continue;
-    }
     if (char === "'") return { value, next: index + 1 };
-    value += char;
-    index++;
-  }
-  return null;
-}
-function matchingParenthesis(command, open) {
-  let depth = 0;
-  for (let index = open; index < command.length; index++) {
-    const char = command[index];
-    if (char === "\\") {
+    if (char !== "\\" || index + 1 >= command.length) {
+      value += char;
       index++;
       continue;
     }
-    if (char === "'" || char === '"') {
-      const end = command.indexOf(char, index + 1);
-      if (end < 0) return -1;
-      index = end;
+    const decoded = decodeAnsiCEscape(command, index + 1);
+    value += decoded.value;
+    index = decoded.next;
+  }
+  return null;
+}
+function decodeAnsiCEscape(command, at) {
+  const letter = command[at];
+  const numeric = /^x([0-9A-Fa-f]{1,2})/.exec(command.slice(at)) ?? /^u([0-9A-Fa-f]{1,4})/.exec(command.slice(at)) ?? /^U([0-9A-Fa-f]{1,8})/.exec(command.slice(at));
+  if (numeric) {
+    return {
+      value: String.fromCodePoint(Number.parseInt(numeric[1], 16)),
+      next: at + numeric[0].length
+    };
+  }
+  const octal = /^[0-7]{1,3}/.exec(command.slice(at));
+  if (octal) {
+    return {
+      value: String.fromCharCode(Number.parseInt(octal[0], 8)),
+      next: at + octal[0].length
+    };
+  }
+  return { value: ANSI_C_ESCAPES[letter] ?? letter, next: at + 1 };
+}
+function matchingParenthesis(command, open, arithmetic = false) {
+  let depth = 0;
+  for (let index = open; index < command.length; index++) {
+    const opaqueEnd = opaqueSpanEnd(command, index, arithmetic);
+    if (opaqueEnd !== null) {
+      if (opaqueEnd < 0) return -1;
+      index = opaqueEnd;
       continue;
     }
+    const char = command[index];
     if (char === "(") depth++;
     else if (char === ")") {
       depth--;
@@ -6840,7 +7259,24 @@ function matchingParenthesis(command, open) {
   }
   return -1;
 }
-var SEPARATORS = ["&&", "||", ";;", ";", "|&", "|", "&", "(", ")"];
+var SEPARATORS = [
+  "&&",
+  "||",
+  ";;&",
+  ";;",
+  ";&",
+  ";",
+  "|&",
+  "|",
+  "&",
+  "(",
+  ")"
+];
+var CASE_BRANCH_ENDS = /* @__PURE__ */ new Set([
+  ";;",
+  ";&",
+  ";;&"
+]);
 function separatorAt(command, index) {
   for (const separator of SEPARATORS) {
     if (command.startsWith(separator, index)) return separator;
@@ -6852,7 +7288,6 @@ function isSeparatorStart(command, index) {
 }
 function scanRedirection(command, index, current, started) {
   const char = command[index];
-  const isFdPrefixed = started && /^\d+$/.test(current);
   if (char === "&") {
     if (command[index + 1] !== ">") return null;
     return {
@@ -6864,11 +7299,13 @@ function scanRedirection(command, index, current, started) {
     };
   }
   if (char !== "<" && char !== ">") return null;
+  const isFdPrefixed = started && /^\d+$/.test(current);
   const fdDigits = isFdPrefixed ? current.length : 0;
   if (command.startsWith("<<<", index)) {
     return {
       next: index + 3,
       heredoc: false,
+      hereString: true,
       stripTabs: false,
       consumedFdDigits: isFdPrefixed,
       fdDigits
@@ -6896,6 +7333,12 @@ function scanRedirection(command, index, current, started) {
   };
 }
 var ENV_ASSIGNMENT_RE = /^[A-Za-z_][A-Za-z0-9_]*=/;
+var ARITHMETIC_LEADERS = /* @__PURE__ */ new Set([
+  "for",
+  "time",
+  "-p",
+  "coproc"
+]);
 var OPENING_RESERVED_WORDS = /* @__PURE__ */ new Set([
   "{",
   "!",
@@ -6918,6 +7361,15 @@ var PREFIX_VALUE_OPTIONS = /* @__PURE__ */ new Map([
   ["time", /* @__PURE__ */ new Set(["-f", "-o"])],
   ["nohup", /* @__PURE__ */ new Set()],
   ["timeout", /* @__PURE__ */ new Set(["-s", "-k", "--signal", "--kill-after"])],
+  ["builtin", /* @__PURE__ */ new Set()],
+  ["doas", /* @__PURE__ */ new Set(["-u", "-C"])],
+  ["nice", /* @__PURE__ */ new Set(["-n", "--adjustment"])],
+  ["setsid", /* @__PURE__ */ new Set()],
+  ["stdbuf", /* @__PURE__ */ new Set(["-i", "-o", "-e", "--input", "--output", "--error"])],
+  ["ionice", /* @__PURE__ */ new Set(["-c", "-n", "-p", "--class", "--classdata", "--pid"])],
+  ["flock", /* @__PURE__ */ new Set(["-w", "-E", "--timeout", "--conflict-exit-code"])],
+  ["taskset", /* @__PURE__ */ new Set()],
+  ["chrt", /* @__PURE__ */ new Set()],
   [
     "xargs",
     /* @__PURE__ */ new Set([
@@ -6940,15 +7392,33 @@ var PREFIX_VALUE_OPTIONS = /* @__PURE__ */ new Map([
     ])
   ]
 ]);
+var PREFIX_POSITIONALS = /* @__PURE__ */ new Map([
+  ["timeout", 1],
+  ["flock", 1],
+  ["taskset", 1],
+  ["chrt", 1]
+]);
 function skipPrefixOptions(words, index, valueOptions) {
   let at = index;
   while (at < words.length && words[at].startsWith("-") && words[at] !== "-") {
     if (words[at] === "--") return at + 1;
-    at += valueOptions.has(words[at]) ? 2 : 1;
+    at += takesValue(words[at], valueOptions) ? 2 : 1;
   }
   return at;
 }
+function takesValue(word, valueOptions) {
+  if (valueOptions.has(word)) return true;
+  if (!/^-[A-Za-z0-9]{2,}$/.test(word)) return false;
+  for (let at = 1; at < word.length; at++) {
+    if (valueOptions.has(`-${word[at]}`)) return at === word.length - 1;
+  }
+  return false;
+}
 function commandWordIndex(words, name) {
+  const index = commandPosition(words);
+  return index >= 0 && commandName(words[index]) === name ? index : -1;
+}
+function commandPosition(words) {
   let index = skipOpeners(words, 0);
   let next = skipCommandPrefix(words, index);
   while (next !== index) {
@@ -6956,22 +7426,44 @@ function commandWordIndex(words, name) {
     index = skipOpeners(words, next);
     next = skipCommandPrefix(words, index);
   }
-  return words[index] === name ? index : -1;
+  return index < words.length ? index : -1;
+}
+function xargsModeAt(words, position) {
+  const at = words.slice(0, position).findIndex((word) => commandName(word) === "xargs");
+  if (at < 0) return "none";
+  return xargsReplaceString(words, position) === null ? "append" : "replace";
+}
+function commandName(word) {
+  if (word === void 0) return void 0;
+  const separator = Math.max(word.lastIndexOf("/"), word.lastIndexOf("\\"));
+  return word.slice(separator + 1).replace(/\.exe$/i, "");
 }
 function skipOpeners(words, index) {
   let at = index;
-  while (at < words.length && (OPENING_RESERVED_WORDS.has(words[at]) || ENV_ASSIGNMENT_RE.test(words[at] ?? ""))) {
-    at++;
+  for (; ; ) {
+    const word = words[at];
+    if (word === void 0) return at;
+    if (OPENING_RESERVED_WORDS.has(word) || ENV_ASSIGNMENT_RE.test(word)) {
+      at++;
+    } else {
+      const named = namedOpenerWidth(words, at);
+      if (named === 0) return at;
+      at += named;
+    }
   }
-  return at;
+}
+function namedOpenerWidth(words, at) {
+  if (words[at] === "function") return words[at + 1] === void 0 ? 1 : 2;
+  if (words[at] !== "coproc") return 0;
+  return words[at + 2] === "{" ? 2 : 1;
 }
 function skipCommandPrefix(words, index) {
-  const prefix = words[index];
+  const prefix = commandName(words[index]) ?? "";
   const valueOptions = PREFIX_VALUE_OPTIONS.get(prefix);
   if (!valueOptions) return index;
   if (prefix === "command" && isLookupOnly(words, index + 1)) return -1;
   const end = skipPrefixOptions(words, index + 1, valueOptions);
-  return prefix === "timeout" ? end + 1 : end;
+  return end + (PREFIX_POSITIONALS.get(prefix) ?? 0);
 }
 function isLookupOnly(words, index) {
   for (let at = index; words[at]?.startsWith("-"); at++) {
@@ -7001,49 +7493,51 @@ var GIT_GLOBAL_FLAGS = /* @__PURE__ */ new Set([
   "--no-optional-locks"
 ]);
 var GIT_DIRECTORY_OPTIONS = /* @__PURE__ */ new Set(["-C"]);
+var GIT_CONFIG_OPTIONS = /* @__PURE__ */ new Set(["-c", "--config-env"]);
 function parseGitCommand(words) {
   const gitIndex = commandWordIndex(words, "git");
   if (gitIndex < 0) return null;
-  const chdirs = [];
-  let redirected = false;
+  const globals = { chdirs: [], configs: [], redirected: false };
   let index = gitIndex + 1;
-  while (index < words.length) {
-    const word = words[index];
-    if (!word.startsWith("-")) break;
-    const [name] = word.split("=", 1);
-    if (GIT_GLOBAL_FLAGS.has(word)) {
-      index++;
-      continue;
-    }
-    if (word.includes("=") && GIT_GLOBAL_VALUE_OPTIONS.has(name)) {
-      if (!GIT_DIRECTORY_OPTIONS.has(name)) redirected = true;
-      else chdirs.push(word.slice(name.length + 1));
-      index++;
-      continue;
-    }
-    if (word.startsWith("-C") && word.length > 2) {
-      chdirs.push(word.slice(2));
-      index++;
-      continue;
-    }
-    if (GIT_GLOBAL_VALUE_OPTIONS.has(word)) {
-      const value = words[index + 1];
-      if (value === void 0) return { chdirs, redirected: true, args: [] };
-      if (GIT_DIRECTORY_OPTIONS.has(word)) chdirs.push(value);
-      else redirected = true;
-      index += 2;
-      continue;
-    }
-    redirected = true;
-    index++;
+  while (index < words.length && words[index].startsWith("-")) {
+    index = applyGitGlobalOption(words, index, globals);
+    if (index < 0) return { ...globals, args: [] };
   }
   const subcommand = words[index];
   return {
-    chdirs,
-    redirected,
+    ...globals,
     subcommand,
     args: subcommand === void 0 ? [] : words.slice(index + 1)
   };
+}
+function applyGitGlobalOption(words, index, globals) {
+  const word = words[index];
+  const [name] = word.split("=", 1);
+  if (GIT_GLOBAL_FLAGS.has(word)) return index + 1;
+  if (word.includes("=") && GIT_GLOBAL_VALUE_OPTIONS.has(name)) {
+    recordGitGlobalValue(name, word.slice(name.length + 1), globals);
+    return index + 1;
+  }
+  if (word.startsWith("-C") && word.length > 2) {
+    globals.chdirs.push(word.slice(2));
+    return index + 1;
+  }
+  if (GIT_GLOBAL_VALUE_OPTIONS.has(word)) {
+    const value = words[index + 1];
+    if (value === void 0) {
+      globals.redirected = true;
+      return -1;
+    }
+    recordGitGlobalValue(word, value, globals);
+    return index + 2;
+  }
+  globals.redirected = true;
+  return index + 1;
+}
+function recordGitGlobalValue(name, value, globals) {
+  if (GIT_DIRECTORY_OPTIONS.has(name)) globals.chdirs.push(value);
+  else globals.redirected = true;
+  if (GIT_CONFIG_OPTIONS.has(name)) globals.configs.push(value);
 }
 function hasNewBranchFlag(args, flags) {
   for (let index = 0; index < args.length; index++) {
@@ -7057,8 +7551,229 @@ function hasNewBranchFlag(args, flags) {
 }
 function flattenShellSegments(segments) {
   return segments.flatMap(
-    (segment) => segment.nested ? [segment, ...segment.nested] : [segment]
+    (segment) => segment.nested ? [segment, ...flattenShellSegments(segment.nested)] : [segment]
   );
+}
+function isRuntimeWord(word) {
+  if (word === void 0) return false;
+  return /[$`*?]/.test(word) || /\{[^{}]*(?:,|\.\.)[^{}]*\}/.test(word) || /\[[^\]]+\]/.test(word);
+}
+var PLAIN_PROGRAM_RE = /^[A-Za-z0-9._+-]+$/;
+function isRuntimeProgram(word) {
+  return isRuntimeWord(word) && !PLAIN_PROGRAM_RE.test(commandName(word) ?? "");
+}
+var ASSIGNMENT_RE = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/s;
+function assignedValues(segments) {
+  const values = /* @__PURE__ */ new Map();
+  const add = (name, value) => {
+    const list = values.get(name);
+    if (list) list.push(value);
+    else values.set(name, [value]);
+  };
+  for (const { words } of segments) {
+    for (const word of words) {
+      const match = ASSIGNMENT_RE.exec(word);
+      if (match) add(match[1], match[2]);
+    }
+    const forIndex = words.indexOf("for");
+    if (forIndex >= 0 && words[forIndex + 2] === "in") {
+      for (const value of words.slice(forIndex + 3)) {
+        add(words[forIndex + 1], value);
+      }
+    }
+  }
+  return values;
+}
+function definedFunctions(segments) {
+  const names = /* @__PURE__ */ new Set();
+  const meaningful = segments.filter(
+    (segment) => segment.subshell || segment.words.length > 0
+  );
+  meaningful.forEach((segment, index) => {
+    const { words } = segment;
+    if (words[0] === "function" && words[1]) names.add(words[1]);
+    const opens = meaningful[index + 1]?.subshell === "open";
+    const closes = meaningful[index + 2]?.subshell === "close";
+    if (words.length === 1 && opens && closes) names.add(words[0]);
+  });
+  return names;
+}
+function candidateTokens(word, values) {
+  const texts = [word];
+  for (const match of word.matchAll(/\$\{?([A-Za-z_][A-Za-z0-9_]*)/g)) {
+    texts.push(...values.get(match[1]) ?? []);
+  }
+  return texts.flatMap(
+    (text) => text.split(/[^A-Za-z0-9_./=-]+/).filter(Boolean)
+  );
+}
+function namesGatedMutation(tokens) {
+  return tokens.some(
+    (token, index) => token === "push" || token === "pr" && GH_PR_CREATE.has(tokens[index + 1] ?? "") || (token === "checkout" || token === "switch") && tokens.slice(index + 1).some((arg) => NEW_BRANCH_FLAGS.includes(arg))
+  );
+}
+var GH_PR_CREATE = /* @__PURE__ */ new Set(["create", "new"]);
+var GATED_PROGRAMS = /* @__PURE__ */ new Set(["git", "gh"]);
+function ghCommandWords(words, ghIndex) {
+  const found = [];
+  for (let index = ghIndex + 1; index < words.length && found.length < 2; ) {
+    const word = words[index];
+    if (word === "-R" || word === "--repo") index += 2;
+    else if (word.startsWith("-")) index++;
+    else {
+      found.push(word);
+      index++;
+    }
+  }
+  return found;
+}
+function xargsReplaceString(words, position) {
+  const at = words.slice(0, position).findIndex((word) => commandName(word) === "xargs");
+  if (at < 0) return null;
+  for (let index = at + 1; index < position; index++) {
+    const word = words[index];
+    if (word === "--replace") return "{}";
+    if (word.startsWith("--replace=")) return word.slice("--replace=".length);
+    const short = /^-[0-9A-Za-z]*?([Ii])(.*)$/.exec(word);
+    if (!short) continue;
+    if (short[2] !== "") return short[2];
+    return short[1] === "I" ? words[index + 1] ?? null : "{}";
+  }
+  return null;
+}
+function unresolvedSegmentReason(words, context) {
+  const position = commandPosition(words);
+  if (position < 0) return null;
+  const word = words[position];
+  if (isRuntimeProgram(word) || context.functions.has(word)) {
+    return runtimeProgramReason(words, position, context);
+  }
+  const program = commandName(word) ?? "";
+  if (program === "git") return gitSubcommandReason(words, position);
+  if (program === "gh") return ghCommandReason(words, position);
+  if (SHELL_WRAPPERS.includes(program) || program === "source" || program === ".") {
+    return stdinScriptReason(words, position, context);
+  }
+  return null;
+}
+function runtimeProgramReason(words, position, context) {
+  const programTokens = candidateTokens(words[position], context.values);
+  const args = words.slice(position + 1);
+  const argTokens = args.flatMap((arg) => candidateTokens(arg, context.values));
+  const mayBeGitOrGh = programTokens.some(
+    (token) => GATED_PROGRAMS.has(commandName(token) ?? "")
+  );
+  const suspect = namesGatedMutation([...programTokens, ...argTokens]) || mayBeGitOrGh && args.some((arg) => isRuntimeWord(arg));
+  return suspect ? `it runs a program named by a variable, substitution or function (${words[position]}), so Spellguard cannot tell whether it is a git or gh mutation` : null;
+}
+function gitSubcommandReason(words, position) {
+  const git = parseGitCommand(words);
+  if (!git) return null;
+  const placeholder = xargsReplaceString(words, position);
+  const fromInput = (word) => placeholder !== null && word !== void 0 && word.includes(placeholder);
+  if (git.subcommand === void 0) {
+    return xargsModeAt(words, position) === "none" ? null : "xargs supplies the git subcommand from its input";
+  }
+  if (isRuntimeWord(git.subcommand) || fromInput(git.subcommand)) {
+    return `the git subcommand is only known when the command runs (${git.subcommand})`;
+  }
+  if (git.configs.some((config) => /^alias\./i.test(config) || fromInput(config))) {
+    return "the command sets git configuration inline that can redefine its subcommand (-c alias.\u2026)";
+  }
+  return null;
+}
+var CONFIG_WRITE_OPTIONS = /* @__PURE__ */ new Set([
+  "--add",
+  "--unset",
+  "--unset-all",
+  "--replace-all",
+  "--rename-section",
+  "--remove-section",
+  "--edit",
+  "-e"
+]);
+function configArgsWrite(args) {
+  const [first] = args;
+  if (first === "set" || first === "unset") return true;
+  if (first === "get" || first === "list") return false;
+  if (args.some((arg) => CONFIG_WRITE_OPTIONS.has(arg))) return true;
+  if (args.some(
+    (arg) => arg.startsWith("--get") || arg === "--list" || arg === "-l"
+  )) {
+    return false;
+  }
+  return args.filter((arg) => !arg.startsWith("-")).length >= 2;
+}
+function ghCommandReason(words, position) {
+  const [group, command] = ghCommandWords(words, position);
+  if (group === void 0) {
+    return xargsModeAt(words, position) === "none" ? null : "xargs supplies the gh command from its input";
+  }
+  const placeholder = xargsReplaceString(words, position);
+  const unknown = (word) => isRuntimeWord(word) || placeholder !== null && word !== void 0 && word.includes(placeholder);
+  if (unknown(group)) {
+    return `the gh command is only known when the command runs (${group})`;
+  }
+  return group === "pr" && unknown(command) ? `the gh command is only known when the command runs (pr ${command})` : null;
+}
+var LOOSE_MUTATION_SCAN = /\bgit\b[\s\S]*\bpush\b|\bgh\b[\s\S]*\bpr\b[\s\S]*\b(?:create|new)\b/;
+function stdinScriptReason(words, position, context) {
+  return segmentShellReadsStdin(words) && LOOSE_MUTATION_SCAN.test(context.command) ? "it feeds a script to a shell on stdin, which Spellguard does not read" : null;
+}
+function shellReadsStdin(words, shellIndex) {
+  if (shellScriptPayload(words, shellIndex) !== null) return false;
+  let index = shellIndex + 1;
+  while (index < words.length) {
+    const word = words[index];
+    if (word === "--" || word === "-") {
+      index++;
+      break;
+    }
+    const width = shellOptionWidth(word);
+    if (width === 0) break;
+    if (clusterHasFlag(word, "s")) return true;
+    index += width;
+  }
+  return index >= words.length || isStdinOperand(words[index]);
+}
+function isStdinOperand(word) {
+  return word === "-" || word === "/dev/stdin" || word === "/dev/fd/0" || word === "/proc/self/fd/0" || word.startsWith("<(");
+}
+function segmentShellReadsStdin(words) {
+  const position = commandPosition(words);
+  if (position < 0) return false;
+  const program = commandName(words[position]) ?? "";
+  if (SHELL_WRAPPERS.includes(program)) return shellReadsStdin(words, position);
+  if (program !== "source" && program !== ".") return false;
+  return words.slice(position + 1).some(isStdinOperand);
+}
+function unresolvedMutationReason(segments, command = "") {
+  const flat = flattenShellSegments(segments);
+  const context = {
+    values: assignedValues(flat),
+    functions: definedFunctions(flat),
+    command
+  };
+  for (const { words } of flat) {
+    const reason = unresolvedSegmentReason(words, context);
+    if (reason) return reason;
+  }
+  return gitAliasWriteReason(flat);
+}
+function gitAliasWriteReason(flat) {
+  const count = (test) => flat.filter(({ words }) => test(words)).length;
+  const configWrites = count(gitConfigAliasWrite);
+  const environment = count(
+    (words) => words.some((word) => GIT_ALIAS_ENVIRONMENT.test(word))
+  );
+  const gitCalls = count((words) => parseGitCommand(words) !== null);
+  const defines = configWrites + environment > 0;
+  return defines && gitCalls > configWrites ? "the command defines a git alias, so a git command in it may run any subcommand" : null;
+}
+var GIT_ALIAS_ENVIRONMENT = /^GIT_CONFIG_(?:KEY_\d+|PARAMETERS)=[\s\S]*\balias\./i;
+function gitConfigAliasWrite(words) {
+  const git = parseGitCommand(words);
+  return git?.subcommand === "config" && configArgsWrite(git.args) && git.args.some((arg) => /^alias\./i.test(arg));
 }
 function segmentGitOp(words) {
   const git = parseGitCommand(words);
@@ -7073,23 +7788,57 @@ function segmentGitOp(words) {
   return null;
 }
 var UNPARSEABLE_GIT_SCAN = /\bgit\b[^\n;&|]*\b(?:push|commit|checkout|switch)\b/;
-var UNPARSEABLE_GH_SCAN = /\bgh\b[^\n;&|]*\bpr\s+create\b/;
+var UNPARSEABLE_GH_SCAN = /\bgh\b[^\n;&|]*\bpr\s+(?:create|new)\b/;
 var UNPARSEABLE_MATERIALIZE_SCAN = /\bgit\b[^\n;&|]*\b(?:merge|rebase|cherry-pick|revert|pull|reset|restore|stash|checkout|switch)\b/;
 var UNPARSEABLE_AMEND_SCAN = /--amend\b/;
-function detectGitOp(cmd) {
-  if (typeof cmd !== "string" || cmd.length === 0) return null;
-  const segments = tokenizeShellCommand(cmd);
-  if (!segments) return UNPARSEABLE_GIT_SCAN.test(cmd) ? "unparseable" : null;
-  for (const segment of flattenShellSegments(segments)) {
-    const op = segmentGitOp(segment.words);
-    if (op) return op;
+var SYNTAX_FAILURE_MUTATION_SCAN = /\bpush\b|\bpr\b[\s\S]*\b(?:create|new)\b/;
+function failedCommandOps(cmd, failure, parsedUpTo = 0) {
+  const ops = /* @__PURE__ */ new Set();
+  for (const fragment of failureFragments(cmd, parsedUpTo)) {
+    for (const op of detectGitOps(fragment)) ops.add(op);
   }
-  return null;
+  const mentions = UNPARSEABLE_GIT_SCAN.test(cmd) || SYNTAX_FAILURE_MUTATION_SCAN.test(cmd);
+  if (failure === "too-deep" || mentions) ops.add("unparseable");
+  return ops;
+}
+function failureFragments(cmd, parsedUpTo) {
+  const lines = cmd.split("\n");
+  if (lines.length < 2) return [];
+  return parsedUpTo > 0 ? [cmd.slice(0, parsedUpTo), ...lines] : lines;
+}
+function detectGitOps(cmd) {
+  const ops = /* @__PURE__ */ new Set();
+  if (typeof cmd !== "string" || cmd.length === 0) return ops;
+  const tokenized = tokenizeShellCommandDetailed(cmd);
+  if (tokenized.failure) {
+    return failedCommandOps(cmd, tokenized.failure, tokenized.parsedUpTo);
+  }
+  for (const segment of flattenShellSegments(tokenized.segments)) {
+    const op = segmentGitOp(segment.words);
+    if (op) ops.add(op);
+  }
+  if (unresolvedMutationReason(tokenized.segments, cmd)) ops.add("unparseable");
+  return ops;
+}
+var GATE_PRECEDENCE = [
+  "push",
+  "checkout_new_branch",
+  "switch_new_branch",
+  "unparseable",
+  "commit"
+];
+function detectGitOp(cmd) {
+  const ops = detectGitOps(cmd);
+  return GATE_PRECEDENCE.find((op) => ops.has(op)) ?? null;
 }
 function detectGhPrCreate(cmd) {
   if (typeof cmd !== "string" || cmd.length === 0) return false;
-  const segments = tokenizeShellCommand(cmd);
-  if (!segments) return UNPARSEABLE_GH_SCAN.test(cmd);
+  const tokenized = tokenizeShellCommandDetailed(cmd);
+  const segments = tokenized.segments;
+  if (!segments) {
+    const fragments = failureFragments(cmd, tokenized.parsedUpTo ?? 0);
+    return UNPARSEABLE_GH_SCAN.test(cmd) || fragments.some((fragment) => detectGhPrCreate(fragment));
+  }
   return flattenShellSegments(segments).some(
     (segment) => isGhPrCreate(segment.words)
   );
@@ -7098,7 +7847,12 @@ function isGhPrCreate(words) {
   const ghIndex = commandWordIndex(words, "gh");
   if (ghIndex < 0) return false;
   const prIndex = words.indexOf("pr", ghIndex + 1);
-  return prIndex > 0 && words[prIndex + 1] === "create";
+  if (prIndex < 0) return false;
+  let next = prIndex + 1;
+  while (words[next]?.startsWith("-")) {
+    next += words[next] === "-R" || words[next] === "--repo" ? 2 : 1;
+  }
+  return GH_PR_CREATE.has(words[next] ?? "");
 }
 var MATERIALIZING_SUBCOMMANDS = /* @__PURE__ */ new Set([
   "merge",
@@ -7110,11 +7864,32 @@ var MATERIALIZING_SUBCOMMANDS = /* @__PURE__ */ new Set([
   "restore"
 ]);
 var NEW_BRANCH_FLAGS = ["-b", "-B", "-c", "-C"];
+var MATERIALIZING_WORDS = /* @__PURE__ */ new Set([
+  ...MATERIALIZING_SUBCOMMANDS,
+  "stash",
+  "checkout",
+  "switch"
+]);
+function mayMaterializeAtRuntime(words, values) {
+  const position = commandPosition(words);
+  if (position < 0) return false;
+  if (isRuntimeProgram(words[position])) {
+    return words.slice(position).flatMap((word) => candidateTokens(word, values)).some((token) => MATERIALIZING_WORDS.has(token));
+  }
+  if (commandName(words[position]) !== "git") return false;
+  return gitSubcommandReason(words, position) !== null;
+}
 function detectTreeMaterializingGitOp(cmd) {
   if (typeof cmd !== "string" || cmd.length === 0) return false;
-  const segments = tokenizeShellCommand(cmd);
-  if (!segments) return UNPARSEABLE_MATERIALIZE_SCAN.test(cmd);
-  return flattenShellSegments(segments).some(({ words }) => {
+  const tokenized = tokenizeShellCommandDetailed(cmd);
+  if (tokenized.failure === "too-deep") return true;
+  if (tokenized.failure) return UNPARSEABLE_MATERIALIZE_SCAN.test(cmd);
+  const flat = flattenShellSegments(tokenized.segments);
+  const values = assignedValues(flat);
+  if (flat.some(({ words }) => mayMaterializeAtRuntime(words, values))) {
+    return true;
+  }
+  return flat.some(({ words }) => {
     const git = parseGitCommand(words);
     if (!git?.subcommand) return false;
     if (MATERIALIZING_SUBCOMMANDS.has(git.subcommand)) return true;
@@ -7127,11 +7902,12 @@ function detectTreeMaterializingGitOp(cmd) {
 }
 function isAmendCommit(cmd) {
   if (typeof cmd !== "string" || cmd.length === 0) return false;
-  const segments = tokenizeShellCommand(cmd);
-  if (!segments) {
+  const tokenized = tokenizeShellCommandDetailed(cmd);
+  if (tokenized.failure === "too-deep") return true;
+  if (tokenized.failure) {
     return UNPARSEABLE_GIT_SCAN.test(cmd) && UNPARSEABLE_AMEND_SCAN.test(cmd);
   }
-  return flattenShellSegments(segments).some(({ words }) => {
+  return flattenShellSegments(tokenized.segments).some(({ words }) => {
     const git = parseGitCommand(words);
     if (git?.subcommand !== "commit") return false;
     return git.args.some(
@@ -7389,9 +8165,34 @@ async function observeGitOperation(input, deps) {
   };
 }
 
+// src/lib/shell-tool.ts
+var SHELL_TOOL_NAMES = [
+  "Bash",
+  "bash",
+  "Shell",
+  "shell",
+  "local_shell",
+  "exec",
+  "exec_command",
+  "Execute",
+  "execute_command",
+  "run_command",
+  "run_terminal_cmd",
+  "run_terminal_command",
+  "run_in_terminal",
+  "run_shell_command",
+  "PowerShell"
+];
+var SHELL_TOOL_NAME_SET = new Set(SHELL_TOOL_NAMES);
+var UNREADABLE_SHELL_COMMAND_MESSAGE = "Spellguard could not read the command this shell tool runs, so it cannot check the GitHub credential for it, and the call is blocked. The host sent the shell call in a shape Spellguard does not recognise. This is NOT a credential failure: nothing needs repairing or re-authorizing.";
+var NON_SHELL_COMMAND_TOOLS = /* @__PURE__ */ new Set(["apply_patch"]);
+function isShellCommandTool(toolName) {
+  return !NON_SHELL_COMMAND_TOOLS.has(toolName);
+}
+
 // src/hooks/pre-tool-use-observation.ts
 function detectGitOperation(toolName, args) {
-  if (!isBashTool(toolName)) return null;
+  if (!isShellCommandTool(toolName)) return null;
   const cmd = args.join(" ");
   const op = detectGitOp(cmd);
   if (op === "push") return "push";
@@ -7515,14 +8316,17 @@ async function runPreToolUse(input) {
       nowMs: Date.now()
     });
   }
+  if (input.shellCommandUnreadable) {
+    return { decision: "block", message: UNREADABLE_SHELL_COMMAND_MESSAGE };
+  }
   const op = detectGitOperation(input.toolName, input.toolArgs);
-  const unreadable = op === null && isBashTool(input.toolName) && detectGitOp(input.toolArgs.join(" ")) === "unparseable";
+  const unreadable = op === null && isShellCommandTool(input.toolName) && detectGitOp(input.toolArgs.join(" ")) === "unparseable";
   if (unreadable) return credentialDecision(input) ?? { decision: "skip" };
   if (!op) return { decision: "skip" };
   if (input.githubTargetContext === "execution-directory-missing") {
     return {
       decision: "block",
-      message: "Codex did not supply the command execution directory. The session directory is not a reliable GitHub target. Retry with git -C /absolute/worktree push ... or gh pr create --repo OWNER/REPO. Keep the intended repository unchanged. Credential checks still apply; do not repair credentials based on this message."
+      message: "Codex did not supply the command execution directory, or (in PowerShell) the command changes location or git environment in a way Spellguard does not follow. The session directory is not a reliable GitHub target. Run the push as its own command and name its target: git -C /absolute/worktree push ... or gh pr create --repo OWNER/REPO. Keep the intended repository unchanged. Credential checks still apply; do not repair credentials based on this message."
     };
   }
   const credential = credentialDecision(input);
@@ -7547,14 +8351,103 @@ async function runPreToolUse(input) {
 }
 
 // src/hooks/post-tool-use-observation.ts
-import { execFileSync as execFileSync7, execSync } from "node:child_process";
+import { execFileSync as execFileSync8, execSync } from "node:child_process";
 import { homedir as homedir7 } from "node:os";
 import { join as join17 } from "node:path";
 
 // src/lib/bash-edit-capture.ts
 import { execFileSync as execFileSync5 } from "node:child_process";
 import { lstatSync as lstatSync2, readFileSync as readFileSync11, realpathSync as realpathSync2, statSync as statSync4 } from "node:fs";
-import { join as join16, posix, sep as sep2 } from "node:path";
+import { join as join16, posix as posix2, sep as sep2 } from "node:path";
+
+// src/lib/edit-baseline.ts
+function baselineContent(rowsNewestFirst, options) {
+  const fragments = [];
+  for (const row of rowsNewestFirst) {
+    if (options.exclude?.(row)) continue;
+    if (row.fragment || !row.origin) {
+      fragments.push(row.contentAfter);
+      continue;
+    }
+    return [row.contentAfter, ...fragments].join("\n");
+  }
+  const head = options.headContent();
+  return [...head === null ? [] : [head], ...fragments].join("\n");
+}
+
+// src/lib/edit-contest.ts
+import { posix } from "node:path";
+var STRUCTURED_RECORD_LATENCY_MS = 3e3;
+var OTHER_AGENT_ACTIVE_MS = 10 * 60 * 1e3;
+function fileKey(path) {
+  return posix.normalize(path).replace(/^\.\//, "");
+}
+function landingInterval(row) {
+  const recorded = Date.parse(row.timestamp);
+  const start = row.windowStart ? Date.parse(row.windowStart) : recorded - STRUCTURED_RECORD_LATENCY_MS;
+  const end = row.windowEnd ? Date.parse(row.windowEnd) : recorded;
+  return Number.isNaN(start) || Number.isNaN(end) ? null : { start, end };
+}
+function overlaps(a, b) {
+  if (!a || !b) return true;
+  return a.start <= b.end && b.start <= a.end;
+}
+function isInferred(row) {
+  return row.origin === "inferred";
+}
+function claimInterval(row) {
+  const landing = landingInterval(row);
+  if (!landing || !row.claimStart) return landing;
+  const start = Date.parse(row.claimStart);
+  return Number.isNaN(start) ? null : { start, end: landing.end };
+}
+function inBaseline(other, row) {
+  if (!wasVisibleTo(other, row)) return false;
+  const otherLanding = landingInterval(other);
+  const realStart = landingInterval(row)?.start;
+  return otherLanding !== null && realStart !== void 0 && otherLanding.end < realStart;
+}
+function wasVisibleTo(other, row) {
+  const seen = row.baselineSeenId;
+  return seen != null && other.id != null && other.id <= seen;
+}
+function isContested(row, sameFile) {
+  if (!isInferred(row)) return false;
+  const claim = claimInterval(row);
+  return sameFile.some(
+    (other) => other.agentId !== row.agentId && overlaps(claim, landingInterval(other)) && !inBaseline(other, row)
+  );
+}
+function groupByFile(spans) {
+  const byFile = /* @__PURE__ */ new Map();
+  for (const span of spans) {
+    const key = fileKey(span.filePath);
+    const list = byFile.get(key);
+    if (list) list.push(span);
+    else byFile.set(key, [span]);
+  }
+  return byFile;
+}
+function uncontestedEdits(rows, spans) {
+  const byFile = groupByFile(spans);
+  return rows.filter(
+    (row) => !isContested(row, byFile.get(fileKey(row.filePath)) ?? [])
+  );
+}
+function contestSettleDelayMs(own, spans, agentId, nowMs) {
+  let newestInferredEnd = Number.NEGATIVE_INFINITY;
+  for (const row of own) {
+    if (!isInferred(row)) continue;
+    const end = landingInterval(row)?.end ?? Number.NEGATIVE_INFINITY;
+    newestInferredEnd = Math.max(newestInferredEnd, end);
+  }
+  const settlesAt = newestInferredEnd + STRUCTURED_RECORD_LATENCY_MS;
+  if (!(settlesAt > nowMs)) return 0;
+  const otherActive = spans.some(
+    (span) => span.agentId !== agentId && nowMs - Date.parse(span.timestamp) < OTHER_AGENT_ACTIVE_MS
+  );
+  return otherActive ? Math.min(settlesAt - nowMs, STRUCTURED_RECORD_LATENCY_MS) : 0;
+}
 
 // src/lib/edit-store.ts
 import { chmodSync as chmodSync6, existsSync as existsSync10, mkdirSync as mkdirSync10 } from "node:fs";
@@ -7574,11 +8467,50 @@ function noopStore() {
     async queryByDir(_input) {
       return [];
     },
+    async queryByDirAllAgents(_input) {
+      return [];
+    },
+    async querySpansAllAgents(_input) {
+      return [];
+    },
+    async queryFileHistory(_input) {
+      return [];
+    },
     async pruneOlderThan(_input) {
     },
     close() {
     }
   };
+}
+var ADDED_COLUMNS = [
+  ["origin", "TEXT"],
+  ["fragment", "INTEGER"],
+  ["window_start", "TEXT"],
+  ["window_end", "TEXT"],
+  ["claim_start", "TEXT"],
+  ["baseline_seen_id", "INTEGER"]
+];
+function ensureAddedColumns(db) {
+  const present = new Set(
+    db.prepare("SELECT name FROM pragma_table_info('edits')").all().map((column) => column.name)
+  );
+  for (const [name, type] of ADDED_COLUMNS) {
+    if (present.has(name)) continue;
+    try {
+      db.exec(`ALTER TABLE edits ADD COLUMN ${name} ${type}`);
+    } catch (err) {
+      if (!/duplicate column/i.test(String(err?.message))) throw err;
+    }
+  }
+}
+var SELECT_COLUMNS = `
+  id, working_dir AS workingDir, file_path AS filePath,
+  content_before AS contentBefore, content_after AS contentAfter,
+  session_id AS sessionId, agent_id AS agentId, timestamp, origin,
+  fragment, window_start AS windowStart, window_end AS windowEnd,
+  claim_start AS claimStart, baseline_seen_id AS baselineSeenId`;
+function fromRow(row) {
+  return { ...row, fragment: row.fragment === 1 || row.fragment === true };
 }
 function openEditStore(opts) {
   if (!backend) return noopStore();
@@ -7586,9 +8518,9 @@ function openEditStore(opts) {
   tryChmod(opts.rootDir, 448);
   const dbPath = join15(opts.rootDir, "edits.db");
   const db = backend.open(dbPath);
+  db.pragma("busy_timeout = 5000");
   db.pragma("journal_mode = WAL");
   db.pragma("synchronous = NORMAL");
-  db.pragma("busy_timeout = 5000");
   db.exec(`
     CREATE TABLE IF NOT EXISTS edits (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -7598,18 +8530,49 @@ function openEditStore(opts) {
       content_after TEXT NOT NULL,
       session_id TEXT NOT NULL,
       agent_id TEXT NOT NULL,
-      timestamp TEXT NOT NULL
+      timestamp TEXT NOT NULL,
+      origin TEXT,
+      fragment INTEGER,
+      window_start TEXT,
+      window_end TEXT,
+      claim_start TEXT,
+      baseline_seen_id INTEGER
     );
     CREATE INDEX IF NOT EXISTS edits_dir_ts ON edits (working_dir, timestamp);
   `);
+  ensureAddedColumns(db);
   const insert = db.prepare(`
-    INSERT INTO edits (working_dir, file_path, content_before, content_after, session_id, agent_id, timestamp)
-    VALUES (@workingDir, @filePath, @contentBefore, @contentAfter, @sessionId, @agentId, @timestamp)
+    INSERT INTO edits (working_dir, file_path, content_before, content_after,
+                       session_id, agent_id, timestamp, origin, fragment,
+                       window_start, window_end, claim_start, baseline_seen_id)
+    VALUES (@workingDir, @filePath, @contentBefore, @contentAfter, @sessionId,
+            @agentId, @timestamp, @origin, @fragment, @windowStart, @windowEnd,
+            @claimStart, @baselineSeenId)
   `);
   const queryStmt = db.prepare(`
-    SELECT working_dir AS workingDir, file_path AS filePath,
-           content_before AS contentBefore, content_after AS contentAfter,
-           session_id AS sessionId, agent_id AS agentId, timestamp
+    SELECT ${SELECT_COLUMNS}
+    FROM edits
+    WHERE working_dir = @workingDir AND agent_id = @agentId
+      AND (@since IS NULL OR timestamp >= @since)
+    ORDER BY timestamp ASC
+  `);
+  const queryAllAgentsStmt = db.prepare(`
+    SELECT ${SELECT_COLUMNS}
+    FROM edits
+    WHERE working_dir = @workingDir AND (@since IS NULL OR timestamp >= @since)
+    ORDER BY timestamp ASC
+  `);
+  const queryFileStmt = db.prepare(`
+    SELECT ${SELECT_COLUMNS}
+    FROM edits
+    WHERE working_dir = @workingDir AND file_path = @filePath
+      AND (@since IS NULL OR timestamp >= @since)
+    ORDER BY timestamp DESC, id DESC
+  `);
+  const querySpansStmt = db.prepare(`
+    SELECT id, file_path AS filePath, agent_id AS agentId, timestamp, origin,
+           window_start AS windowStart, window_end AS windowEnd,
+           claim_start AS claimStart, baseline_seen_id AS baselineSeenId
     FROM edits
     WHERE working_dir = @workingDir AND (@since IS NULL OR timestamp >= @since)
     ORDER BY timestamp ASC
@@ -7624,13 +8587,41 @@ function openEditStore(opts) {
   }
   return {
     async record(r) {
-      insert.run(r);
+      insert.run({
+        ...r,
+        origin: r.origin ?? null,
+        fragment: r.fragment ? 1 : 0,
+        windowStart: r.windowStart ?? null,
+        windowEnd: r.windowEnd ?? null,
+        claimStart: r.claimStart ?? null,
+        baselineSeenId: r.baselineSeenId ?? null
+      });
     },
     async queryByDir(input) {
       return queryStmt.all({
         workingDir: input.workingDir,
+        agentId: input.agentId,
+        since: input.sinceIso ?? null
+      }).map(fromRow);
+    },
+    async queryByDirAllAgents(input) {
+      return queryAllAgentsStmt.all({
+        workingDir: input.workingDir,
+        since: input.sinceIso ?? null
+      }).map(fromRow);
+    },
+    async querySpansAllAgents(input) {
+      return querySpansStmt.all({
+        workingDir: input.workingDir,
         since: input.sinceIso ?? null
       });
+    },
+    async queryFileHistory(input) {
+      return queryFileStmt.all({
+        workingDir: input.workingDir,
+        filePath: input.filePath,
+        since: input.sinceIso ?? null
+      }).map(fromRow);
     },
     async pruneOlderThan(input) {
       pruneStmt.run({ cutoff: input.olderThanIso });
@@ -7717,7 +8708,7 @@ function isBinary(buf) {
   return false;
 }
 function normalizeKey(p) {
-  return posix.normalize(p).replace(/^\.\//, "");
+  return posix2.normalize(p).replace(/^\.\//, "");
 }
 function isSecretPath(path) {
   const base = path.split("/").pop() ?? path;
@@ -7768,6 +8759,10 @@ function collectCandidatePaths(gitExec, includeCommittedSet) {
   }
   return { dirty: [...dirty], committed: [...committed] };
 }
+function realCommandStart(input, fallback) {
+  const started = input.commandStartedAtMs;
+  return started !== void 0 && Number.isFinite(started) ? started : fallback;
+}
 function computeWindowStart(input) {
   if (input.commandStartedAtMs != null && Number.isFinite(input.commandStartedAtMs)) {
     return input.commandStartedAtMs - input.slack;
@@ -7804,18 +8799,33 @@ async function buildLedgerMap(store, gitRoot, nowMs) {
   const sinceIso = new Date(nowMs - 24 * 60 * 60 * 1e3).toISOString();
   let ledger = [];
   try {
-    ledger = await store.queryByDir({ workingDir: gitRoot, sinceIso });
+    ledger = await store.queryByDirAllAgents({ workingDir: gitRoot, sinceIso });
   } catch {
     ledger = [];
   }
-  const latestByPath = /* @__PURE__ */ new Map();
-  for (const e of ledger)
-    latestByPath.set(normalizeKey(e.filePath), e.contentAfter);
-  return latestByPath;
+  const byPath = /* @__PURE__ */ new Map();
+  for (const e of ledger) {
+    const key = normalizeKey(e.filePath);
+    byPath.set(key, [e, ...byPath.get(key) ?? []]);
+  }
+  let seenId = 0;
+  for (const e of ledger) seenId = Math.max(seenId, e.id ?? 0);
+  return { byPath, seenId };
+}
+function editedByAnotherAgentDuring(rows, agentId, command) {
+  return rows.some(
+    (row) => row.agentId !== agentId && overlaps(landingInterval(row), command)
+  );
 }
 async function recordFreshEdits(args) {
   const { store, freshPaths, input, gitExec, readFileBytes, nowMs } = args;
-  const latestByPath = await buildLedgerMap(store, input.gitRoot, nowMs);
+  const now = new Date(nowMs).toISOString();
+  const command = { start: args.commandStartMs, end: nowMs };
+  const { byPath: rowsByPath, seenId } = await buildLedgerMap(
+    store,
+    input.gitRoot,
+    nowMs
+  );
   const baseRef = input.isCommit && !input.skipCommittedSet ? "HEAD^" : "HEAD";
   let recorded = 0;
   for (const path of freshPaths) {
@@ -7825,18 +8835,32 @@ async function recordFreshEdits(args) {
     );
     if (contentAfter === null) continue;
     const key = normalizeKey(path);
-    const contentBefore = latestByPath.get(key) ?? gitExec(["show", `${baseRef}:${path}`]) ?? "";
-    if (contentAfter === contentBefore) continue;
-    await store.record({
+    const rows = rowsByPath.get(key) ?? [];
+    const witness = editedByAnotherAgentDuring(rows, input.agentId, command);
+    const contentBefore = witness ? contentAfter : baselineContent(rows, {
+      headContent: () => gitExec(["show", `${baseRef}:${path}`])
+    });
+    if (!witness && contentAfter === contentBefore) continue;
+    const row = {
       workingDir: input.gitRoot,
       filePath: path,
       contentBefore,
       contentAfter,
       sessionId: input.sessionId,
       agentId: input.agentId,
-      timestamp: new Date(nowMs).toISOString()
-    });
-    latestByPath.set(key, contentAfter);
+      timestamp: now,
+      origin: "inferred",
+      fragment: false,
+      // When this command's own change could have landed: its real window.
+      windowStart: new Date(args.commandStartMs).toISOString(),
+      windowEnd: now,
+      // What a claim may hold: the selection window, slack included. A
+      // witness claims nothing.
+      claimStart: witness ? null : new Date(args.windowStartMs).toISOString(),
+      baselineSeenId: seenId
+    };
+    await store.record(row);
+    rowsByPath.set(key, [row, ...rows]);
     recorded++;
   }
   return recorded;
@@ -7909,7 +8933,11 @@ async function captureBashEdits(input) {
         input,
         gitExec,
         readFileBytes,
-        nowMs
+        nowMs,
+        // The loose window: a file selected through either set was written no
+        // earlier than this, so a claim's window covers it.
+        windowStartMs: dirtyWindowStart,
+        commandStartMs: realCommandStart(input, dirtyWindowStart)
       });
       return { recorded, truncated };
     } finally {
@@ -7925,7 +8953,7 @@ async function captureBashEdits(input) {
 }
 
 // src/lib/commit-observation-emitter.ts
-import { posix as posix2 } from "node:path";
+import { posix as posix3 } from "node:path";
 
 // src/lib/diff-overlap.ts
 function linesAddedByEdit(edit) {
@@ -7981,7 +9009,10 @@ function computeAttribution(input) {
 
 // src/lib/commit-observation-emitter.ts
 function normalizePath(p) {
-  return posix2.normalize(p).replace(/^\.\//, "");
+  return posix3.normalize(p).replace(/^\.\//, "");
+}
+function defaultSleep(ms) {
+  return new Promise((resolve5) => setTimeout(resolve5, ms));
 }
 async function emitCommitObservation(input) {
   const canon = canonicalizeGitRemote(input.remoteUrl);
@@ -8005,10 +9036,23 @@ async function emitCommitObservation(input) {
   const sinceIso = new Date(Date.now() - 24 * 60 * 60 * 1e3).toISOString();
   let edits;
   try {
-    edits = await input.store.queryByDir({
+    const agentId = input.sessionContext.agentId;
+    const spansNow = () => input.store.querySpansAllAgents({
       workingDir: input.workingDir,
       sinceIso
     });
+    const own = await input.store.queryByDir({
+      workingDir: input.workingDir,
+      agentId,
+      sinceIso
+    });
+    let spans = await spansNow();
+    const delay2 = contestSettleDelayMs(own, spans, agentId, Date.now());
+    if (delay2 > 0) {
+      await (input.sleep ?? defaultSleep)(delay2);
+      spans = await spansNow();
+    }
+    edits = uncontestedEdits(own, spans);
   } catch (err) {
     console.error(
       "[commit-observation-emitter] store.queryByDir failed:",
@@ -8178,23 +9222,126 @@ function parseShowDiff(output) {
 }
 
 // src/hooks/post-tool-use-edit.ts
+import { execFileSync as execFileSync7 } from "node:child_process";
+import { readFileSync as readFileSync12, statSync as statSync5 } from "node:fs";
 import { relative } from "node:path";
+function asToolResult(toolResponse) {
+  return toolResponse !== null && typeof toolResponse === "object" ? toolResponse : {};
+}
+function defaultReadHeadContent(workingDir, relPath) {
+  try {
+    return execFileSync7("git", ["show", `HEAD:${relPath}`], {
+      cwd: workingDir,
+      encoding: "utf8",
+      maxBuffer: 64 * 1024 * 1024,
+      stdio: ["ignore", "pipe", "ignore"]
+    });
+  } catch {
+    return null;
+  }
+}
+function defaultReadFileText(absPath) {
+  try {
+    return readFileSync12(absPath, "utf8");
+  } catch {
+    return null;
+  }
+}
+function defaultReadMtimeMs(absPath) {
+  try {
+    return statSync5(absPath).mtimeMs;
+  } catch {
+    return null;
+  }
+}
+function writeLanding(absPath, deps) {
+  const mtime = deps.readMtimeMs(absPath);
+  return mtime === null ? { start: deps.nowMs - STRUCTURED_RECORD_LATENCY_MS, end: deps.nowMs } : { start: mtime, end: mtime };
+}
+async function writeBaseline(args) {
+  const { result } = args;
+  if (typeof result.originalFile === "string") return result.originalFile;
+  if (result.type === "create") return "";
+  const history = await args.store.queryFileHistory({
+    workingDir: args.workingDir,
+    filePath: args.relPath
+  });
+  return baselineContent(history, {
+    exclude: (row) => row.agentId !== args.agentId && isInferred(row) && overlaps(claimInterval(row), args.landing),
+    headContent: () => args.readHeadContent(args.workingDir, args.relPath)
+  });
+}
+function wholeFileEdit(result, input) {
+  const original = result.originalFile;
+  const oldString = input.old_string ?? "";
+  if (typeof original !== "string" || oldString === "") return null;
+  if (result.userModified === true) return null;
+  if (!original.includes(oldString)) return null;
+  const newString = input.new_string ?? "";
+  const target = newString === "" && !oldString.endsWith("\n") && original.includes(`${oldString}
+`) ? `${oldString}
+` : oldString;
+  const after = input.replace_all ? original.split(target).join(newString) : original.replace(target, () => newString);
+  return { before: original, after };
+}
+function withDefaults(deps) {
+  return {
+    readHeadContent: deps?.readHeadContent ?? defaultReadHeadContent,
+    readMtimeMs: deps?.readMtimeMs ?? defaultReadMtimeMs,
+    readFileText: deps?.readFileText ?? defaultReadFileText,
+    nowMs: deps?.nowMs ?? Date.now()
+  };
+}
+function movedPast(onDisk, written) {
+  if (onDisk === null) return false;
+  return comparable(onDisk) !== comparable(written);
+}
+function comparable(text) {
+  return text.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
+}
 async function recordEditFromToolUse(input) {
   if (input.toolName !== "Edit" && input.toolName !== "Write") return;
   const absPath = input.toolInput.file_path;
   if (!absPath) return;
-  const relPath = relative(input.sessionContext.workingDir, absPath);
-  const contentBefore = input.toolName === "Edit" ? input.toolInput.old_string ?? "" : "";
-  const contentAfter = input.toolName === "Edit" ? input.toolInput.new_string ?? "" : input.toolInput.content ?? "";
+  const result = asToolResult(input.toolResponse);
+  if (result.staged === true) return;
+  const deps = withDefaults(input.deps);
+  const { workingDir, agentId } = input.sessionContext;
+  const relPath = relative(workingDir, absPath);
+  const landing = writeLanding(absPath, deps);
+  const onDisk = deps.readFileText(absPath);
+  const whole = input.toolName === "Edit" ? wholeFileEdit(result, input.toolInput) : null;
+  let contentBefore;
+  let contentAfter;
+  if (input.toolName === "Write") {
+    contentBefore = await writeBaseline({
+      store: input.store,
+      workingDir,
+      relPath,
+      agentId,
+      result,
+      landing,
+      readHeadContent: deps.readHeadContent
+    });
+    contentAfter = input.toolInput.content ?? "";
+  } else {
+    contentBefore = whole?.before ?? input.toolInput.old_string ?? "";
+    contentAfter = whole?.after ?? input.toolInput.new_string ?? "";
+  }
   if (contentBefore === contentAfter) return;
   await input.store.record({
-    workingDir: input.sessionContext.workingDir,
+    workingDir,
     filePath: relPath,
     contentBefore,
     contentAfter,
     sessionId: input.sessionContext.sessionId,
-    agentId: input.sessionContext.agentId,
-    timestamp: (/* @__PURE__ */ new Date()).toISOString()
+    agentId,
+    timestamp: new Date(deps.nowMs).toISOString(),
+    origin: "reported",
+    // An Edit kept as its strings, or an Edit or Write the disk has moved past.
+    fragment: whole === null && input.toolName === "Edit" ? true : movedPast(onDisk, contentAfter),
+    windowStart: new Date(landing.start).toISOString(),
+    windowEnd: new Date(landing.end).toISOString()
   });
 }
 
@@ -8207,8 +9354,7 @@ async function runPostToolUse(input) {
     return { decision: "skip" };
   }
   const cmd = input.toolArgs.join(" ");
-  const op = isBash ? detectGitOp(cmd) : null;
-  const isCommit = op === "commit";
+  const isCommit = isBash && detectGitOps(cmd).has("commit");
   await captureToolEditsForCommand(input, cmd, isCommit);
   if (!isBash || !isCommit) return { decision: "skip" };
   if (input.localCredentialAvailable === false) return { decision: "skip" };
@@ -8300,7 +9446,7 @@ function isBashTool2(toolName) {
 }
 function headHasMultipleParents(cwd) {
   try {
-    execFileSync7("git", ["rev-parse", "--verify", "--quiet", "HEAD^2"], {
+    execFileSync8("git", ["rev-parse", "--verify", "--quiet", "HEAD^2"], {
       cwd,
       stdio: ["ignore", "ignore", "ignore"]
     });
@@ -8357,7 +9503,7 @@ async function emitRichCommitObservation(args) {
 }
 function gitShowDiff(gitRoot, sha) {
   try {
-    const out = execFileSync7("git", ["show", sha], {
+    const out = execFileSync8("git", ["show", sha], {
       cwd: gitRoot,
       encoding: "utf8",
       maxBuffer: 64 * 1024 * 1024,
@@ -8370,27 +9516,26 @@ function gitShowDiff(gitRoot, sha) {
 }
 async function recordStructuredEdit(input) {
   if (input.toolName !== "Edit" && input.toolName !== "Write") return;
-  const editStore = openEditStore({
-    rootDir: input.editsRootDir ?? join17(homedir7(), ".spellguard")
-  });
+  let editStore;
   try {
-    try {
-      const workingDir = resolveGitRoot(input.cwd);
-      await recordEditFromToolUse({
-        store: editStore,
-        sessionContext: {
-          sessionId: input.clientSessionId,
-          agentId: input.agentId,
-          workingDir
-        },
-        toolName: input.toolName,
-        toolInput: input.toolInput ?? {}
-      });
-    } catch (err) {
-      console.error("[post-tool-use] edit-store record failed:", err);
-    }
+    editStore = openEditStore({
+      rootDir: input.editsRootDir ?? join17(homedir7(), ".spellguard")
+    });
+    const workingDir = resolveGitRoot(input.cwd);
+    await recordEditFromToolUse({
+      store: editStore,
+      sessionContext: {
+        sessionId: input.clientSessionId,
+        agentId: input.agentId,
+        workingDir
+      },
+      toolName: input.toolName,
+      toolInput: input.toolInput ?? {}
+    });
+  } catch (err) {
+    console.error("[post-tool-use] edit-store record failed:", err);
   } finally {
-    editStore.close();
+    editStore?.close();
   }
 }
 

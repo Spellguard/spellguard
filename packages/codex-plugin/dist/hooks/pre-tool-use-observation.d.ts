@@ -28,6 +28,8 @@ export interface PreToolUseInput {
     /** Why attribution failed, when `githubCredentialState` is `unattributed`. */
     githubTargetReason?: string;
     githubTargetContext?: 'resolved' | 'execution-directory-missing';
+    /** A known shell tool whose command could not be read (#2073). */
+    shellCommandUnreadable?: boolean;
     clientSessionId: string;
     endpoint: string;
     agentSecret: string;

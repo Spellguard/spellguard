@@ -18,6 +18,18 @@ import {
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+// The Evidence Layer's reference libraries make the capsules and CLL
+// checkpoints, so the vectors are what a conforming producer writes.
+import {
+  createEd25519Identity,
+  sealCapsule,
+  signCapsuleId,
+} from '@action-state-group/agent-action-capsule/core';
+import {
+  CheckpointRunner,
+  MemoryStore,
+  createCheckpointIdentity,
+} from '@action-state-group/cll';
 
 const OUT = join(dirname(fileURLToPath(import.meta.url)), 'scenarios');
 const BUCKET = 'spellguard-audit-checkpoints-test';
@@ -196,6 +208,199 @@ function signedRecord(i, { changes = {}, key = KEY } = {}) {
   };
 }
 
+// ── Agent Action Capsules ─────────────────────────────────────────────────────
+
+const AUDIT_RECORD_MEMBER = 'ai.spellguard.audit_record';
+
+function disposition(responseLevel) {
+  if (responseLevel === 'block' || responseLevel === 'quarantine') {
+    return {
+      approver: 'policy',
+      decision: 'reject',
+      human_disposed: false,
+      verdict_class: 'blocked',
+    };
+  }
+  if (responseLevel === 'rate_limit') {
+    return {
+      approver: 'policy',
+      decision: 'reject',
+      human_disposed: false,
+      verdict_class: 'denied',
+    };
+  }
+  return { approver: 'policy', decision: 'accept', human_disposed: false };
+}
+
+const constraints = (checks) =>
+  checks.map((c) => ({
+    id: 'ai.spellguard.policy_check',
+    result: c.decision === 'deny' ? 'fail' : 'pass',
+    severity: c.severity ?? 'unspecified',
+    blocking:
+      c.decision === 'deny' &&
+      ['block', 'quarantine', 'rate_limit'].includes(c.response_level ?? ''),
+  }));
+
+/**
+ * Record i as the Verifier states it in a capsule, sealed by the reference
+ * library, with a Producer Envelope signed by `key`. `changes` alter the
+ * stated values, `members` the capsule's own members (both before sealing);
+ * `envelopeOver` signs another capsule id.
+ */
+async function makeCapsule(
+  i,
+  { changes = {}, members = {}, key = KEY, envelopeOver = null } = {},
+) {
+  const {
+    format: _format,
+    key_id: _keyId,
+    signed_at: _signedAt,
+    ...values
+  } = { ...signedValues(i), ...changes };
+  const body = {
+    spec_version: 'draft-mih-scitt-agent-action-capsule-05',
+    format_version: '4',
+    canonicalization_id: 'jcs',
+    action_id: values.id,
+    action_type: 'decide',
+    operator: ORG,
+    developer: values.agent_id,
+    timestamp: values.timestamp,
+    disposition: disposition(values.response_level),
+    assurance: {
+      attestation_mode: 'self_attested',
+      effect_mode: 'not_applicable',
+      ledger_mode: 'standalone',
+    },
+    constraints: constraints(values.policy_checks),
+    [AUDIT_RECORD_MEMBER]: { format: 1, ...values },
+    ...members,
+  };
+  const sealed = await sealCapsule(body);
+  const envelope = signCapsuleId(
+    envelopeOver ?? sealed.capsule_id,
+    createEd25519Identity(key.privateKey),
+  );
+  return {
+    text: JSON.stringify(sealed),
+    id: sealed.capsule_id,
+    envelope: Buffer.from(envelope).toString('hex'),
+  };
+}
+
+/** Capsules for every signed record, as a Verifier with capsules on sends. */
+const CAPSULES = {};
+for (const i of SIGNED) CAPSULES[i] = await makeCapsule(i);
+
+// ── CLL checkpoints ──────────────────────────────────────────────────────────
+
+const CLL_PREFIX = `audit-checkpoints/cll/${GENERATION}/${ORG}/`;
+const CLL_LOG_PREFIX = `spellguard.audit/${GENERATION}/${ORG}/`;
+const cllKeyOf = (seq) => `${CLL_PREFIX}${seqName(seq)}.cbor`;
+/** Segments hold at most this many leaves in the vectors (25,000 in production). */
+const SEGMENT_LEAVES = 8;
+
+/** A deterministic CLL checkpoint key from a label, and its key object. */
+function cllKey(label, kind = 'cll-checkpoint-key') {
+  const seed = createHash('sha256').update(label, 'utf8').digest();
+  const identity = createCheckpointIdentity(new Uint8Array(seed));
+  const publicKey = Buffer.from(identity.publicKey).toString('hex');
+  const keyId = shaBytes(identity.publicKey).slice(0, 16);
+  return {
+    identity,
+    publicKey,
+    keyId,
+    objectKey: `${KEYS_PREFIX}${keyId}.json`,
+    body: `${JSON.stringify({
+      format: 1,
+      kind,
+      algorithm: 'ed25519',
+      key_id: keyId,
+      public_key: publicKey,
+    })}\n`,
+  };
+}
+
+const CLL_KEY = cllKey('spellguard audit-verify test CLL key 1');
+const OTHER_CLL_KEY = cllKey('spellguard audit-verify test CLL key 2');
+const CLL_KEY_UPLOADED = T0 - HOUR;
+
+/**
+ * The CLL checkpoints of a stream, as the writer makes them: records objects
+ * fill segments of at most SEGMENT_LEAVES leaves, each a log of its own named
+ * for its first records seq, and the reference runner signs a checkpoint
+ * after each seq in `checkpointAt` and at the end of each segment.
+ * `leafOverride(seq, leaves)` may change the leaves appended for an object,
+ * `skip` leaves objects out of every log, and `newSegmentAt` starts a segment
+ * at an object whatever its size.
+ */
+async function buildCll(
+  objects,
+  {
+    key = CLL_KEY,
+    leafOverride,
+    checkpointAt = null,
+    skip = new Set(),
+    newSegmentAt = new Set(),
+  } = {},
+) {
+  const records = objects.filter(
+    (o) => o.kind === 'records' && !skip.has(o.seq),
+  );
+  const out = [];
+  let segment = null;
+  let now = new Date(T0);
+  for (const [index, o] of records.entries()) {
+    let leaves = JSON.parse(o.body).leaves.map((leaf) => leaf.sha256);
+    if (leafOverride) leaves = leafOverride(o.seq, leaves);
+    if (
+      !segment ||
+      newSegmentAt.has(o.seq) ||
+      segment.leaves + leaves.length > SEGMENT_LEAVES
+    ) {
+      const store = new MemoryStore();
+      segment = {
+        leaves: 0,
+        store,
+        runner: new CheckpointRunner(store, {
+          logId: `${CLL_LOG_PREFIX}${seqName(o.seq)}`,
+          identity: key.identity,
+          entryCadence: 1,
+          clock: () => now,
+        }),
+      };
+    }
+    for (const leaf of leaves) {
+      await segment.store.append({
+        value: new Uint8Array(Buffer.from(leaf, 'hex')),
+        appendedAt: new Date(T0),
+      });
+    }
+    segment.leaves += leaves.length;
+    const next = records[index + 1];
+    const nextLeaves = next ? JSON.parse(next.body).leaves.length : 0;
+    const segmentEnds =
+      !next ||
+      newSegmentAt.has(next.seq) ||
+      segment.leaves + nextLeaves > SEGMENT_LEAVES;
+    if (!segmentEnds && checkpointAt && !checkpointAt.has(o.seq)) continue;
+    now = new Date(uploadedAt(o.seq) + 1_000);
+    const signed = await segment.runner.runOnce();
+    if (!signed) throw new Error(`no CLL checkpoint for ${o.seq}`);
+    const lastModified = uploadedAt(o.seq) + 2_000;
+    out.push({
+      seq: o.seq,
+      key: cllKeyOf(o.seq),
+      versionId: `c${o.seq}-a`,
+      lastModified: iso(lastModified),
+      retainUntil: iso(lastModified + 25 * HOUR),
+      bodyHex: Buffer.from(signed.cose).toString('hex'),
+    });
+  }
+  return out;
+}
+
 // ── Checkpoints ──────────────────────────────────────────────────────────────
 
 function checkpointBody(seq, previousSha256, content) {
@@ -309,6 +514,12 @@ function objectUrl(key, host = HOST) {
   return `https://${host}/${path}?${signature(`get ${key}`)}`;
 }
 
+function cllListingUrl(page) {
+  const marker =
+    page === 0 ? '' : `&key-marker=${encodeURIComponent(cllKeyOf(page * 500))}`;
+  return `https://${HOST}/?versions=&prefix=${encodeURIComponent(CLL_PREFIX)}&max-keys=1000${marker}&${signature(`list cll ${page}`)}`;
+}
+
 function keysListingUrl({ prefix = KEYS_PREFIX, host = HOST } = {}) {
   return `https://${host}/?versions=&prefix=${encodeURIComponent(prefix)}&max-keys=1000&${signature('list keys')}`;
 }
@@ -384,6 +595,12 @@ function baseScenario(name) {
       listingOverrides: {},
     },
     state: null,
+    // Capsules by record number; none unless a scenario adds them.
+    capsules: {},
+    // CLL checkpoints; null unless a scenario turns them on (see evidence()).
+    cll: null,
+    // Management's audit key; null unless a scenario has human approvals.
+    managementKey: null,
     allowedBuckets: [BUCKET],
     now: null,
     nowOffsetHours: 1,
@@ -391,7 +608,7 @@ function baseScenario(name) {
   };
 }
 
-function render(sc) {
+async function render(sc) {
   const { objects, firstSeqOf } = buildStream(sc.plan, sc.texts, sc.tamper);
   const lastSeq = objects.length;
 
@@ -437,6 +654,72 @@ function render(sc) {
     versions.push(...sc.keys.extraVersions);
     versions.push(...sc.keys.extraObjects);
     deleteMarkers.push(...sc.keys.deleteMarkers);
+  }
+
+  // CLL checkpoints, their key, and their part of the manifest.
+  let cllManifest = null;
+  if (sc.cll) {
+    const c = sc.cll;
+    const built = await buildCll(objects, {
+      key: c.signWith,
+      leafOverride: c.leafOverride,
+      checkpointAt: c.checkpointAt,
+      skip: c.skip,
+      newSegmentAt: c.newSegmentAt,
+    });
+    const kept = built.filter((o) => !c.omit.has(o.seq));
+    for (const o of kept) {
+      if (c.omitS3.has(o.seq)) continue;
+      versions.push({
+        key: o.key,
+        version_id: o.versionId,
+        last_modified: o.lastModified,
+        lock_mode: 'COMPLIANCE',
+        retain_until: o.retainUntil,
+        body_hex: o.bodyHex,
+        ...(c.versionOverrides[o.seq] ?? {}),
+      });
+    }
+    versions.push(...c.extraVersions.map((make) => make(built)));
+    deleteMarkers.push(...c.deleteMarkers.map((make) => make(built)));
+    versions.push({
+      key: c.key.objectKey,
+      version_id: 'ck1-a',
+      last_modified: iso(CLL_KEY_UPLOADED),
+      lock_mode: 'COMPLIANCE',
+      retain_until: iso(CLL_KEY_UPLOADED + 400 * 24 * HOUR),
+      body: c.keyBody ?? c.key.body,
+    });
+    const inManifest = kept.filter((o) => !c.omitManifest.has(o.seq));
+    const highest = inManifest.reduce((m, o) => Math.max(m, o.seq), 0);
+    const pages = Math.max(1, Math.ceil(highest / 500));
+    const listing = [];
+    for (let page = 0; page < pages; page++) {
+      listing.push(cllListingUrl(page));
+    }
+    cllManifest = {
+      log_id: c.logId ?? CLL_LOG_PREFIX,
+      prefix: CLL_PREFIX,
+      listing,
+      checkpoints: inManifest.map((o) => ({
+        seq: o.seq,
+        url: objectUrl(o.key),
+      })),
+      checkpoint_key: { key_id: c.key.keyId, url: objectUrl(c.key.objectKey) },
+    };
+  }
+
+  // Management's audit key, when a scenario has human approval capsules.
+  if (sc.managementKey) {
+    const k = sc.managementKey;
+    versions.push({
+      key: k.key.objectKey,
+      version_id: 'mk1-a',
+      last_modified: iso(k.uploadedAt),
+      lock_mode: 'COMPLIANCE',
+      retain_until: iso(k.uploadedAt + 400 * 24 * HOUR),
+      body: k.key.body,
+    });
   }
 
   const inManifest = objects.filter(
@@ -497,6 +780,15 @@ function render(sc) {
             })),
           },
         }),
+    ...(cllManifest ? { cll: cllManifest } : {}),
+    ...(sc.managementKey?.inManifest
+      ? {
+          management_key: {
+            key_id: sc.managementKey.key.keyId,
+            url: objectUrl(sc.managementKey.key.objectKey),
+          },
+        }
+      : {}),
   };
 
   const line = (i, checkpointSeq) => {
@@ -505,6 +797,12 @@ function render(sc) {
       checkpoint_seq: checkpointSeq,
       record: sc.texts[i],
       ...(sc.signed[i] ? { signed_record: sc.signed[i].text } : {}),
+      ...(sc.capsules[i]
+        ? {
+            capsule: sc.capsules[i].text,
+            capsule_envelope: sc.capsules[i].envelope,
+          }
+        : {}),
       ...(sc.lineOverrides[i] ?? {}),
     };
     for (const [k, v] of Object.entries(out))
@@ -548,16 +846,28 @@ function render(sc) {
     unverified: 0,
     invalid: 0,
   };
+  // Unless a scenario says otherwise, every exported capsule is valid.
+  const capsules = sc.expected.capsules ?? {
+    valid: lines.filter((l) => l.capsule !== undefined).length,
+    none: lines.filter((l) => l.capsule === undefined).length,
+    unverified: 0,
+    invalid: 0,
+  };
   const expected = {
     now,
     allowed_buckets: sc.allowedBuckets,
     ok: sc.expected.ok,
     counts: sc.expected.counts,
     signatures,
+    capsules,
+    cll: sc.expected.cll ?? null,
     codes: [...new Set(sc.expected.codes)].sort(),
     ...(sc.expected.diffs ? { diffs: sc.expected.diffs } : {}),
     ...(sc.expected.signedDiffs
       ? { signed_diffs: sc.expected.signedDiffs }
+      : {}),
+    ...(sc.expected.capsuleDiffs
+      ? { capsule_diffs: sc.expected.capsuleDiffs }
       : {}),
     ...(sc.expected.replay ? { replay: sc.expected.replay } : {}),
   };
@@ -654,8 +964,9 @@ add('record_unlisted', (sc) => {
 add('record_invalid', (sc) => {
   sc.lineOverrides[4] = { record: recordText(4, { id: recordId(99) }) };
   fail(sc, ['record_invalid'], { ok: 9, tampered: 1 });
-  // An invalid record has no signature state.
+  // An invalid record has no signature or capsule state.
   sc.expected.signatures = { valid: 8, unsigned: 3, unverified: 0, invalid: 0 };
+  sc.expected.capsules = { valid: 0, none: 11, unverified: 0, invalid: 0 };
 });
 
 add('extra_version', (sc) => {
@@ -731,6 +1042,7 @@ add('duplicate_leaf', (sc) => {
 
 const zero = { ok: 0, pending: 0, deleted: 0, missing: 0, tampered: 0 };
 const zeroSignatures = { valid: 0, unsigned: 0, unverified: 0, invalid: 0 };
+const zeroCapsules = { valid: 0, none: 0, unverified: 0, invalid: 0 };
 
 add('url_mismatch', (sc) => {
   sc.manifest.urlOverrides[2] = objectUrl(keyOf(2), 'evil.example.com');
@@ -738,6 +1050,7 @@ add('url_mismatch', (sc) => {
     ok: false,
     counts: zero,
     signatures: zeroSignatures,
+    capsules: zeroCapsules,
     codes: ['url_mismatch'],
   };
 });
@@ -750,6 +1063,7 @@ add('url_mismatch_prefix', (sc) => {
     ok: false,
     counts: zero,
     signatures: zeroSignatures,
+    capsules: zeroCapsules,
     codes: ['url_mismatch'],
   };
 });
@@ -760,6 +1074,7 @@ add('bucket_not_allowed', (sc) => {
     ok: false,
     counts: zero,
     signatures: zeroSignatures,
+    capsules: zeroCapsules,
     codes: ['bucket_not_allowed'],
   };
 });
@@ -1008,6 +1323,7 @@ add('key_url_mismatch', (sc) => {
     ok: false,
     counts: zero,
     signatures: zeroSignatures,
+    capsules: zeroCapsules,
     codes: ['url_mismatch'],
   };
 });
@@ -1084,6 +1400,507 @@ add('replay_archive_unavailable', (sc) => {
   sc.expected.replay.archives[recordId(11)] = 'unavailable';
 });
 
+// ── Evidence Layer: capsules and CLL checkpoints ─────────────────────────────
+
+const CAPSULE_COUNTS = { valid: 8, none: 4, unverified: 0, invalid: 0 };
+const CLL_ALL = { count: 3, last_seq: 5 };
+
+/**
+ * Turns on what a Verifier with capsules and a writer with CLL checkpoints
+ * produce: a capsule for every signed record (r7 to r14), and a CLL
+ * checkpoint for every records object (seq 1, 2 and 5).
+ */
+const evidence = (sc) => {
+  sc.capsules = { ...CAPSULES };
+  sc.cll = {
+    key: CLL_KEY,
+    signWith: CLL_KEY,
+    keyBody: null,
+    logId: null,
+    omit: new Set(),
+    omitS3: new Set(),
+    omitManifest: new Set(),
+    versionOverrides: {},
+    extraVersions: [],
+    deleteMarkers: [],
+    leafOverride: null,
+    checkpointAt: null,
+    skip: new Set(),
+    newSegmentAt: new Set(),
+  };
+  expect(sc);
+};
+const expect = (
+  sc,
+  { ok = true, codes = [], counts = {}, capsules = {}, cll = CLL_ALL } = {},
+) => {
+  sc.expected = {
+    ok,
+    counts: { ...PASS_COUNTS, ...counts },
+    codes,
+    capsules: { ...CAPSULE_COUNTS, ...capsules },
+    cll,
+  };
+};
+const capsuleFails = (sc, code, i, counts = { ok: 9, tampered: 1 }) => {
+  expect(sc, {
+    ok: false,
+    codes: [code],
+    counts,
+    capsules: { valid: 7, invalid: 1 },
+  });
+};
+
+// r9's capsule text changed after sealing: its id no longer recomputes.
+const tamperedCapsule9 = (() => {
+  const value = JSON.parse(CAPSULES[9].text);
+  value[AUDIT_RECORD_MEMBER].response_level = 'block';
+  return { ...CAPSULES[9], text: JSON.stringify(value) };
+})();
+const extraMember9 = await makeCapsule(9, { members: { note: 'not ours' } });
+const wrongDisposition9 = await makeCapsule(9, {
+  members: { disposition: disposition('block') },
+});
+const otherIdEnvelope10 = await makeCapsule(10, {
+  envelopeOver: CAPSULES[11].id,
+});
+const otherKey11 = await makeCapsule(11, { key: OTHER_KEY });
+const otherOperator13 = await makeCapsule(13, {
+  members: { operator: OTHER_ORG },
+});
+
+add('evidence_pass', (sc) => {
+  evidence(sc);
+});
+
+add('capsule_tampered', (sc) => {
+  evidence(sc);
+  sc.capsules[9] = tamperedCapsule9;
+  capsuleFails(sc, 'capsule_invalid', 9);
+});
+
+// A valid capsule, but not one a Spellguard Verifier states.
+add('capsule_extra_member', (sc) => {
+  evidence(sc);
+  sc.capsules[9] = extraMember9;
+  capsuleFails(sc, 'capsule_invalid', 9);
+});
+
+add('capsule_disposition_wrong', (sc) => {
+  evidence(sc);
+  sc.capsules[9] = wrongDisposition9;
+  capsuleFails(sc, 'capsule_invalid', 9);
+});
+
+add('capsule_envelope_missing', (sc) => {
+  evidence(sc);
+  sc.capsules[10] = { ...CAPSULES[10], envelope: undefined };
+  capsuleFails(sc, 'capsule_signature_invalid', 10);
+});
+
+add('capsule_envelope_other_capsule', (sc) => {
+  evidence(sc);
+  sc.capsules[10] = otherIdEnvelope10;
+  capsuleFails(sc, 'capsule_signature_invalid', 10);
+});
+
+// Signed with a key the export does not hold as a Verifier key.
+add('capsule_key_unknown', (sc) => {
+  evidence(sc);
+  sc.capsules[11] = otherKey11;
+  expect(sc, {
+    codes: ['capsule_key_unknown'],
+    capsules: { valid: 7, unverified: 1 },
+  });
+});
+
+// A pending record whose capsule names another organization.
+add('capsule_field_mismatch', (sc) => {
+  evidence(sc);
+  sc.capsules[13] = otherOperator13;
+  capsuleFails(sc, 'capsule_field_mismatch', 13, { pending: 1, tampered: 1 });
+  sc.expected.capsuleDiffs = {
+    [recordId(13)]: [{ field: 'operator', now: ORG, was: OTHER_ORG }],
+  };
+});
+
+// The Verifier key was published after r7 to r9: it cannot vouch for their
+// signatures or their capsules.
+add('capsule_predates_key', (sc) => {
+  evidence(sc);
+  sc.keys.uploadedAt = recordAt(10) - 30_000;
+  expect(sc, {
+    codes: ['capsule_predates_key', 'signature_predates_key'],
+    capsules: { valid: 5, unverified: 3 },
+  });
+  sc.expected.signatures = { ...BASE_SIGNATURES, valid: 5, unverified: 3 };
+});
+
+// ── Human approval capsules (SPEC.md, "Human approval capsules") ────────────
+
+/** Management's audit key: a deterministic Ed25519 key and its key object. */
+function managementKey(label) {
+  const seed = createHash('sha256').update(label, 'utf8').digest();
+  const identity = createEd25519Identity(new Uint8Array(seed));
+  const publicKey = Buffer.from(identity.publicKey).toString('hex');
+  const keyId = shaBytes(identity.publicKey).slice(0, 16);
+  return {
+    identity,
+    keyId,
+    objectKey: `${KEYS_PREFIX}${keyId}.json`,
+    body: `${JSON.stringify({
+      format: 1,
+      kind: 'management-audit-key',
+      algorithm: 'ed25519',
+      key_id: keyId,
+      public_key: publicKey,
+    })}\n`,
+  };
+}
+
+const MANAGEMENT_KEY = managementKey(
+  'spellguard audit-verify test management key 1',
+);
+
+/** Record 6 is a person's approval in the human approval scenarios. */
+const HUMAN = 6;
+const HUMAN_APPROVAL_ID = uuid(0x6000);
+/** The approval statement as Management writes it: one line, salted. */
+const humanStatement = (login = 'rhea-reviewer') =>
+  JSON.stringify({
+    format: 1,
+    kind: 'human-approval',
+    approval_id: HUMAN_APPROVAL_ID,
+    method: 'pr_review',
+    decision: 'accept',
+    approver: { github_login: login, github_user_id: 4242, user_id: null },
+    repo: 'acme/api',
+    pull_request_id: 9001,
+    pr_number: 42,
+    subject_sha: sha('commit 42').slice(0, 40),
+    decided_at: iso(recordAt(HUMAN)),
+    salt: sha('salt 6'),
+  });
+const HUMAN_STATEMENT = humanStatement();
+
+/** The audit row's values for the approval, as the capsule states them. */
+const humanValues = () => ({
+  id: recordId(HUMAN),
+  agent_id: 'human-approval',
+  direction: 'inbound',
+  sender_id: 'github-review',
+  recipient_id: ORG,
+  timestamp: iso(recordAt(HUMAN)),
+  message_hash: sha(HUMAN_STATEMENT),
+  attestation_level: 'unilateral',
+  correlation_id: HUMAN_APPROVAL_ID,
+  event_type: 'hitl.accepted',
+  response_level: 'allow',
+  policy_checks: [],
+  archive_ref: null,
+  archive_sha256: null,
+  verifier_id: 'management-worker',
+});
+
+/** The approval's record text; `statement` is what its metadata holds. */
+const humanRecordText = (statement = HUMAN_STATEMENT) => {
+  // The record keeps Postgres' own timestamp text; the capsule's is the same
+  // instant in RFC 3339.
+  const { archive_sha256: _a, timestamp: _t, ...values } = humanValues();
+  return recordText(HUMAN, {
+    ...values,
+    verifier_signature: '',
+    severity: 'info',
+    metadata: { approval_statement: statement },
+  });
+};
+
+/** The approval stated as a capsule, signed by `identity`. */
+async function makeHumanCapsule({
+  decision = 'accept',
+  identity = MANAGEMENT_KEY.identity,
+} = {}) {
+  const values = humanValues();
+  const sealed = await sealCapsule({
+    spec_version: 'draft-mih-scitt-agent-action-capsule-05',
+    format_version: '4',
+    canonicalization_id: 'jcs',
+    action_id: values.id,
+    action_type: 'decide',
+    operator: ORG,
+    developer: values.agent_id,
+    timestamp: values.timestamp,
+    disposition: { approver: 'human', decision, human_disposed: true },
+    assurance: {
+      attestation_mode: 'self_attested',
+      effect_mode: 'not_applicable',
+      ledger_mode: 'standalone',
+    },
+    constraints: [],
+    [AUDIT_RECORD_MEMBER]: { format: 1, ...values },
+  });
+  return {
+    text: JSON.stringify(sealed),
+    id: sealed.capsule_id,
+    envelope: Buffer.from(signCapsuleId(sealed.capsule_id, identity)).toString(
+      'hex',
+    ),
+  };
+}
+
+const HUMAN_CAPSULE = await makeHumanCapsule();
+const humanByVerifierKey = await makeHumanCapsule({
+  identity: createEd25519Identity(KEY.privateKey),
+});
+const humanWrongDecision = await makeHumanCapsule({ decision: 'reject' });
+
+/** Record 6 becomes a person's approval, stated by Management. */
+const humanApproval = (sc) => {
+  evidence(sc);
+  sc.texts[HUMAN] = humanRecordText();
+  sc.capsules[HUMAN] = HUMAN_CAPSULE;
+  sc.managementKey = {
+    key: MANAGEMENT_KEY,
+    inManifest: true,
+    uploadedAt: KEY_UPLOADED,
+  };
+  expect(sc, { capsules: { valid: 9, none: 3 } });
+};
+
+add('human_approval_pass', (sc) => {
+  humanApproval(sc);
+});
+
+// The approval statement names someone else than the one the capsule
+// committed to: changed before its checkpoint, so only the capsule shows it.
+add('human_approval_statement_changed', (sc) => {
+  humanApproval(sc);
+  const changed = humanStatement('someone-else');
+  sc.texts[HUMAN] = humanRecordText(changed);
+  expect(sc, {
+    ok: false,
+    codes: ['capsule_field_mismatch'],
+    counts: { ok: 9, tampered: 1 },
+    capsules: { valid: 8, none: 3, invalid: 1 },
+  });
+  sc.expected.capsuleDiffs = {
+    [recordId(HUMAN)]: [
+      {
+        field: 'metadata.approval_statement',
+        now: `sha256 ${sha(changed)}`,
+        was: `sha256 ${sha(HUMAN_STATEMENT)}`,
+      },
+    ],
+  };
+});
+
+// The statement is gone: the record no longer names the person.
+add('human_approval_statement_removed', (sc) => {
+  humanApproval(sc);
+  sc.texts[HUMAN] = recordText(HUMAN, {
+    ...(({ archive_sha256: _a, timestamp: _t, ...v }) => v)(humanValues()),
+    verifier_signature: '',
+    metadata: {},
+  });
+  expect(sc, {
+    ok: false,
+    codes: ['capsule_field_mismatch'],
+    counts: { ok: 9, tampered: 1 },
+    capsules: { valid: 8, none: 3, invalid: 1 },
+  });
+  sc.expected.capsuleDiffs = {
+    [recordId(HUMAN)]: [
+      {
+        field: 'metadata.approval_statement',
+        now: null,
+        was: `sha256 ${sha(HUMAN_STATEMENT)}`,
+      },
+    ],
+  };
+});
+
+// A Verifier key never vouches for a person's decision.
+add('human_approval_verifier_key', (sc) => {
+  humanApproval(sc);
+  sc.capsules[HUMAN] = humanByVerifierKey;
+  expect(sc, {
+    codes: ['capsule_key_unknown'],
+    capsules: { valid: 8, none: 3, unverified: 1 },
+  });
+});
+
+// An export that does not name Management's key cannot vouch for it.
+add('human_approval_key_absent', (sc) => {
+  humanApproval(sc);
+  sc.managementKey.inManifest = false;
+  expect(sc, {
+    codes: ['capsule_key_unknown'],
+    capsules: { valid: 8, none: 3, unverified: 1 },
+  });
+});
+
+// The disposition must be the one its event type gives.
+add('human_approval_disposition_wrong', (sc) => {
+  humanApproval(sc);
+  sc.capsules[HUMAN] = humanWrongDecision;
+  expect(sc, {
+    ok: false,
+    codes: ['capsule_invalid'],
+    counts: { ok: 9, tampered: 1 },
+    capsules: { valid: 8, none: 3, invalid: 1 },
+  });
+});
+
+// One checkpoint per run: seq 1 ends its segment, and one run added seq 2
+// and seq 5 to the next segment, so seq 2 has no checkpoint of its own.
+add('cll_checkpoint_per_run', (sc) => {
+  evidence(sc);
+  sc.cll.checkpointAt = new Set();
+  expect(sc, { cll: { count: 2, last_seq: 5 } });
+});
+
+// The second segment starts at seq 5: seq 2's records are in no log.
+add('cll_segment_gap', (sc) => {
+  evidence(sc);
+  sc.cll.skip = new Set([2]);
+  sc.cll.newSegmentAt = new Set([5]);
+  expect(sc, {
+    ok: false,
+    codes: ['cll_root_mismatch'],
+    cll: { count: 2, last_seq: 5 },
+  });
+});
+
+// The writer has not reached seq 5 yet.
+add('cll_pending', (sc) => {
+  evidence(sc);
+  sc.cll.omit = new Set([5]);
+  expect(sc, { codes: ['cll_pending'], cll: { count: 2, last_seq: 2 } });
+});
+
+// CLL checkpoint 5 follows checkpoint 2, which is not in the bucket.
+add('cll_checkpoint_hidden', (sc) => {
+  evidence(sc);
+  sc.cll.omit = new Set([2]);
+  expect(sc, {
+    ok: false,
+    codes: ['cll_root_mismatch'],
+    cll: { count: 2, last_seq: 5 },
+  });
+});
+
+// Spellguard lists CLL checkpoint 2, but the bucket does not hold it.
+add('cll_checkpoint_missing', (sc) => {
+  evidence(sc);
+  sc.cll.omitS3 = new Set([2]);
+  expect(sc, {
+    ok: false,
+    codes: ['cll_checkpoint_missing', 'cll_root_mismatch'],
+    cll: { count: 2, last_seq: 5 },
+  });
+});
+
+// The log was built over a forged leaf in seq 2, so its roots from seq 2 on
+// do not match the records the JSON checkpoints list.
+add('cll_root_mismatch', (sc) => {
+  evidence(sc);
+  sc.cll.leafOverride = (seq, leaves) =>
+    seq === 2 ? [sha('forged record'), ...leaves.slice(1)] : leaves;
+  expect(sc, { ok: false, codes: ['cll_root_mismatch'] });
+});
+
+add('cll_not_locked', (sc) => {
+  evidence(sc);
+  sc.cll.versionOverrides[2] = { lock_mode: null, retain_until: null };
+  expect(sc, {
+    ok: false,
+    codes: ['cll_checkpoint_invalid'],
+    cll: { count: 2, last_seq: 5 },
+  });
+});
+
+// Another version written on top of locked CLL checkpoint 1.
+add('cll_extra_version', (sc) => {
+  evidence(sc);
+  sc.cll.extraVersions.push((built) => ({
+    key: built[0].key,
+    version_id: 'c1-b',
+    last_modified: iso(Date.parse(built[0].lastModified) + HOUR),
+    lock_mode: 'COMPLIANCE',
+    retain_until: built[0].retainUntil,
+    body_hex: built[1].bodyHex,
+  }));
+  expect(sc, {
+    ok: false,
+    codes: ['cll_checkpoint_invalid'],
+    cll: { count: 2, last_seq: 5 },
+  });
+});
+
+add('cll_delete_marker', (sc) => {
+  evidence(sc);
+  sc.cll.deleteMarkers.push((built) => ({
+    key: built[1].key,
+    version_id: 'c2-dm',
+    last_modified: iso(Date.parse(built[1].lastModified) + HOUR),
+  }));
+  expect(sc, {
+    ok: false,
+    codes: ['cll_checkpoint_invalid'],
+    cll: { count: 2, last_seq: 5 },
+  });
+});
+
+add('cll_unexpected_object', (sc) => {
+  evidence(sc);
+  sc.cll.extraVersions.push(() => ({
+    key: `${CLL_PREFIX}notes.txt`,
+    version_id: 'n1',
+    last_modified: iso(T0),
+    lock_mode: 'COMPLIANCE',
+    retain_until: iso(T0 + HOUR),
+    body: 'notes\n',
+  }));
+  expect(sc, { ok: false, codes: ['cll_checkpoint_invalid'] });
+});
+
+// Valid CLL checkpoints, signed by a key other than the published one.
+add('cll_wrong_key', (sc) => {
+  evidence(sc);
+  sc.cll.signWith = OTHER_CLL_KEY;
+  expect(sc, {
+    ok: false,
+    codes: ['cll_checkpoint_invalid'],
+    cll: { count: 0, last_seq: null },
+  });
+});
+
+// The CLL key object says it is a Verifier key: it cannot be trusted.
+add('cll_key_wrong_kind', (sc) => {
+  evidence(sc);
+  sc.cll.keyBody = cllKey(
+    'spellguard audit-verify test CLL key 1',
+    'verifier-audit-key',
+  ).body;
+  expect(sc, {
+    ok: false,
+    codes: ['cll_checkpoint_invalid', 'key_invalid'],
+    cll: { count: 0, last_seq: null },
+  });
+});
+
+add('cll_log_mismatch', (sc) => {
+  evidence(sc);
+  sc.cll.logId = `spellguard.audit/${OTHER_GENERATION}/${ORG}/`;
+  sc.expected = {
+    ok: false,
+    counts: zero,
+    signatures: zeroSignatures,
+    capsules: zeroCapsules,
+    codes: ['url_mismatch'],
+  };
+});
+
 add('empty', (sc) => {
   sc.plan = [];
   sc.present = [];
@@ -1094,5 +1911,5 @@ add('empty', (sc) => {
 // ── Write ────────────────────────────────────────────────────────────────────
 
 rmSync(OUT, { recursive: true, force: true });
-for (const sc of scenarios) render(sc);
+for (const sc of scenarios) await render(sc);
 console.log(`wrote ${scenarios.length} scenarios to ${OUT}`);

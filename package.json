@@ -44,6 +44,8 @@
     "@testing-library/user-event": "^14.6.1",
     "@types/node": "^22.0.0",
     "@vitejs/plugin-react": "^5.2.0",
+    "ajv": "8.18.0",
+    "ajv-formats": "3.0.1",
     "dotenv": "^16.4.0",
     "husky": "^9.1.0",
     "jsdom": "^28.0.0",
@@ -52,7 +54,7 @@
     "react": "^18.3.0",
     "react-dom": "^18.3.0",
     "supabase": "^2.89.1",
-    "tar": "7.5.22",
+    "tar": "8.0.2",
     "typescript": "^5.7.0",
     "vitest": "^4.1.11",
     "wait-on": "^9.0.4"
@@ -73,7 +75,10 @@
       "uuid@<11.1.1": "^11.1.1",
       "ws@8": "^8.21.0",
       "js-yaml@4": "^4.3.2",
-      "@modelcontextprotocol/sdk@<1.32.0": "1.32.0"
+      "@modelcontextprotocol/sdk@<1.32.0": "1.32.0",
+      "@action-state-group/cll>better-sqlite3": "-",
+      "@action-state-group/cll>fs-ext": "-",
+      "@action-state-group/cll>mysql2": "-"
     }
   }
 }

@@ -586,6 +586,17 @@ export async function handleMcpEvaluate(c: Context): Promise<Response> {
 const MAX_TOOL_NAMES = 500;
 const MAX_TOOL_NAME_LENGTH = 200;
 
+export function nameOnlyToolBindings(
+  bindings: ResolvedPolicyBinding[],
+): ResolvedPolicyBinding[] {
+  return filterByScope(bindings, 'tools')
+    .filter((b) => b.policyType === 'action-allowlist')
+    .map((b) => ({
+      ...b,
+      config: { ...(b.config ?? {}), actionConstraints: {} },
+    }));
+}
+
 /**
  * Which of these tool names the agent's approved-tools policies let it call.
  *
@@ -603,12 +614,7 @@ export async function allowedToolNames(
   bindings: ResolvedPolicyBinding[],
   identity?: NormalizedIdentityClaims[],
 ): Promise<string[]> {
-  const allowlists = filterByScope(bindings, 'tools')
-    .filter((b) => b.policyType === 'action-allowlist')
-    .map((b) => ({
-      ...b,
-      config: { ...(b.config ?? {}), actionConstraints: {} },
-    }));
+  const allowlists = nameOnlyToolBindings(bindings);
   if (allowlists.length === 0) return names;
 
   const allowed: string[] = [];

@@ -16,6 +16,12 @@ crewai>=1.0.0
 langchain-core>=0.3.0
 langchain-openai>=0.2.0
 
+# FastAPI 0.165's built-in telemetry calls opentelemetry._logs.get_logger
+# with positional arguments that opentelemetry-api 1.46.0 (2026-12-04) made
+# keyword-only, so every request through a FastAPI TestClient raises
+# TypeError. Drop this bound once a FastAPI release calls it by keyword.
+opentelemetry-api<1.46
+
 # Test dependencies
 pytest
 pytest-asyncio>=1.0.0

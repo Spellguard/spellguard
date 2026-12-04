@@ -20,6 +20,7 @@ import { createManagementClient } from '@spellguard/agent-control';
 import type { paths } from '@spellguard/management-api-types';
 import type { CommitEvent } from '../monitors/commit-watcher';
 import { type CommitDiffFile, computeAttribution } from './diff-overlap';
+import { contestSettleDelayMs, uncontestedEdits } from './edit-contest';
 import type { openEditStore } from './edit-store';
 import { canonicalizeGitRemote } from './git-remote-canonicalizer';
 
@@ -37,6 +38,10 @@ function normalizePath(p: string): string {
   return posix.normalize(p).replace(/^\.\//, '');
 }
 
+function defaultSleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 export async function emitCommitObservation(input: {
   store: ReturnType<typeof openEditStore>;
   diffProvider: (sha: string) => Promise<Record<string, CommitDiffFile>>;
@@ -48,6 +53,8 @@ export async function emitCommitObservation(input: {
   remoteUrl: string;
   commitEvent: CommitEvent;
   sessionContext: { sessionId: string; agentId: string };
+  /** Test seam for the contest settle wait (`contestSettleDelayMs`). */
+  sleep?: (ms: number) => Promise<void>;
 }): Promise<void> {
   // Org scope is derived server-side from the authenticated agent
   // (agent-id + agent-secret); we intentionally do NOT carry an
@@ -79,12 +86,31 @@ export async function emitCommitObservation(input: {
 
   const sinceIso = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
   // C2 fix: wrap the edit-store query for the same reason as diffProvider.
+  // Only the reporting agent's edits count toward its share. Claude Code and
+  // Codex share the edit store, and reading every agent's rows credited one
+  // agent's lines to the other's commits (#2075).
+  // An inferred (Bash-capture) row that another agent's edit to the same file
+  // contests gives no credit: the change may be theirs (#2082).
   let edits: Awaited<ReturnType<typeof input.store.queryByDir>>;
   try {
-    edits = await input.store.queryByDir({
+    const agentId = input.sessionContext.agentId;
+    const spansNow = () =>
+      input.store.querySpansAllAgents({
+        workingDir: input.workingDir,
+        sinceIso,
+      });
+    const own = await input.store.queryByDir({
       workingDir: input.workingDir,
+      agentId,
       sinceIso,
     });
+    let spans = await spansNow();
+    const delay = contestSettleDelayMs(own, spans, agentId, Date.now());
+    if (delay > 0) {
+      await (input.sleep ?? defaultSleep)(delay);
+      spans = await spansNow();
+    }
+    edits = uncontestedEdits(own, spans);
   } catch (err) {
     console.error(
       '[commit-observation-emitter] store.queryByDir failed:',

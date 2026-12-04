@@ -45,6 +45,14 @@ func (r *Report) WriteText(w io.Writer) error {
 	} else {
 		b.WriteString("checkpoints  none yet\n")
 	}
+	if l := r.CLL; l != nil {
+		if l.LastSeq != nil {
+			fmt.Fprintf(&b, "cll          logs %s<first seq>, %s %s read; checkpoint %d has MMR size %s, root %s\n",
+				l.LogID, groupDigits(l.Count), plural(l.Count, "checkpoint", "checkpoints"), *l.LastSeq, orDash(l.MMRSize), orDash(l.Root))
+		} else {
+			fmt.Fprintf(&b, "cll          logs %s<first seq>, no checkpoint read\n", l.LogID)
+		}
+	}
 	fmt.Fprintf(&b, "\nchecked %s records\n", groupDigits(total))
 	width := len(groupDigits(total))
 	if width < 5 {
@@ -77,6 +85,13 @@ func (r *Report) WriteText(w io.Writer) error {
 	sig("UNVERIFIED", s.Unverified, "signed, but the key is unknown or newer than the record, so not checked")
 	sig("INVALID", s.Invalid, "")
 
+	capsules := r.Capsules
+	b.WriteString("\nAgent Action Capsules\n")
+	sig("VALID", capsules.Valid, "stated by the Verifier as this capsule, checked against its published key")
+	sig("NONE", capsules.None, "no capsule: written before capsules began, or by Spellguard's control plane")
+	sig("UNVERIFIED", capsules.Unverified, "a capsule, but its key is unknown or newer than the record, so not compared")
+	sig("INVALID", capsules.Invalid, "")
+
 	statusOf := map[string]string{}
 	for _, rec := range r.Records {
 		statusOf[rec.ID] = rec.Status
@@ -105,6 +120,8 @@ func (r *Report) WriteText(w io.Writer) error {
 				subject = *f.RecordID + "  "
 			} else if f.KeyID != nil {
 				label = "KEY"
+			} else if strings.HasPrefix(f.Code, "cll_") {
+				label = "CLL"
 			} else if f.Seq != nil {
 				label = "CHECKPOINT"
 			}
@@ -148,7 +165,9 @@ func (r *Report) WriteText(w io.Writer) error {
 			"still missing then was removed without notice.\n")
 	}
 	if r.OK {
-		if r.Signatures.Valid > 0 {
+		if r.Signatures.Valid > 0 && r.Capsules.Valid > 0 {
+			b.WriteString("\nPASSED: no record changed or disappeared after its checkpoint, and every signed\nrecord holds the values its Verifier signed and stated as a capsule.\n")
+		} else if r.Signatures.Valid > 0 {
 			b.WriteString("\nPASSED: no record changed or disappeared after its checkpoint, and every signed\nrecord holds the values its Verifier signed.\n")
 		} else {
 			b.WriteString("\nPASSED: no record changed or disappeared after its checkpoint.\n")

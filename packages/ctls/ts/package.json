@@ -33,6 +33,7 @@
   },
   "scripts": {
     "build": "tsc",
+    "prepack": "pnpm run build && node ../../../scripts/add-esm-extensions.mjs dist",
     "dev": "tsc --watch --preserveWatchOutput",
     "test": "vitest",
     "typecheck": "tsc --noEmit",
@@ -62,5 +63,15 @@
     "confidential-computing",
     "secure-channel"
   ],
-  "license": "MIT"
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Spellguard/spellguard.git",
+    "directory": "packages/ctls/ts"
+  },
+  "homepage": "https://spellguard.ai",
+  "files": ["dist", "README.md", "LICENSE"],
+  "publishConfig": {
+    "access": "public"
+  }
 }

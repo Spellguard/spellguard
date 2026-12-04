@@ -7,15 +7,17 @@ export interface ClaudeCodeHookPayload {
     tool_input?: Record<string, unknown>;
     duration_ms?: number;
     tool_use_id?: string;
+    tool_response?: unknown;
 }
 export interface AdaptedHookInput {
     toolName: string;
     /**
-     * For Bash tool calls we wrap the entire `tool_input.command` string in a
-     * single-element array. The plugin's downstream code (`detectGitOp`,
-     * `runPreToolUse`) joins this back with `' '`, so a one-element array
-     * round-trips the original command verbatim. For non-Bash tools this
-     * is empty — the typed input still has a non-undefined value.
+     * For shell calls (any tool carrying a `tool_input.command`, see
+     * `shell-tool.ts`) we wrap the whole command line in a single-element array.
+     * The plugin's downstream code (`detectGitOp`, `runPreToolUse`) joins this
+     * back with `' '`, so a one-element array round-trips the original command
+     * verbatim. For other tools this is empty; the typed input still has a
+     * non-undefined value.
      */
     toolArgs: string[];
     cwd: string;
@@ -37,11 +39,20 @@ export interface AdaptedHookInput {
      * could not be attributed instead of being sent after a phantom credential.
      */
     githubTargetReason?: string;
+    /**
+     * `execution-directory-missing` when a non-Claude-Code shell tool runs a
+     * GitHub mutation without saying where it runs or naming its target.
+     */
+    githubTargetContext: 'resolved' | 'execution-directory-missing';
+    /** A known shell tool whose command Spellguard could not read (#2073). */
+    shellCommandUnreadable: boolean;
     agentSecret: string;
     clientSessionId: string;
     /** Full `${spellguardBaseUrl}/v1/observations` URL. */
     endpoint: string;
     toolInput: Record<string, unknown>;
+    /** PostToolUse's tool result, as the host sent it. */
+    toolResponse?: unknown;
     /** PostToolUse tool-call wall-clock time (fallback window source). */
     durationMs?: number;
     /** Tool-use id shared by Pre/Post — keys the command-start timing handoff. */

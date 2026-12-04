@@ -27,6 +27,10 @@
     "typecheck": "tsc --noEmit",
     "clean": "rm -rf dist"
   },
+  "dependencies": {
+    "@action-state-group/agent-action-capsule": "0.17.0",
+    "@action-state-group/cll": "0.4.0"
+  },
   "devDependencies": {
     "typescript": "^5.7.0"
   },

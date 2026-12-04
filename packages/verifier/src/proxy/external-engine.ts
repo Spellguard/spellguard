@@ -52,6 +52,45 @@ function onGuardEngineOrigin(
   }
 }
 
+function isExternalDetection(value: unknown): value is PolicyDetection {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'type' in value &&
+    typeof value.type === 'string' &&
+    'confidence' in value &&
+    typeof value.confidence === 'number' &&
+    Number.isFinite(value.confidence) &&
+    (!('message' in value) || typeof value.message === 'string')
+  );
+}
+
+async function readDetections(
+  response: Response,
+  requireExternalDecision: boolean,
+): Promise<PolicyDetection[]> {
+  if (
+    requireExternalDecision &&
+    response.headers.get('x-guard-engine') === 'warming-allowed'
+  ) {
+    throw new Error('Guard engine did not produce a decision');
+  }
+
+  const body: unknown = await response.json();
+  if (!Array.isArray(body)) {
+    throw new Error('External endpoint returned non-array response');
+  }
+  const detections = body.filter(isExternalDetection);
+  if (requireExternalDecision && detections.length !== body.length) {
+    throw new Error('External endpoint returned invalid detections');
+  }
+  return detections.map(({ type, confidence, message }) => ({
+    type,
+    confidence,
+    message,
+  }));
+}
+
 export class ExternalEngine implements PolicyEngine {
   readonly name = 'external';
 
@@ -67,11 +106,17 @@ export class ExternalEngine implements PolicyEngine {
       ? { ...(ctx.binding.config ?? {}), key: guardKey }
       : ctx.binding.config;
     const headers = { 'Content-Type': 'application/json' };
+    const redirect = ctx.requireExternalDecision ? 'manual' : undefined;
 
+    // One bound over the whole call: the request, the response headers and the
+    // body until it is parsed. Clearing the timer when the headers arrived left
+    // a checker free to trickle its body, or to send headers and then nothing,
+    // and hold the evaluation and its socket for as long as it liked (V3m
+    // recheck R2). A call past the bound is aborted and answered by the
+    // policy's fail behavior, as a slow header always was.
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeout);
     try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), timeout);
-
       const response = await fetch(endpoint, {
         method: 'POST',
         headers,
@@ -83,48 +128,31 @@ export class ExternalEngine implements PolicyEngine {
           config,
         }),
         signal: controller.signal,
+        redirect,
       });
 
-      clearTimeout(timer);
-
       if (!response.ok) {
+        // Release the connection rather than leave the body unread.
+        controller.abort();
         return this.handleError(
           ctx,
           `External endpoint returned HTTP ${response.status}`,
         );
       }
 
-      const body = await response.json();
-
-      if (!Array.isArray(body)) {
-        return this.handleError(
-          ctx,
-          'External endpoint returned non-array response',
-        );
-      }
-
-      // Validate and normalize each detection
-      return body
-        .filter(
-          (
-            d: unknown,
-          ): d is { type: string; confidence: number; message?: string } =>
-            typeof d === 'object' &&
-            d !== null &&
-            typeof (d as Record<string, unknown>).type === 'string' &&
-            typeof (d as Record<string, unknown>).confidence === 'number',
-        )
-        .map((d) => ({
-          type: d.type,
-          confidence: d.confidence,
-          message: d.message,
-        }));
+      return await readDetections(
+        response,
+        Boolean(ctx.requireExternalDecision),
+      );
     } catch (err) {
       const message =
-        err instanceof Error && err.name === 'AbortError'
+        controller.signal.aborted ||
+        (err instanceof Error && err.name === 'AbortError')
           ? `External endpoint timed out after ${timeout}ms`
           : `External endpoint request failed: ${err instanceof Error ? err.message : String(err)}`;
       return this.handleError(ctx, message);
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -132,7 +160,9 @@ export class ExternalEngine implements PolicyEngine {
     ctx: PolicyEvalContext,
     message: string,
   ): PolicyDetection[] {
-    const behavior = ctx.binding.failBehavior ?? 'block';
+    const behavior = ctx.requireExternalDecision
+      ? 'block'
+      : (ctx.binding.failBehavior ?? 'block');
 
     if (behavior === 'block') {
       return [

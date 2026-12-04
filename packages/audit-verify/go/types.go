@@ -72,6 +72,29 @@ type Manifest struct {
 	Keys *ManifestKeys `json:"keys,omitempty"`
 	// Archives links archived message objects, for replaying a session.
 	Archives []ManifestArchive `json:"archives,omitempty"`
+	// CLL holds the stream's CLL checkpoints; absent before it has any.
+	CLL *ManifestCLL `json:"cll,omitempty"`
+	// ManagementKey is Management's audit key, which signs human approval
+	// capsules; read through the keys listing. Absent before it is published.
+	ManagementKey *ManifestKey `json:"management_key,omitempty"`
+}
+
+// ManifestCLL lists a stream's CLL checkpoints: listings of Prefix, paged as
+// the stream's listing is, a link to each CLL checkpoint, and one to the CLL
+// checkpoint key, which is read through the keys listing.
+type ManifestCLL struct {
+	// LogID is what the log id of each of the stream's segments begins with.
+	LogID         string                  `json:"log_id"`
+	Prefix        string                  `json:"prefix"`
+	Listing       []string                `json:"listing"`
+	Checkpoints   []ManifestCLLCheckpoint `json:"checkpoints"`
+	CheckpointKey ManifestKey             `json:"checkpoint_key"`
+}
+
+// ManifestCLLCheckpoint is a link to one CLL checkpoint.
+type ManifestCLLCheckpoint struct {
+	Seq int64  `json:"seq"`
+	URL string `json:"url"`
 }
 
 // ManifestArchive is a link to one archived message object.
@@ -88,6 +111,10 @@ type ExportedRecord struct {
 	CheckpointedRecord *string `json:"checkpointed_record,omitempty"`
 	// SignedRecord is the exact text the Verifier signed, for signed records.
 	SignedRecord *string `json:"signed_record,omitempty"`
+	// Capsule is the record as an Agent Action Capsule, exact text.
+	Capsule *string `json:"capsule,omitempty"`
+	// CapsuleEnvelope is the capsule's Producer Envelope, lowercase hex.
+	CapsuleEnvelope *string `json:"capsule_envelope,omitempty"`
 }
 
 // Bundle is an export: the manifest and the records.
@@ -144,6 +171,15 @@ const (
 	CodeSignaturePredatesKey     = "signature_predates_key"
 	CodeArchiveUnavailable       = "archive_unavailable"
 	CodeArchiveChanged           = "archive_changed"
+	CodeCapsuleInvalid           = "capsule_invalid"
+	CodeCapsuleSignatureInvalid  = "capsule_signature_invalid"
+	CodeCapsuleKeyUnknown        = "capsule_key_unknown"
+	CodeCapsuleFieldMismatch     = "capsule_field_mismatch"
+	CodeCapsulePredatesKey       = "capsule_predates_key"
+	CodeCLLCheckpointMissing     = "cll_checkpoint_missing"
+	CodeCLLCheckpointInvalid     = "cll_checkpoint_invalid"
+	CodeCLLRootMismatch          = "cll_root_mismatch"
+	CodeCLLPending               = "cll_pending"
 )
 
 // Signature states of an exported record.
@@ -152,6 +188,14 @@ const (
 	SignatureUnsigned   = "unsigned"
 	SignatureUnverified = "unverified"
 	SignatureInvalid    = "invalid"
+)
+
+// Capsule states of an exported record.
+const (
+	CapsuleValid      = "valid"
+	CapsuleNone       = "none"
+	CapsuleUnverified = "unverified"
+	CapsuleInvalid    = "invalid"
 )
 
 // Severities.
@@ -207,7 +251,14 @@ type RecordResult struct {
 	// SignedDiff lists signed fields whose value differs from the record's:
 	// Now is the record's value, Was the signed one.
 	SignedDiff []FieldDiff `json:"signed_diff,omitempty"`
-	Codes      []string    `json:"codes"`
+	// Capsule is the record's capsule state; empty for deleted, missing and
+	// invalid records.
+	Capsule   string  `json:"capsule,omitempty"`
+	CapsuleID *string `json:"capsule_id,omitempty"`
+	// CapsuleDiff lists stated values that differ from the record's: Now is
+	// the record's value, Was the capsule's.
+	CapsuleDiff []FieldDiff `json:"capsule_diff,omitempty"`
+	Codes       []string    `json:"codes"`
 }
 
 // ReportStream names the stream that was verified.
@@ -251,6 +302,25 @@ type SignatureCounts struct {
 	Invalid    int `json:"invalid"`
 }
 
+// CapsuleCounts counts exported records by capsule state.
+type CapsuleCounts struct {
+	Valid      int `json:"valid"`
+	None       int `json:"none"`
+	Unverified int `json:"unverified"`
+	Invalid    int `json:"invalid"`
+}
+
+// CLLReport describes the CLL checkpoints read.
+type CLLReport struct {
+	LogID string `json:"log_id"`
+	// Count is the number of CLL checkpoints read and verified.
+	Count int `json:"count"`
+	// LastSeq is the highest of them, with its MMR size (in decimal) and root.
+	LastSeq *int64  `json:"last_seq"`
+	MMRSize *string `json:"mmr_size"`
+	Root    *string `json:"root"`
+}
+
 // Report is the result of Verify. It marshals to the same JSON as the
 // TypeScript implementation's report.
 type Report struct {
@@ -259,6 +329,9 @@ type Report struct {
 	Checkpoints CheckpointSummary `json:"checkpoints"`
 	Counts      Counts            `json:"counts"`
 	Signatures  SignatureCounts   `json:"signatures"`
-	Records     []RecordResult    `json:"records"`
-	Findings    []Finding         `json:"findings"`
+	Capsules    CapsuleCounts     `json:"capsules"`
+	// CLL is nil when the export has no CLL checkpoints.
+	CLL      *CLLReport     `json:"cll"`
+	Records  []RecordResult `json:"records"`
+	Findings []Finding      `json:"findings"`
 }

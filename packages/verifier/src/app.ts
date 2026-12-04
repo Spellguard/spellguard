@@ -19,6 +19,7 @@
 
 import {
   type Evidence,
+  HOSTED_GUARD_POLICY_PATH,
   generateAttestationDocument,
   getAgent,
   getAgentByToken,
@@ -81,8 +82,10 @@ import {
   resolveResponseLevel,
   shouldQuarantineFromChecks,
 } from './proxy/effect-handlers';
+import { registerRuntimeInspectionRoutes } from './proxy/egress-inspect';
 import { getSharedRateLimiter } from './proxy/engine-registry';
-import { handleLlmChatCompletions } from './proxy/llm-gateway';
+import { handleHostedGuardPolicy } from './proxy/hosted-guard-policy';
+import { registerLlmGatewayRoutes } from './proxy/llm-gateway';
 import { handleMcpEvaluate, handleMcpTools } from './proxy/mcp-evaluate';
 import {
   NODE_MAX_MESSAGE_BODY_BYTES,
@@ -159,6 +162,13 @@ export interface VerifierAppOptions {
    * its reset/invalidate routes public and 10x rate limits (#1382).
    */
   isDevMode?: boolean;
+
+  /**
+   * The runtime this app serves on. The Cloudflare Workers entry passes
+   * `'workers'`; omitted, the app detects it. The runtime inspection routes
+   * refuse on Workers.
+   */
+  runtime?: 'node' | 'workers';
 
   /**
    * Returns whether the SLIM listener worker is alive and subscribed.
@@ -1340,6 +1350,7 @@ export function createVerifierApp(options: VerifierAppOptions): Hono {
   app.use('/admin/evaluate', signVerdictResponses);
   app.use('/v1/mcp/evaluate', signVerdictResponses);
   app.use('/v1/mcp/tools', signVerdictResponses);
+  app.use(HOSTED_GUARD_POLICY_PATH, signVerdictResponses);
 
   app.post('/admin/evaluate', async (c) => {
     const requesterIp = getRequesterIp(
@@ -1825,12 +1836,14 @@ export function createVerifierApp(options: VerifierAppOptions): Hono {
   app.post('/v1/mcp/evaluate', handleMcpEvaluate);
   // Which tools an MCP Guard may show: its agent's approved-tools policy.
   app.post('/v1/mcp/tools', handleMcpTools);
+  app.post(HOSTED_GUARD_POLICY_PATH, handleHostedGuardPolicy);
 
   // ═══════════════════════════════════════════════════════════════════
-  // LLM Gateway (OpenAI-compatible model-inference mediation — scope 'llm')
+  // LLM Gateway (model-inference mediation — scope 'llm'): Chat Completions,
+  // Anthropic Messages (+ count_tokens) and OpenAI Responses
   // ═══════════════════════════════════════════════════════════════════
 
-  app.post('/v1/chat/completions', handleLlmChatCompletions);
+  registerLlmGatewayRoutes(app);
 
   // ═══════════════════════════════════════════════════════════════════
   // Content Evaluate (evaluate-only verdicts for on-path callers such as
@@ -1838,6 +1851,17 @@ export function createVerifierApp(options: VerifierAppOptions): Hono {
   // ═══════════════════════════════════════════════════════════════════
 
   app.post('/v1/content/evaluate', handleContentEvaluate);
+
+  // ═══════════════════════════════════════════════════════════════════
+  // Runtime inspection (a sandbox egress proxy's legs, signed by the
+  // runtime principal; sandbox-context pushes signed by the control plane)
+  // ═══════════════════════════════════════════════════════════════════
+
+  registerRuntimeInspectionRoutes(app, {
+    nonceStore: options.nonceStore,
+    nonceTtlMs: NONCE_TTL_MS,
+    ...(options.runtime ? { runtime: options.runtime } : {}),
+  });
 
   // ═══════════════════════════════════════════════════════════════════
   // Channel Management

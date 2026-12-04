@@ -17,6 +17,8 @@
 // on every invocation.
 
 import { execSync } from 'node:child_process';
+import { resolve } from 'node:path';
+import { isClaudeCodeShellTool } from './claude-code-shell-tools';
 import {
   type SpellguardConfig,
   defaultConfigDir,
@@ -25,12 +27,19 @@ import {
 import {
   type CommandGithubTargets,
   attributeCommandGithubTargets,
+  commandMutatesGithub,
+  hasExplicitGithubMutationTarget,
 } from './github-command-target';
 import {
   type GithubCredentialState,
   resolveActiveGithubGrantCredential,
   resolveLegacyGithubCredential,
 } from './github-grant-generation';
+import {
+  powerShellRisk,
+  readShellCommand,
+  shellExecutionDirectoryOf,
+} from './shell-tool';
 
 export interface ClaudeCodeHookPayload {
   session_id?: string;
@@ -43,19 +52,23 @@ export interface ClaudeCodeHookPayload {
   // Shared by PreToolUse and PostToolUse for the same tool call — used to hand
   // off the command's start time from Pre to Post (bash-command-timing).
   tool_use_id?: string;
-  // Other fields (transcript_path, permission_mode, hook_event_name,
-  // tool_response) are not consumed by the plugin's observation path and are
-  // intentionally ignored here.
+  // PostToolUse's tool result. For Write it carries `originalFile`, the file's
+  // content before the write, which is the baseline for the lines the write
+  // added (#2087). Its shape is the tool's and may change; read defensively.
+  tool_response?: unknown;
+  // Other fields (transcript_path, permission_mode, hook_event_name) are not
+  // consumed by the plugin's observation path and are intentionally ignored.
 }
 
 export interface AdaptedHookInput {
   toolName: string;
   /**
-   * For Bash tool calls we wrap the entire `tool_input.command` string in a
-   * single-element array. The plugin's downstream code (`detectGitOp`,
-   * `runPreToolUse`) joins this back with `' '`, so a one-element array
-   * round-trips the original command verbatim. For non-Bash tools this
-   * is empty — the typed input still has a non-undefined value.
+   * For shell calls (any tool carrying a `tool_input.command`, see
+   * `shell-tool.ts`) we wrap the whole command line in a single-element array.
+   * The plugin's downstream code (`detectGitOp`, `runPreToolUse`) joins this
+   * back with `' '`, so a one-element array round-trips the original command
+   * verbatim. For other tools this is empty; the typed input still has a
+   * non-undefined value.
    */
   toolArgs: string[];
   cwd: string;
@@ -77,11 +90,20 @@ export interface AdaptedHookInput {
    * could not be attributed instead of being sent after a phantom credential.
    */
   githubTargetReason?: string;
+  /**
+   * `execution-directory-missing` when a non-Claude-Code shell tool runs a
+   * GitHub mutation without saying where it runs or naming its target.
+   */
+  githubTargetContext: 'resolved' | 'execution-directory-missing';
+  /** A known shell tool whose command Spellguard could not read (#2073). */
+  shellCommandUnreadable: boolean;
   agentSecret: string;
   clientSessionId: string;
   /** Full `${spellguardBaseUrl}/v1/observations` URL. */
   endpoint: string;
   toolInput: Record<string, unknown>;
+  /** PostToolUse's tool result, as the host sent it. */
+  toolResponse?: unknown;
   /** PostToolUse tool-call wall-clock time (fallback window source). */
   durationMs?: number;
   /** Tool-use id shared by Pre/Post — keys the command-start timing handoff. */
@@ -163,6 +185,95 @@ function resolveGithubCredential(
 }
 
 /**
+ * Where a shell call runs. Claude Code's own shell tools run in the session
+ * directory its payload reports as `cwd`. Another host's shell tool may run
+ * somewhere else: Grok Build names the directory in
+ * `tool_input.working_directory`, and that directory, not the session's, is
+ * what the push targets. A host that names no directory gives no reliable
+ * target, so a GitHub mutation from it must name its target explicitly
+ * (`git -C /abs …`, `cd /abs && …`, `gh … --repo OWNER/REPO`), the rule Codex
+ * already follows.
+ */
+function shellExecutionCwd(
+  toolName: string,
+  toolInput: Record<string, unknown>,
+  toolArgs: string[],
+  sessionCwd: string,
+): { cwd: string; missingExecutionCwd: boolean } {
+  // Claude Code's own shell tools run where the payload `cwd` says. Their tool
+  // input never names a directory, so a directory field there is not trusted.
+  // The parser reads PowerShell as a POSIX shell: a PowerShell command that
+  // may move the shell trusts no directory and gets the explicit-target rule,
+  // and one that may set git's environment is never attributed.
+  const risk = powerShellRisk(toolName, toolArgs);
+  const trusted = isClaudeCodeShellTool(toolName) && risk === 'none';
+  if (toolArgs.length === 0 || trusted) {
+    return { cwd: sessionCwd, missingExecutionCwd: false };
+  }
+  const directory = shellExecutionDirectoryOf(toolInput);
+  if (directory.kind === 'named' && risk === 'none') {
+    return {
+      cwd: resolve(sessionCwd, directory.path),
+      missingExecutionCwd: false,
+    };
+  }
+  // No directory, or several that disagree: the session directory is a guess.
+  const explicit =
+    risk !== 'git-environment' &&
+    hasExplicitGithubMutationTarget(toolArgs, sessionCwd);
+  return {
+    cwd: sessionCwd,
+    missingExecutionCwd: commandMutatesGithub(toolArgs) && !explicit,
+  };
+}
+
+/**
+ * The command's GitHub target and the credential answer for it. A mutation
+ * whose execution directory is unknown is `unattributed` without attempting
+ * attribution, since the session directory would be a guess.
+ */
+function resolveGithubTarget(args: {
+  config: SpellguardConfig;
+  configDir: string;
+  toolName: string;
+  toolArgs: string[];
+  cwd: string;
+  exec: NonNullable<AdaptHookPayloadOptions['execImpl']>;
+  missingExecutionCwd: boolean;
+}): {
+  remoteUrl?: string;
+  credential: ResolvedGithubCredential;
+  reason?: string;
+} {
+  if (args.missingExecutionCwd) {
+    return {
+      credential: { state: 'unattributed', scopedTokenId: '' },
+      reason:
+        'the host did not say which directory the command runs in, or the command moves the shell or sets git environment in a way Spellguard does not follow',
+    };
+  }
+  const attribution = attributeCommandGithubTargets(
+    args.toolName,
+    args.toolArgs,
+    args.cwd,
+    args.exec,
+  );
+  return {
+    remoteUrl: attribution.remoteUrl,
+    credential: resolveGithubCredential(
+      args.config,
+      args.configDir,
+      attribution.targets,
+      attribution.remoteUrl,
+    ),
+    reason:
+      attribution.targets.state === 'unattributed'
+        ? attribution.targets.reason
+        : undefined,
+  };
+}
+
+/**
  * Returns the adapted input, or `null` if the plugin is unconfigured (no
  * `~/.config/spellguard/config.json` yet) or its config can't be read.
  * Caller treats `null` as "skip silently" — the plugin can't usefully
@@ -177,33 +288,35 @@ export function adaptHookPayload(
   if (!config) return null;
 
   const toolName = payload.tool_name ?? '';
-  const cwd = payload.cwd ?? process.cwd();
+  const sessionCwd = payload.cwd ?? process.cwd();
   const toolInput = payload.tool_input ?? {};
 
-  const toolArgs: string[] = [];
-  if (toolName === 'Bash' && typeof toolInput.command === 'string') {
-    toolArgs.push(toolInput.command);
-  }
+  // A shell call is any call carrying a command line, whatever the host names
+  // its shell tool: Grok Build sends `Shell` and Devin Desktop `exec`. Reading
+  // only `Bash` left those hosts' pushes ungated (#2073).
+  const shell = readShellCommand(toolName, toolInput);
+  const toolArgs = shell.kind === 'command' ? [shell.command] : [];
+  const { cwd, missingExecutionCwd } = shellExecutionCwd(
+    toolName,
+    toolInput,
+    toolArgs,
+    sessionCwd,
+  );
 
   const exec =
     opts.execImpl ??
     ((c: string, o: { cwd: string; encoding: 'utf8' }) =>
       execSync(c, o).toString());
 
-  const attribution = attributeCommandGithubTargets(
+  const { remoteUrl, credential, reason } = resolveGithubTarget({
+    config,
+    configDir: opts.configDir ?? defaultConfigDir(),
     toolName,
     toolArgs,
     cwd,
     exec,
-  );
-  const remoteUrl = attribution.remoteUrl;
-
-  const credential = resolveGithubCredential(
-    config,
-    opts.configDir ?? defaultConfigDir(),
-    attribution.targets,
-    remoteUrl,
-  );
+    missingExecutionCwd,
+  });
   // Keep readable-but-unusable states flowing to PreToolUse so mutation is
   // denied locally before an empty scoped token id can reach the server. An
   // EXPIRED grant is not one of them: it still identifies the credential the
@@ -222,14 +335,16 @@ export function adaptHookPayload(
     scopedTokenId: credential.scopedTokenId,
     localCredentialAvailable,
     githubCredentialState: credential.state,
-    githubTargetReason:
-      attribution.targets.state === 'unattributed'
-        ? attribution.targets.reason
-        : undefined,
+    githubTargetReason: reason,
+    githubTargetContext: missingExecutionCwd
+      ? 'execution-directory-missing'
+      : 'resolved',
+    shellCommandUnreadable: shell.kind === 'unreadable',
     agentSecret: config.agentSecret,
     clientSessionId: payload.session_id ?? '',
     endpoint: `${baseUrl}/v1/observations`,
     toolInput,
+    toolResponse: payload.tool_response,
     durationMs:
       typeof payload.duration_ms === 'number' ? payload.duration_ms : undefined,
     toolUseId:

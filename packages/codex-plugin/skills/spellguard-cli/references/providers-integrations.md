@@ -780,6 +780,25 @@ Org-scoped list of tenant provider connections (no credentials)
 - Idempotent: yes
 - Examples: `spellguard providers list`, `spellguard providers list --format json`
 
+### spellguard providers box-network
+
+Which network a new managed box in this org would join
+
+- Arguments: none
+- Flags: --fields (string) - comma-separated top-level fields to include (default: the whole object); --full (bool) default: "false" - return full field values instead of truncating long ones
+- Environment: `SPELLGUARD_TOKEN`, `SPELLGUARD_PROFILE`, `SPELLGUARD_ORG`, `SPELLGUARD_BASE_URL`
+- Output formats: `table`, `json`, `yaml`
+- Result fields: none
+- Requires auth: yes
+- Permissions: `org_role:member`
+- Risk level: `read`
+- May prompt: no
+- Read only: yes
+- Mutates state: no
+- Destructive: no
+- Idempotent: yes
+- Examples: `spellguard providers box-network`
+
 ### spellguard providers instance-sizes
 
 Backend-owned instance-size catalog for a compute kind

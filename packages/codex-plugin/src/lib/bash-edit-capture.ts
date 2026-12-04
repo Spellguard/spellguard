@@ -61,6 +61,8 @@
 import { execFileSync } from 'node:child_process';
 import { lstatSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { join, posix, sep } from 'node:path';
+import { baselineContent } from './edit-baseline';
+import { type Interval, landingInterval, overlaps } from './edit-contest';
 import { type EditRecord, openEditStore } from './edit-store';
 
 type Store = ReturnType<typeof openEditStore>;
@@ -315,6 +317,15 @@ function collectCandidatePaths(
  * is the cushion subtracted from the start (loose for dirty files, tight for
  * committed files).
  */
+/** The command's real start, or `fallback` when PreToolUse stamped none. */
+function realCommandStart(
+  input: BashEditCaptureInput,
+  fallback: number,
+): number {
+  const started = input.commandStartedAtMs;
+  return started !== undefined && Number.isFinite(started) ? started : fallback;
+}
+
 function computeWindowStart(input: {
   commandStartedAtMs?: number;
   durationMs?: number;
@@ -383,31 +394,68 @@ function readReconcilableText(
   return buf.toString('utf8');
 }
 
-/** Build a map of normalized path → latest agent-recorded content for the repo. */
+/**
+ * Every agent's rows per normalized path, NEWEST FIRST.
+ *
+ * This is for BASELINES and the witness check, so it reads every agent's rows:
+ * if Codex wrote a file and a Claude Code command then changed it, Claude
+ * Code's added lines are the ones on top of Codex's content. Filtering to one
+ * agent here would fall back to HEAD and credit Codex's lines to Claude Code.
+ */
 async function buildLedgerMap(
   store: Store,
   gitRoot: string,
   nowMs: number,
-): Promise<Map<string, string>> {
+): Promise<{ byPath: Map<string, EditRecord[]>; seenId: number }> {
   const sinceIso = new Date(nowMs - 24 * 60 * 60 * 1000).toISOString();
   let ledger: EditRecord[] = [];
   try {
-    ledger = await store.queryByDir({ workingDir: gitRoot, sinceIso });
+    ledger = await store.queryByDirAllAgents({ workingDir: gitRoot, sinceIso });
   } catch {
     ledger = [];
   }
-  // queryByDir returns rows oldest-first, so the last write wins = latest.
-  const latestByPath = new Map<string, string>();
-  for (const e of ledger)
-    latestByPath.set(normalizeKey(e.filePath), e.contentAfter);
-  return latestByPath;
+  // Rows come back oldest-first; each path's list is built newest-first.
+  const byPath = new Map<string, EditRecord[]>();
+  for (const e of ledger) {
+    const key = normalizeKey(e.filePath);
+    byPath.set(key, [e, ...(byPath.get(key) ?? [])]);
+  }
+  // The highest id this read saw: every row at or below it was visible.
+  let seenId = 0;
+  for (const e of ledger) seenId = Math.max(seenId, e.id ?? 0);
+  return { byPath, seenId };
+}
+
+/**
+ * True when another agent's change to the file could have landed while this
+ * command ran: the change on disk may be theirs, so this command claims none
+ * of it (#2082). The command's REAL start is used, not the capture's slack, so
+ * an edit that finished before the command started contests nothing.
+ */
+function editedByAnotherAgentDuring(
+  rows: EditRecord[],
+  agentId: string,
+  command: Interval,
+): boolean {
+  return rows.some(
+    (row) => row.agentId !== agentId && overlaps(landingInterval(row), command),
+  );
 }
 
 /**
  * Record the fresh files' agent-authored content into the store. Returns the
- * number of edits written. `contentBefore` is the agent-edit ledger's latest
- * content for the file, else the file's content at `baseRef`, else '' — so a
- * modification only attributes the lines added on top of that baseline.
+ * number of edits written. `contentBefore` is the file's baseline
+ * (`edit-baseline.ts`): its newest full content in the store, plus lines
+ * fragments added since, else its content at `baseRef` — so a modification
+ * only attributes the lines added on top of that.
+ *
+ * Every row is `inferred`, with the window it was inferred over: the
+ * selection window (with slack) for a claim. Attribution drops a claim when
+ * another agent's change to the file could have landed in that window
+ * (`edit-contest.ts`). A file another agent changed while this command ran
+ * gets a WITNESS row instead: no lines (before = after), over the command's
+ * real window, which contests that agent's own inferred claim whichever hook
+ * ran first (#2082).
  */
 async function recordFreshEdits(args: {
   store: Store;
@@ -416,9 +464,19 @@ async function recordFreshEdits(args: {
   gitExec: (a: string[]) => string | null;
   readFileBytes: (absPath: string) => Buffer | null;
   nowMs: number;
+  /** The selection window's start, slack included. */
+  windowStartMs: number;
+  /** The command's real start, when known; else the selection start. */
+  commandStartMs: number;
 }): Promise<number> {
   const { store, freshPaths, input, gitExec, readFileBytes, nowMs } = args;
-  const latestByPath = await buildLedgerMap(store, input.gitRoot, nowMs);
+  const now = new Date(nowMs).toISOString();
+  const command: Interval = { start: args.commandStartMs, end: nowMs };
+  const { byPath: rowsByPath, seenId } = await buildLedgerMap(
+    store,
+    input.gitRoot,
+    nowMs,
+  );
   // Baseline ref for the "no prior agent record" fallback. When this command
   // just CREATED a (non-merge, non-amend) commit, the file's HEAD content IS
   // the working-tree content (`git show HEAD:f` == disk), so HEAD is the wrong
@@ -436,22 +494,36 @@ async function recordFreshEdits(args: {
     if (contentAfter === null) continue;
 
     const key = normalizeKey(path);
-    const contentBefore =
-      latestByPath.get(key) ?? gitExec(['show', `${baseRef}:${path}`]) ?? '';
-    if (contentAfter === contentBefore) continue;
+    const rows = rowsByPath.get(key) ?? [];
+    const witness = editedByAnotherAgentDuring(rows, input.agentId, command);
+    const contentBefore = witness
+      ? contentAfter
+      : baselineContent(rows, {
+          headContent: () => gitExec(['show', `${baseRef}:${path}`]),
+        });
+    if (!witness && contentAfter === contentBefore) continue;
 
-    await store.record({
+    const row: EditRecord = {
       workingDir: input.gitRoot,
       filePath: path,
       contentBefore,
       contentAfter,
       sessionId: input.sessionId,
       agentId: input.agentId,
-      timestamp: new Date(nowMs).toISOString(),
-    });
-    // Update the in-memory ledger so a later candidate in the same call diffs
-    // against this freshly recorded state.
-    latestByPath.set(key, contentAfter);
+      timestamp: now,
+      origin: 'inferred',
+      fragment: false,
+      // When this command's own change could have landed: its real window.
+      windowStart: new Date(args.commandStartMs).toISOString(),
+      windowEnd: now,
+      // What a claim may hold: the selection window, slack included. A
+      // witness claims nothing.
+      claimStart: witness ? null : new Date(args.windowStartMs).toISOString(),
+      baselineSeenId: seenId,
+    };
+    await store.record(row);
+    // A later candidate in the same call diffs against this recorded state.
+    rowsByPath.set(key, [row, ...rows]);
     recorded++;
   }
   return recorded;
@@ -552,6 +624,10 @@ export async function captureBashEdits(
         gitExec,
         readFileBytes,
         nowMs,
+        // The loose window: a file selected through either set was written no
+        // earlier than this, so a claim's window covers it.
+        windowStartMs: dirtyWindowStart,
+        commandStartMs: realCommandStart(input, dirtyWindowStart),
       });
       return { recorded, truncated };
     } finally {

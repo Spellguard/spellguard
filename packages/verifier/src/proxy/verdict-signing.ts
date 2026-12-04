@@ -3,8 +3,7 @@
 // Signed verdicts (#1259).
 //
 // Management acts on a policy verdict only when this Verifier signed it with
-// the session key management attested. When a request to `/v1/mcp/evaluate`
-// or `/admin/evaluate` carries `X-Spellguard-Verdict-Nonce`, the answer, error
+// the session key management attested. When an evaluation request carries `X-Spellguard-Verdict-Nonce`, the answer, error
 // or not, carries `X-Spellguard-Verdict-Signature` over the exact body bytes.
 // A middleware rather than per-return code, so no branch of either handler can
 // answer unsigned.
@@ -19,7 +18,7 @@ import {
 import type { MiddlewareHandler } from 'hono';
 
 /** The id this Verifier registers with management under. */
-function verifierId(): string {
+export function verdictVerifierId(): string {
   return process.env.VERIFIER_ID || 'verifier-local-dev';
 }
 
@@ -31,7 +30,7 @@ export const signVerdictResponses: MiddlewareHandler = async (c, next) => {
   let signature: string;
   try {
     signature = await signVerdict({
-      verifierId: verifierId(),
+      verifierId: verdictVerifierId(),
       nonce: nonce as string,
       body,
       sign: signWithSessionKey,

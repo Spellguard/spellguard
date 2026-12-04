@@ -40,7 +40,7 @@ Tailscale commands
 
 ### spellguard tailscale connect
 
-Org admin: connect (store + validate) a Tailscale API token
+Org admin: connect (store + validate) a Tailscale OAuth client or API token
 
 - Arguments: none
 - Flags: --input (string) - JSON request body: a file path, or - to read stdin; --skeleton (bool) default: "false" - print a starter JSON request body for this command and exit

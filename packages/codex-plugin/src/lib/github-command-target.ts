@@ -26,13 +26,26 @@
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve as resolvePath } from 'node:path';
 import {
+  CASE_BRANCH_ENDS,
   type ShellSegment,
+  UNKNOWN_IN_SHELL,
+  assignedNames,
   commandWordIndex,
+  definesFunction,
+  detectGhPrCreate,
+  detectGitOps,
+  gitConfigWriteReason,
+  inShellCommandIndex,
   isGhPrCreate,
   parseGitCommand,
-  tokenizeShellCommand,
+  segmentAssignments,
+  segmentXargsMode,
+  segmentXargsReplaceString,
+  tokenizeShellCommandDetailed,
+  unresolvedMutationReason,
 } from './git-command-parser';
 import { canonicalizeGitRemote } from './git-remote-canonicalizer';
+import { isShellCommandTool } from './shell-tool';
 
 type GitExec = (cmd: string, opts: { cwd: string; encoding: 'utf8' }) => string;
 
@@ -94,18 +107,136 @@ function isRootedPath(value: string): boolean {
   return isAbsolute(value) || value === '~' || value.startsWith('~/');
 }
 
+/**
+ * The repository a push names: its first positional argument, else the value
+ * of `--repo` (which git uses only when no positional repository is given,
+ * #2081), else undefined for the default remote.
+ */
 function pushRepository(args: string[]): string | undefined {
+  const named = pushRepositoryWords(args);
+  return named.positional ?? named.repoOption;
+}
+
+/**
+ * The repository words a push names: its first positional argument, and the
+ * value of `--repo`. A short cluster carrying `o` takes a push option value
+ * (`-uo origin` pushes to the NEXT positional, #2081).
+ */
+function pushRepositoryWords(args: string[]): {
+  positional?: string;
+  repoOption?: string;
+} {
+  let repoOption: string | undefined;
   for (let index = 0; index < args.length; index++) {
     const word = args[index];
-    if (word === '--') return args[index + 1];
-    const option = word.split('=', 1)[0];
-    if (PUSH_VALUE_OPTIONS.has(option) && !word.includes('=')) {
-      index++;
-    } else if (!word.startsWith('-')) {
-      return word;
+    if (word === '--') return { positional: args[index + 1], repoOption };
+    if (!word.startsWith('-')) return { positional: word, repoOption };
+    const option = readPushOption(word, args[index + 1]);
+    if (option.repo !== undefined) repoOption = option.repo;
+    if (option.consumesNext) index++;
+  }
+  return { repoOption };
+}
+
+/** git push's long options, to resolve git's unique-prefix abbreviations. */
+const PUSH_LONG_OPTIONS = [
+  '--all',
+  '--branches',
+  '--prune',
+  '--mirror',
+  '--dry-run',
+  '--porcelain',
+  '--delete',
+  '--tags',
+  '--follow-tags',
+  '--signed',
+  '--no-signed',
+  '--atomic',
+  '--no-atomic',
+  '--push-option',
+  '--receive-pack',
+  '--exec',
+  '--force',
+  '--force-with-lease',
+  '--no-force-with-lease',
+  '--force-if-includes',
+  '--no-force-if-includes',
+  '--repo',
+  '--set-upstream',
+  '--thin',
+  '--no-thin',
+  '--quiet',
+  '--verbose',
+  '--progress',
+  '--no-progress',
+  '--recurse-submodules',
+  '--no-recurse-submodules',
+  '--verify',
+  '--no-verify',
+  '--ipv4',
+  '--ipv6',
+];
+
+/** The long option git reads `name` as: itself, or the one it uniquely abbreviates. */
+function pushLongOption(name: string): string {
+  if (PUSH_LONG_OPTIONS.includes(name)) return name;
+  const matches = PUSH_LONG_OPTIONS.filter((option) => option.startsWith(name));
+  return matches.length === 1 ? matches[0] : name;
+}
+
+/**
+ * What one push option says about the repository, and whether it takes the
+ * next word as its value: `-o x` and a short cluster ending in `o` (`-uo x`,
+ * `-4o x`), and `--push-option`, `--receive-pack`, `--exec` and `--repo` or
+ * an abbreviation of one (#2081).
+ */
+function readPushOption(
+  word: string,
+  next: string | undefined,
+): { repo?: string; consumesNext: boolean } {
+  if (!word.startsWith('--')) {
+    return { consumesNext: /^-[A-Za-z0-9]*o$/.test(word) };
+  }
+  const equals = word.indexOf('=');
+  const name = pushLongOption(equals < 0 ? word : word.slice(0, equals));
+  const inline = equals < 0 ? undefined : word.slice(equals + 1);
+  const takesValue = name === '--repo' || PUSH_VALUE_OPTIONS.has(name);
+  return {
+    repo: name === '--repo' ? (inline ?? next) : undefined,
+    consumesNext: takesValue && inline === undefined,
+  };
+}
+
+/** Environment a push can be redirected through, set for the command. */
+const GIT_REDIRECTING_ENV =
+  /^(?:GIT_DIR|GIT_WORK_TREE|GIT_NAMESPACE|GIT_CONFIG\w*)$/;
+
+/**
+ * Why a push's repository is not in the command text even though it names
+ * one, or null: environment that redirects git (`GIT_DIR=…`,
+ * `GIT_CONFIG_*`), or `xargs` adding or substituting words from its input.
+ */
+function pushTargetHiddenReason(
+  words: string[],
+  args: string[],
+): string | null {
+  for (const name of segmentAssignments(words).keys()) {
+    if (GIT_REDIRECTING_ENV.test(name)) {
+      return `the push sets ${name}, which can redirect which repository it writes to`;
     }
   }
-  return undefined;
+  const mode = segmentXargsMode(words);
+  if (mode === 'none') return null;
+  const { positional, repoOption } = pushRepositoryWords(args);
+  const placeholder = segmentXargsReplaceString(words);
+  const fromInput =
+    mode === 'append'
+      ? positional === undefined
+      : placeholder !== null &&
+        [positional, repoOption].some((word) => word?.includes(placeholder));
+  return fromInput || (mode === 'replace' && positional === undefined)
+    ? 'xargs adds words read from its input to the push, so the repository it writes to is not in the command text'
+    : null;
 }
 
 function applyChdirs(
@@ -144,6 +275,10 @@ function gitPushTarget(
         'the push carries a git global option (-c / --git-dir / --work-tree / --namespace) that can redirect which remote it writes to',
     };
   }
+  const hidden = pushTargetHiddenReason(words, git.args);
+  if (hidden) {
+    return { cwd: moved.cwd, absoluteCwd: false, unattributed: hidden };
+  }
   return {
     cwd: moved.cwd,
     absoluteCwd: cwdFromCommand || moved.absolute,
@@ -157,62 +292,102 @@ function ghMutationTarget(
   cwdFromCommand: boolean,
 ): MutationTarget | null {
   if (!isGhPrCreate(words)) return null;
+  const unattributed = (reason: string): MutationTarget => ({
+    cwd,
+    absoluteCwd: false,
+    unattributed: reason,
+  });
+  // xargs can add `-R other` after every visible option, and gh takes the
+  // last one, so no visible repository can be trusted under it.
+  if (segmentXargsMode(words) !== 'none') {
+    return unattributed(
+      'xargs adds words read from its input to `gh pr create`, so the repository it writes to is not in the command text',
+    );
+  }
+  const assignments = segmentAssignments(words);
+  if (assignments.has('GH_HOST')) {
+    return unattributed(
+      '`gh pr create` runs with GH_HOST set for another host',
+    );
+  }
+  const flagged = ghRepositoryFlag(words);
+  if (flagged === null) {
+    return unattributed('`gh pr create --repo` was given no repository');
+  }
+  const repository = flagged ?? assignments.get('GH_REPO');
+  return repository === undefined
+    ? { cwd, absoluteCwd: cwdFromCommand }
+    : { cwd, absoluteCwd: true, repository, explicitGhRepository: true };
+}
+
+/**
+ * The repository `gh` is pointed at by `-R` / `--repo`: the LAST one, as gh
+ * reads them; undefined when none is given; null when one has no value.
+ * `-R` overrides a `GH_REPO` set for the command.
+ */
+function ghRepositoryFlag(words: string[]): string | null | undefined {
   const ghIndex = commandWordIndex(words, 'gh');
+  let repository: string | null | undefined;
   for (let index = ghIndex + 1; index < words.length; index++) {
     const word = words[index];
     if (word === '--repo' || word === '-R') {
-      const repository = words[index + 1];
-      return repository
-        ? { cwd, absoluteCwd: true, repository, explicitGhRepository: true }
-        : {
-            cwd,
-            absoluteCwd: false,
-            unattributed: '`gh pr create --repo` was given no repository',
-          };
-    }
-    if (word.startsWith('--repo=')) {
-      return {
-        cwd,
-        absoluteCwd: true,
-        repository: word.slice('--repo='.length),
-        explicitGhRepository: true,
-      };
-    }
-    if (word.startsWith('-R') && word.length > 2) {
-      return {
-        cwd,
-        absoluteCwd: true,
-        repository: word.slice(2),
-        explicitGhRepository: true,
-      };
+      repository = words[index + 1] || null;
+      index++;
+    } else if (word.startsWith('--repo=')) {
+      repository = word.slice('--repo='.length) || null;
+    } else if (word.startsWith('-R') && word.length > 2) {
+      repository = word.slice(2);
     }
   }
-  return { cwd, absoluteCwd: cwdFromCommand };
+  return repository;
 }
 
 /** Apply a segment's directory change to the running working directory. */
+const CD_OPTIONS: ReadonlySet<string> = new Set(['-L', '-P', '-e', '-@', '--']);
+
+const DIRECTORY_COMMANDS: ReadonlySet<string> = new Set([
+  'cd',
+  'pushd',
+  'popd',
+]);
+
 function applyDirectoryChange(
   words: string[],
   cwd: string | null,
+  cdpath = false,
 ): { cwd: string | null; absolute: boolean } | null {
-  if (commandWordIndex(words, 'popd') >= 0)
-    return { cwd: null, absolute: false };
-  const cdIndex = Math.max(
-    commandWordIndex(words, 'cd'),
-    commandWordIndex(words, 'pushd'),
+  // Only a `cd` this shell runs moves it: behind `env`, `sudo` or `timeout`
+  // it is a program in a child process, and moves nothing.
+  const at = inShellCommandIndex(words, DIRECTORY_COMMANDS);
+  if (at === UNKNOWN_IN_SHELL) return { cwd: null, absolute: false };
+  // `pushd -n` only adds to the stack.
+  if (at < 0 || (words[at] === 'pushd' && words.includes('-n'))) return null;
+  const args = words.slice(at + 1);
+  const operands = args.filter((word) => !word.startsWith('-'));
+  const [operand] = operands;
+  // bash's `cd` takes -L, -P, -e and -@; another option is refused, or read
+  // some other way by another shell.
+  const strange = args.some(
+    (word) => word.startsWith('-') && !CD_OPTIONS.has(word),
   );
-  if (cdIndex < 0) return null;
-  const operand = words
-    .slice(cdIndex + 1)
-    .find((word) => !word.startsWith('-'));
-  // A bare `cd` goes to $HOME and `cd -` to $OLDPWD; neither is knowable here.
-  if (!literalPath(operand) || operand === undefined) {
-    return { cwd: null, absolute: false };
-  }
+  // Not knowable here: `popd`, a bare `cd` ($HOME), `cd -` ($OLDPWD), a stack
+  // rotation (`pushd +1`), and more than one operand (bash refuses it; older
+  // shells take the first).
+  const unknown =
+    strange ||
+    words[at] === 'popd' ||
+    operands.length !== 1 ||
+    operand === undefined ||
+    operand.startsWith('+') ||
+    !literalPath(operand);
+  if (unknown) return { cwd: null, absolute: false };
   if (isRootedPath(operand)) {
     return { cwd: expandHome(operand), absolute: true };
   }
-  if (cwd === null) return { cwd: null, absolute: false };
+  // With CDPATH set, `cd name` may go to a directory under any of its
+  // entries; only `./name` and `../name` stay relative.
+  const searched = cdpath && !/^\.\.?(?:\/|$)/.test(operand);
+  if (cwd === null || searched) return { cwd: null, absolute: false };
   return { cwd: resolvePath(cwd, operand), absolute: false };
 }
 
@@ -255,14 +430,21 @@ function defaultRemoteName(exec: GitExec, cwd: string): string | undefined {
   return remotes.includes('origin') ? 'origin' : undefined;
 }
 
+/**
+ * The URL a target's repository names. `OWNER/REPO` is GitHub shorthand only
+ * to gh: git reads it as a remote name or a path, which is left unresolved.
+ */
 function repositoryToUrl(
   exec: GitExec,
   cwd: string | null,
-  repository: string,
+  target: { repository: string; explicitGhRepository?: boolean },
 ): string | undefined {
+  const { repository } = target;
   if (canonicalizeGitRemote(repository)) return repository;
   if (/^[^/\s]+\/[^/\s]+$/.test(repository)) {
-    return `https://github.com/${repository}`;
+    return target.explicitGhRepository
+      ? `https://github.com/${repository}`
+      : undefined;
   }
   return cwd === null ? undefined : namedRemoteUrl(exec, cwd, repository);
 }
@@ -276,6 +458,12 @@ interface ScannedCommand {
   targets: MutationTarget[];
   /** Directory in effect for the last `git` segment, for the no-mutation case. */
   fallbackCwd: string;
+  /**
+   * Why the whole command is unattributed before any target is looked at: it
+   * could not be tokenized, or a segment may be a gated mutation whose program
+   * or subcommand is only known at run time (#2081).
+   */
+  unattributed?: string;
 }
 
 interface ScanState {
@@ -283,6 +471,73 @@ interface ScanState {
   cwd: string | null;
   cwdFromCommand: boolean;
   fallbackCwd: string;
+  /** Every name the command assigns or exports anywhere. */
+  assigned: Set<string>;
+  /** Set once a step writes git configuration or a remote. */
+  configChanged?: string;
+  /** The directory holds only through the rest of the current `&&` chain. */
+  chainCwd: boolean;
+  /**
+   * The directory holds only while the compound command it was set in, at
+   * this depth, is open and on the same branch.
+   */
+  holdDepth: number | null;
+  /** The current and-or list has run a `||`, so what follows is conditional. */
+  listHadOr: boolean;
+  /** The operator before the segment being scanned. */
+  before?: string;
+  /** How many compound commands (`if`, `while`, `{ …; }`, …) are open. */
+  compoundDepth: number;
+  /**
+   * The open loops, outermost first: the depth inside each, and how many
+   * targets were recorded before it began.
+   */
+  loops: Array<{ depth: number; firstTarget: number }>;
+  /** A relative `cd` may follow CDPATH, set in the command or the environment. */
+  cdpath: boolean;
+  /** The command defines a function, whose body runs wherever it is called. */
+  definesFunction: boolean;
+}
+
+/**
+ * Why a mutation target is not where its own segment says, because of
+ * something ELSE in the command (#2081): an earlier step that wrote git
+ * configuration or a remote (the remote's URL was read before the command
+ * ran), or an `export GIT_DIR=…` / `GH_REPO=…` outside the segment's own
+ * prefix, which that segment's target check already reads.
+ */
+function commandWideRedirect(
+  kind: 'git' | 'gh',
+  words: string[],
+  state: ScanState,
+): string | null {
+  if (state.configChanged) return state.configChanged;
+  const prefix = segmentAssignments(words);
+  for (const name of state.assigned) {
+    if (prefix.has(name)) continue;
+    if (kind === 'git' && GIT_REDIRECTING_ENV.test(name)) {
+      return `the command sets ${name}, which can redirect which repository a push writes to`;
+    }
+    if (kind === 'gh' && (name === 'GH_REPO' || name === 'GH_HOST')) {
+      return `the command sets ${name}, which can change which repository \`gh pr create\` writes to`;
+    }
+  }
+  return null;
+}
+
+/** The mutation target of one segment, if it has one. */
+function segmentTarget(
+  words: string[],
+  state: ScanState,
+): MutationTarget | null {
+  const push = gitPushTarget(words, state.cwd, state.cwdFromCommand);
+  const target =
+    push ?? ghMutationTarget(words, state.cwd, state.cwdFromCommand);
+  if (!target || target.unattributed) return target;
+  const redirect = commandWideRedirect(push ? 'git' : 'gh', words, state);
+  return redirect
+    ? { cwd: target.cwd, absoluteCwd: false, unattributed: redirect }
+    : target;
 }
 
 /**
@@ -293,65 +548,355 @@ interface ScanState {
  * effect at that point and cannot change it for what follows. Without that,
  * `(cd /w && git MUT) && git MUT` attributed the SECOND push to `/w`.
  */
+interface SavedDirectory {
+  cwd: string | null;
+  fromCommand: boolean;
+}
+
+/**
+ * Open or close a subshell's directory scope; false when the segment is not
+ * a subshell boundary.
+ */
+function applySubshellBoundary(
+  segment: ShellSegment,
+  state: ScanState,
+  stack: SavedDirectory[],
+): boolean {
+  if (segment.subshell === 'open') {
+    stack.push({ cwd: state.cwd, fromCommand: state.cwdFromCommand });
+    return true;
+  }
+  if (segment.subshell !== 'close') return false;
+  const restored = stack.pop();
+  if (restored) {
+    state.cwd = restored.cwd;
+    state.cwdFromCommand = restored.fromCommand;
+  }
+  return true;
+}
+
 function scanSegments(segments: ShellSegment[], state: ScanState): void {
-  const stack: Array<{ cwd: string | null; fromCommand: boolean }> = [];
+  const stack: SavedDirectory[] = [];
   for (const segment of segments) {
-    if (segment.subshell === 'open') {
-      stack.push({ cwd: state.cwd, fromCommand: state.cwdFromCommand });
-      continue;
-    }
-    if (segment.subshell === 'close') {
-      const restored = stack.pop();
-      if (restored) {
-        state.cwd = restored.cwd;
-        state.cwdFromCommand = restored.fromCommand;
-      }
-      continue;
-    }
-    const { words } = segment;
-    if (words.length === 0) continue;
-    const target =
-      gitPushTarget(words, state.cwd, state.cwdFromCommand) ??
-      ghMutationTarget(words, state.cwd, state.cwdFromCommand);
-    if (target) state.targets.push(target);
-    const git = parseGitCommand(words);
-    if (git) {
-      const moved = applyChdirs(git.chdirs, state.cwd);
-      if (moved.cwd !== null) state.fallbackCwd = moved.cwd;
-    }
-    if (segment.nested) {
-      const saved = { cwd: state.cwd, fromCommand: state.cwdFromCommand };
-      scanSegments(segment.nested, state);
-      state.cwd = saved.cwd;
-      state.cwdFromCommand = saved.fromCommand;
-    }
-    const directory = applyDirectoryChange(words, state.cwd);
-    if (directory) {
-      state.cwd = directory.cwd;
-      state.cwdFromCommand =
-        state.cwd !== null && (directory.absolute || state.cwdFromCommand);
+    if (applySubshellBoundary(segment, state, stack)) continue;
+    // A segment with no words can still run nested scripts: an arithmetic
+    // command's substitutions, or a bare heredoc's or redirection's.
+    if (segment.words.length > 0 || segment.nested) {
+      endHoldAtBranch(segment, state);
+      openLoops(segment, state);
+      scanSegment(segment, state);
+      endSegment(segment, state);
     }
   }
 }
 
-function scanCommand(
-  command: string,
-  sessionCwd: string,
-): ScannedCommand | null {
-  const segments = tokenizeShellCommand(command);
-  if (!segments) return null;
-  const state: ScanState = {
-    targets: [],
-    cwd: sessionCwd,
-    cwdFromCommand: false,
-    fallbackCwd: sessionCwd,
-  };
-  scanSegments(segments, state);
-  return { targets: state.targets, fallbackCwd: state.fallbackCwd };
+/**
+ * Carry the scope past a segment. An operator other than `&&` ends a
+ * conditional `cd`'s chain; `||` makes the rest of its and-or list
+ * conditional, and a list ends at `;`, `&`, `)` or a line break.
+ */
+function endSegment(segment: ShellSegment, state: ScanState): void {
+  state.compoundDepth = Math.max(
+    0,
+    state.compoundDepth + compoundDelta(segment.words),
+  );
+  state.loops = state.loops.filter((loop) => loop.depth <= state.compoundDepth);
+  const hold = state.holdDepth;
+  // The compound command a `cd` was set in has closed, or a `case` branch
+  // has ended: that `cd` may not have run.
+  if (hold !== null && state.compoundDepth < hold) clearDirectory(state);
+  const { after } = segment;
+  if (after === undefined) return;
+  if (hold !== null && CASE_BRANCH_ENDS.has(after)) clearDirectory(state);
+  if (state.chainCwd && after !== '&&') clearDirectory(state);
+  if (after === '||') state.listHadOr = true;
+  else if (!CONTINUES_LIST.has(after)) state.listHadOr = false;
+  state.before = after;
 }
 
-function isBashTool(toolName: string): boolean {
-  return toolName === 'Bash' || toolName === 'bash';
+/** The directory is no longer known. */
+function clearDirectory(state: ScanState): void {
+  state.cwd = null;
+  state.cwdFromCommand = false;
+  state.chainCwd = false;
+  state.holdDepth = null;
+}
+
+/**
+ * `else` or `elif` at the depth a `cd` holds at starts a branch that `cd`
+ * did not run on.
+ */
+function endHoldAtBranch(segment: ShellSegment, state: ScanState): void {
+  if (state.holdDepth !== state.compoundDepth) return;
+  const leading = leadingReservedWords(segment.words);
+  if (leading.includes('else') || leading.includes('elif')) {
+    clearDirectory(state);
+  }
+}
+
+const LOOP_OPENERS: ReadonlySet<string> = new Set([
+  'while',
+  'until',
+  'for',
+  'select',
+]);
+
+/** Note each loop a segment opens, at the depth inside it. */
+function openLoops(segment: ShellSegment, state: ScanState): void {
+  let depth = state.compoundDepth;
+  for (const word of leadingReservedWords(segment.words)) {
+    if (COMPOUND_OPENERS.has(word)) depth++;
+    if (COMPOUND_CLOSERS.has(word)) depth--;
+    if (LOOP_OPENERS.has(word)) {
+      state.loops.push({ depth, firstTarget: state.targets.length });
+    }
+  }
+}
+
+const LOOP_REASON =
+  'a loop changes directory, so a later pass may run the command from another directory';
+
+/**
+ * A `cd` inside a loop: on the next pass every command of the loop runs
+ * from wherever it left the shell. Targets the loop recorded that depend on
+ * the directory become unattributed, and the directory is unknown.
+ */
+function leaveLoopDirectory(state: ScanState): void {
+  const [outermost] = state.loops;
+  if (!outermost) return;
+  for (
+    let index = outermost.firstTarget;
+    index < state.targets.length;
+    index++
+  ) {
+    const target = state.targets[index];
+    if (!target.unattributed && !namesItsRepository(target)) {
+      state.targets[index] = { ...target, unattributed: LOOP_REASON };
+    }
+  }
+  clearDirectory(state);
+}
+
+/** True when a target names its repository whatever directory it runs in. */
+function namesItsRepository(target: MutationTarget): boolean {
+  if (!target.repository) return false;
+  return (
+    canonicalizeGitRemote(target.repository) !== null ||
+    target.explicitGhRepository === true
+  );
+}
+
+/** Operators that keep an and-or list going. */
+const CONTINUES_LIST: ReadonlySet<string> = new Set(['&&', '|', '|&', '(']);
+
+const COMPOUND_OPENERS: ReadonlySet<string> = new Set([
+  'if',
+  'while',
+  'until',
+  'for',
+  'case',
+  'select',
+  '{',
+]);
+const COMPOUND_CLOSERS: ReadonlySet<string> = new Set([
+  'fi',
+  'done',
+  'esac',
+  '}',
+]);
+/** Reserved words that may sit among the openers at a segment's start. */
+const LEADING_RESERVED: ReadonlySet<string> = new Set([
+  'then',
+  'do',
+  'else',
+  'elif',
+  '!',
+  'time',
+  '-p',
+  'coproc',
+]);
+
+/** The reserved words a segment starts with. */
+function leadingReservedWords(words: string[]): string[] {
+  const leading: string[] = [];
+  for (const word of words) {
+    const reserved =
+      COMPOUND_OPENERS.has(word) ||
+      COMPOUND_CLOSERS.has(word) ||
+      LEADING_RESERVED.has(word);
+    if (!reserved) break;
+    leading.push(word);
+  }
+  return leading;
+}
+
+/** How many compound commands a segment opens, less how many it closes. */
+function compoundDelta(words: string[]): number {
+  let delta = 0;
+  for (const word of leadingReservedWords(words)) {
+    if (COMPOUND_OPENERS.has(word)) delta++;
+    if (COMPOUND_CLOSERS.has(word)) delta--;
+  }
+  return delta;
+}
+
+/**
+ * Where the shell stands after a segment's `cd`. It holds for the rest of the
+ * command only when the `cd` runs for certain in this shell. One after `&&`
+ * holds through the `&&` chain that follows it; one inside a compound
+ * command, until that command closes or changes branch. One in a pipeline,
+ * the background, a coprocess, a command that defines functions, or after a
+ * `||` leaves the directory unknown.
+ */
+function applyDirectory(
+  segment: ShellSegment,
+  directory: { cwd: string | null; absolute: boolean },
+  state: ScanState,
+): void {
+  const leading = leadingReservedWords(segment.words);
+  const detached =
+    segment.pipeline ||
+    segment.after === '&' ||
+    leading.includes('coproc') ||
+    state.definesFunction ||
+    state.listHadOr;
+  if (detached || directory.cwd === null) {
+    clearDirectory(state);
+    return;
+  }
+  state.cwdFromCommand = directory.absolute || state.cwdFromCommand;
+  state.cwd = directory.cwd;
+  // After `&&` the `cd` holds through its chain; inside a compound command,
+  // until that command closes or changes branch.
+  const depth =
+    state.compoundDepth +
+    leading.filter((word) => COMPOUND_OPENERS.has(word)).length;
+  if (state.before === '&&') state.chainCwd = true;
+  else state.holdDepth = depth > 0 ? depth : null;
+}
+
+/** One segment of `scanSegments`: its target, and its effect on the scope. */
+function scanSegment(segment: ShellSegment, state: ScanState): void {
+  const { words } = segment;
+  const target = segmentTarget(words, state);
+  if (target) state.targets.push(target);
+  state.configChanged = gitConfigWriteReason(words) ?? state.configChanged;
+  const git = parseGitCommand(words);
+  if (git) {
+    const moved = applyChdirs(git.chdirs, state.cwd);
+    if (moved.cwd !== null) state.fallbackCwd = moved.cwd;
+  }
+  if (segment.nested) scanNested(segment, state);
+  const directory = applyDirectoryChange(words, state.cwd, state.cdpath);
+  if (directory) applyDirectory(segment, directory, state);
+  if (directory && state.loops.length > 0) leaveLoopDirectory(state);
+}
+
+/**
+ * A segment's nested scripts, scanned in a saved scope. A directory change in
+ * them does not survive a subshell. Under `eval` it does, but a command
+ * substitution in the same segment is still a subshell, so a change there
+ * leaves the directory unknown.
+ */
+function scanNested(segment: ShellSegment, state: ScanState): void {
+  const saved = { cwd: state.cwd, fromCommand: state.cwdFromCommand };
+  // A nested script is a list of its own: its operators start afresh.
+  const outer = {
+    before: state.before,
+    listHadOr: state.listHadOr,
+    chainCwd: state.chainCwd,
+    holdDepth: state.holdDepth,
+    compoundDepth: state.compoundDepth,
+    loops: state.loops,
+  };
+  Object.assign(state, {
+    before: undefined,
+    listHadOr: false,
+    chainCwd: false,
+    holdDepth: null,
+    compoundDepth: 0,
+    loops: [],
+  });
+  scanSegments(segment.nested ?? [], state);
+  Object.assign(state, outer);
+  // An `eval` of text known only at run time may `cd` anywhere.
+  const runtime = segment.words.some((word) => /[$`]/.test(word));
+  if (segment.inline && (state.cwd !== saved.cwd || runtime)) {
+    if (state.loops.length > 0) leaveLoopDirectory(state);
+    state.cwd = null;
+    state.cwdFromCommand = false;
+    return;
+  }
+  state.cwd = saved.cwd;
+  state.cwdFromCommand = saved.fromCommand;
+}
+
+const UNMATCHED_MUTATION =
+  'Spellguard found a push or pull request in the command but could not tell which repository it writes to';
+
+/** Why a command the parser cannot read is unattributed. */
+const UNREADABLE_REASONS = {
+  syntax:
+    'the command could not be parsed as a shell command (an unterminated quote or substitution)',
+  'too-deep':
+    'it nests shells, eval or command substitutions more than three levels deep, which Spellguard does not follow',
+} as const;
+
+function scanCommand(command: string, sessionCwd: string): ScannedCommand {
+  const tokenized = tokenizeShellCommandDetailed(command);
+  if (tokenized.failure) {
+    return {
+      targets: [],
+      fallbackCwd: sessionCwd,
+      unattributed: UNREADABLE_REASONS[tokenized.failure],
+    };
+  }
+  const { segments } = tokenized;
+  const assigned = assignedNames(segments);
+  const functions = definesFunction(segments);
+  const state: ScanState = {
+    targets: [],
+    // A function's body runs where it is called, so where any part of the
+    // command runs is not known from the text.
+    cwd: functions ? null : sessionCwd,
+    cwdFromCommand: false,
+    fallbackCwd: sessionCwd,
+    assigned,
+    chainCwd: false,
+    holdDepth: null,
+    listHadOr: false,
+    compoundDepth: 0,
+    loops: [],
+    cdpath: assigned.has('CDPATH') || Boolean(process.env.CDPATH),
+    definesFunction: functions,
+  };
+  scanSegments(segments, state);
+  return {
+    targets: state.targets,
+    fallbackCwd: state.fallbackCwd,
+    unattributed: unresolvedMutationReason(segments, command) ?? undefined,
+  };
+}
+
+/**
+ * The attribution of a command that has no mutation target. Backstop: the
+ * parser and the scan read the same segments, so they should agree. If the
+ * parser still sees a push or a pull request, any drift between them fails
+ * closed instead of checking the session's own repository.
+ */
+function noTargetAttribution(
+  args: string[],
+  exec: GitExec,
+  fallbackCwd: string,
+): CommandGithubAttribution {
+  const command = args.join(' ');
+  if (detectGitOps(command).has('push') || detectGhPrCreate(command)) {
+    return { targets: { state: 'unattributed', reason: UNMATCHED_MUTATION } };
+  }
+  return {
+    targets: { state: 'no-mutation' },
+    remoteUrl: remoteUrlForCwd(exec, fallbackCwd),
+  };
 }
 
 /** The GitHub attribution of one tool call: its targets and its observation remote. */
@@ -374,22 +919,17 @@ export function attributeCommandGithubTargets(
   cwd: string,
   exec: GitExec,
 ): CommandGithubAttribution {
-  if (!isBashTool(toolName)) return { targets: { state: 'no-mutation' } };
+  // Any host's shell tool, not only the one named `Bash` (#2073). A tool that
+  // carries no command (Edit, Write, …) mutates nothing and spawns no git.
+  if (!isShellCommandTool(toolName) || args.length === 0) {
+    return { targets: { state: 'no-mutation' } };
+  }
   const scanned = scanCommand(args.join(' '), cwd);
-  if (!scanned) {
-    return {
-      targets: {
-        state: 'unattributed',
-        reason:
-          'the command could not be parsed as a shell command (an unterminated quote or substitution)',
-      },
-    };
+  if (scanned.unattributed) {
+    return { targets: { state: 'unattributed', reason: scanned.unattributed } };
   }
   if (scanned.targets.length === 0) {
-    return {
-      targets: { state: 'no-mutation' },
-      remoteUrl: remoteUrlForCwd(exec, scanned.fallbackCwd),
-    };
+    return noTargetAttribution(args, exec, scanned.fallbackCwd);
   }
 
   const remoteUrls: string[] = [];
@@ -400,7 +940,10 @@ export function attributeCommandGithubTargets(
       };
     }
     const url = target.repository
-      ? repositoryToUrl(exec, target.cwd, target.repository)
+      ? repositoryToUrl(exec, target.cwd, {
+          repository: target.repository,
+          explicitGhRepository: target.explicitGhRepository,
+        })
       : target.cwd === null
         ? undefined
         : remoteUrlForCwd(exec, target.cwd);
@@ -423,6 +966,16 @@ export function attributeCommandGithubTargets(
   };
 }
 
+/**
+ * True when the command pushes or opens a pull request: any operation in it,
+ * not only the one the gate ranks first (`git checkout -b x && gh pr create`
+ * opens a pull request too).
+ */
+export function commandMutatesGithub(args: string[]): boolean {
+  const command = args.join(' ');
+  return detectGitOps(command).has('push') || detectGhPrCreate(command);
+}
+
 /** Targets only — see `attributeCommandGithubTargets`. */
 export function resolveCommandGithubTargets(
   toolName: string,
@@ -443,7 +996,7 @@ export function hasExplicitGithubMutationTarget(
   cwd: string,
 ): boolean {
   const scanned = scanCommand(args.join(' '), cwd);
-  if (!scanned || scanned.targets.length === 0) return false;
+  if (scanned.unattributed || scanned.targets.length === 0) return false;
   return scanned.targets.every((target) => {
     if (target.unattributed) return false;
     if (target.absoluteCwd) return true;

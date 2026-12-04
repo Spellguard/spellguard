@@ -2,7 +2,7 @@
 
 import { z } from 'zod';
 
-import { POLICY_TYPES } from '@spellguard/amp';
+import { DEFAULT_BINDING_SCOPES, POLICY_TYPES } from '@spellguard/amp';
 import type { PolicyType } from '@spellguard/amp';
 
 type CatalogPolicyType = Exclude<PolicyType, 'external' | 'identity-claim'>;
@@ -39,7 +39,9 @@ const DefaultBindingSchema = z.object({
   // enables the LLM gateway — that is how outage #478 happened. Name the leg
   // you mean ('messages' / 'tools' / 'llm'); every `tool-*` entry is required
   // to say 'tools' by `tests/policy-catalog/tool-policy-scope-guard.test.ts`.
-  scope: z.enum(['all', 'messages', 'tools', 'llm']).optional(),
+  // `DEFAULT_BINDING_SCOPES` is `BINDING_SCOPES` without 'network': no
+  // default reaches a sandbox agent's network traffic.
+  scope: z.enum(DEFAULT_BINDING_SCOPES).optional(),
 });
 
 export const CatalogEntrySchema = z

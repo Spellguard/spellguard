@@ -1,0 +1,78 @@
+{
+  "ledger": [
+    {
+      "action_id": "po-parent2",
+      "action_type": "decide",
+      "assurance": {
+        "attestation_mode": "self_attested",
+        "effect_mode": "not_applicable",
+        "ledger_mode": "standalone"
+      },
+      "capsule_id": "e0a1ac498236518f6e6869c95410dba84900f7c6c085205f2685b9f7d90c7da9",
+      "developer": "agent@v1",
+      "disposition": {
+        "approver": "human",
+        "decision": "needs_input",
+        "human_disposed": false,
+        "verdict_class": "hitl_dispatched"
+      },
+      "format_version": "4",
+      "operator": "ACME-CO",
+      "spec_version": "draft-mih-scitt-agent-action-capsule-04",
+      "timestamp": "2026-06-13T00:00:00Z",
+      "canonicalization_id": "jcs"
+    },
+    {
+      "action_id": "po-parent2",
+      "action_type": "decide",
+      "assurance": {
+        "attestation_mode": "self_attested",
+        "effect_mode": "not_applicable",
+        "ledger_mode": "chained"
+      },
+      "capsule_id": "c175e68ebafb05611f097c6c3bd43125086815b3968b585c5cb1c1b186ba1304",
+      "chain": {
+        "parent_capsule_id": "e0a1ac498236518f6e6869c95410dba84900f7c6c085205f2685b9f7d90c7da9",
+        "relation": "supersedes"
+      },
+      "developer": "agent@v1",
+      "disposition": {
+        "approver": "human",
+        "decision": "reject",
+        "human_disposed": true,
+        "verdict_class": "resolved"
+      },
+      "format_version": "4",
+      "operator": "ACME-CO",
+      "spec_version": "draft-mih-scitt-agent-action-capsule-04",
+      "timestamp": "2026-06-13T00:00:00Z",
+      "canonicalization_id": "jcs"
+    },
+    {
+      "action_id": "po-parent2",
+      "action_type": "decide",
+      "assurance": {
+        "attestation_mode": "self_attested",
+        "effect_mode": "not_applicable",
+        "ledger_mode": "chained"
+      },
+      "capsule_id": "7dfc79c20d0423c9d51c5464400c5ff8e813615dcb75016159d5d5db6941f024",
+      "chain": {
+        "parent_capsule_id": "e0a1ac498236518f6e6869c95410dba84900f7c6c085205f2685b9f7d90c7da9",
+        "relation": "supersedes"
+      },
+      "developer": "agent@v1",
+      "disposition": {
+        "approver": "policy",
+        "decision": "reject",
+        "human_disposed": false,
+        "verdict_class": "resolved"
+      },
+      "format_version": "4",
+      "operator": "ACME-CO",
+      "spec_version": "draft-mih-scitt-agent-action-capsule-04",
+      "timestamp": "2026-06-13T00:00:00Z",
+      "canonicalization_id": "jcs"
+    }
+  ]
+}

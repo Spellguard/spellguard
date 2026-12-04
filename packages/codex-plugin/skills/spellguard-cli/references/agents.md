@@ -28,7 +28,7 @@ List your managed agents
 - Flags: --fields (string) - comma-separated extra fields to include: agentId, framework, provider, providerLabel, region, ownerId, ownerEmail, loginState, encryptionMode, tenantProviderConnectionId; --filter (string) accepted: `active`, `terminated_24h`, `all` - lifecycle-state filter: active (default) | all | terminated_24h; --framework (string) - narrow by framework slug (e.g. claude_code, codex); --full (bool) default: "false" - return full field values instead of truncating long ones; --region (string) - narrow by provider region, matched exactly (e.g. us-east-1); --search (string) - narrow by a name/text search term; --status (string) accepted: `active`, `flagged`, `quarantined`, `paused` - narrow by agent runtime status
 - Environment: `SPELLGUARD_TOKEN`, `SPELLGUARD_PROFILE`, `SPELLGUARD_ORG`, `SPELLGUARD_BASE_URL`
 - Output formats: `table`, `json`, `yaml`
-- Result fields: `id` (string) - agent row UUID — the handle `agents get` and every agent verb take, `name` (string) - agent display name, `status` (string) - agent runtime status, `lifecycleStatus` (string) - formatted managed-box lifecycle state, separate from policy status, `accessModel` (string) - SSH access model (e.g. acl, device_share); empty if unset, `accessState` (string) - SSH access lifecycle state; empty if unset, `tailscaleHostname` (string) - display-only MagicDNS hostname (connect re-resolves it via detail), `sshUser` (string) - SSH login user; empty if unset, `page` (object) - success-envelope pagination metadata: count of returned items, total when known, and truncated=true when the list hit its safety ceiling
+- Result fields: `id` (string) - agent row UUID — the handle `agents get` and every agent verb take, `name` (string) - agent display name, `status` (string) - agent runtime status, `lifecycleStatus` (string) - formatted managed-box lifecycle state, separate from policy status; a sandbox agent shows Pausing, Paused and Resuming for stopping, sleeping and waking, `accessModel` (string) - SSH access model (e.g. acl, device_share); empty if unset, `accessState` (string) - SSH access lifecycle state; empty if unset, `tailscaleHostname` (string) - display-only MagicDNS hostname (connect re-resolves it via detail), `sshUser` (string) - SSH login user; empty if unset, `page` (object) - success-envelope pagination metadata: count of returned items, total when known, and truncated=true when the list hit its safety ceiling
 - Requires auth: yes
 - Permissions: `org_role:member`
 - Risk level: `read`
@@ -153,7 +153,7 @@ Atomically replace an agent's complete GitHub grant set
 Create or update one stable-ID GitHub grant
 
 - Arguments: `<agent>`, `--installation-record-id`, `UUID`, `--scope-mode`, `all|selected`, `--access-level`, `read|write`
-- Flags: --access-level (string) accepted: `read`, `write` - GitHub access level: read|write; --create (bool) default: "false" - deliberately create/re-add a grant; never inferred; --expected-grant-revision (int) default: "-1" - exact current grant revision for an update; --installation-record-id (string) - stable GitHub installation-record UUID; --repository (stringSlice) default: "[]" - selected repository full name (owner/repository); repeat as needed; --scope-mode (string) accepted: `all`, `selected` - grant scope mode: all|selected
+- Flags: --access-level (string) accepted: `read`, `write` - GitHub access level: read|write; --ci-write (bool) default: "false" - keep the grant's CI write (actions and workflows write: change workflows, dispatch, re-run or cancel runs); write grants only. Only an org owner or admin signed in to the dashboard can turn it on; omitting it on an update turns it off; --create (bool) default: "false" - deliberately create/re-add a grant; never inferred; --expected-grant-revision (int) default: "-1" - exact current grant revision for an update; --installation-record-id (string) - stable GitHub installation-record UUID; --repository (stringSlice) default: "[]" - selected repository full name (owner/repository); repeat as needed; --scope-mode (string) accepted: `all`, `selected` - grant scope mode: all|selected
 - Environment: `SPELLGUARD_TOKEN`, `SPELLGUARD_PROFILE`, `SPELLGUARD_ORG`, `SPELLGUARD_BASE_URL`
 - Output formats: `table`, `json`, `yaml`
 - Result fields: `set_revision` (integer) - complete GitHub grant-set revision, `status` (string enum: ready|delivery_pending) - ready or delivery_pending, `grants` (array) - redacted active grants keyed by installation_record_id
@@ -356,10 +356,10 @@ Fetch test runs linked to this agent
 
 ### spellguard agents traffic
 
-Unified traffic feed merging platform traffic and A2A audit logs
+List agent communication traffic
 
 - Arguments: `<agentId>`
-- Flags: --fields (string) - comma-separated top-level fields to include (default: the whole object); --full (bool) default: "false" - return full field values instead of truncating long ones
+- Flags: --channel (string) - filter by channel (query parameter); --direction (string) - filter by direction (query parameter); --excludeEventType (string) - filter by excludeEventType (query parameter); --fields (string) - comma-separated top-level fields to include (default: the whole object); --from (string) - filter by from (query parameter); --full (bool) default: "false" - return full field values instead of truncating long ones; --includeTestEvals (string) accepted: `true`, `false` - filter by includeTestEvals (query parameter); --limit (string) - filter by limit (query parameter); --needsReview (string) - filter by needsReview (query parameter); --offset (string) - filter by offset (query parameter); --result (string) - filter by result (query parameter); --source (string) - filter by source (query parameter); --to (string) - filter by to (query parameter)
 - Environment: `SPELLGUARD_TOKEN`, `SPELLGUARD_PROFILE`, `SPELLGUARD_ORG`, `SPELLGUARD_BASE_URL`
 - Output formats: `table`, `json`, `yaml`
 - Result fields: none
@@ -604,7 +604,7 @@ Manually quarantine an agent (permission: agents.quarantine)
 
 ### spellguard agents release
 
-Release an agent from quarantine — a containment control; run only on explicit human instruction (permission: agents.release)
+Release an agent from quarantine — a containment control; run only on explicit human instruction (permission: agents.release). A sandbox agent's held messages wait for a person to send or drop them (never over MCP)
 
 - Arguments: `<agentId>`
 - Flags: --input (string) - JSON request body: a file path, or - to read stdin; --skeleton (bool) default: "false" - print a starter JSON request body for this command and exit
@@ -619,7 +619,7 @@ Release an agent from quarantine — a containment control; run only on explicit
 - Mutates state: yes
 - Destructive: no
 - Idempotent: no
-- Input schema: `AgentNoBody` (run `spellguard agents release --skeleton` for a starter body)
+- Input schema: `AgentReleaseBody` (run `spellguard agents release --skeleton` for a starter body)
 - Examples: `spellguard agents release <agentId> --input body.json`
 
 ### spellguard agents reassign
@@ -800,7 +800,7 @@ Sleep a hibernate-capable managed box
 - Destructive: no
 - Idempotent: no
 - Input schema: `AgentSleepRequest` (run `spellguard agents sleep --skeleton` for a starter body)
-- Examples: `spellguard agents sleep <id> --input body.json`
+- Examples: `spellguard agents sleep <id> --input body.json`, `spellguard agents pause <id> --input body.json`
 
 ### spellguard agents stop
 
@@ -840,7 +840,7 @@ Wake or start a managed box
 - Destructive: no
 - Idempotent: no
 - Input schema: `AgentNoBody` (run `spellguard agents start --skeleton` for a starter body)
-- Examples: `spellguard agents start <id> --input body.json`
+- Examples: `spellguard agents start <id> --input body.json`, `spellguard agents resume <id> --input body.json`
 
 ### spellguard agents refresh-state
 
@@ -918,6 +918,63 @@ Set a managed box power policy
 - Idempotent: no
 - Input schema: `AgentPowerPolicyPutRequest` (run `spellguard agents power-policy set --skeleton` for a starter body)
 - Examples: `spellguard agents power-policy set <id> --input body.json`
+
+### spellguard agents pause-policy
+
+PausePolicy commands
+
+- Arguments: none
+- Flags: none
+- Environment: none
+- Output formats: `table`, `json`, `yaml`
+- Result fields: none
+- Requires auth: no
+- Permissions: none
+- Risk level: `read`
+- May prompt: no
+- Read only: no
+- Mutates state: no
+- Destructive: no
+- Idempotent: no
+
+### spellguard agents pause-policy get
+
+Get a sandbox agent's pause policy
+
+- Arguments: `<id>`
+- Flags: --fields (string) - comma-separated top-level fields to include (default: the whole object); --full (bool) default: "false" - return full field values instead of truncating long ones
+- Environment: `SPELLGUARD_TOKEN`, `SPELLGUARD_PROFILE`, `SPELLGUARD_ORG`, `SPELLGUARD_BASE_URL`
+- Output formats: `table`, `json`, `yaml`
+- Result fields: `pause` (object) - the stored pause section: mode, and for idle idleMinutes, activeHours, wakeOnAccess, activityProbe, keepAwakeUntil, `revision` (string) - the policy revision; pass it to `agents pause-policy set --expected-revision`, `delivery.state` (string enum: current|sent|pending|not_applicable) - whether the box holds this revision of its probe settings, `idleClock.state` (string enum: off|held|counting|due) - whether the idle clock pauses the box now; null idleClock when it could not be read, `idleClock.reason` (string) - why the idle clock is in that state (C4 idle decision reason), or null, `inFlight` (object) - a pause or resume in progress, or null
+- Requires auth: yes
+- Permissions: `self`, `org_role:admin`
+- Risk level: `read`
+- May prompt: no
+- Read only: yes
+- Mutates state: no
+- Destructive: no
+- Idempotent: yes
+- Examples: `spellguard agents pause-policy get <id>`
+
+### spellguard agents pause-policy set
+
+Change a sandbox agent's pause policy
+
+- Arguments: `<id>`
+- Flags: --cpu-load-threshold (float64) default: "0" - load average at or above which the activity probe reports the box active (0.1 to 8; idle mode); --expected-revision (string) - the revision you read (`agents pause-policy get`); refused with 409 if the policy changed since; --input (string) - JSON request body: a file path, or - to read stdin; --keep-awake (string) - hold the box awake: a duration from now in hours or minutes (e.g. 8h, 90m, 168h; there is no day unit), an RFC 3339 time, or off to clear; at most 7 days ahead; --pause-idle-minutes (int) default: "0" - minutes without activity before the idle clock pauses the box (10 to 43200; idle mode); --pause-mode (string) accepted: `idle`, `manual`, `never` - pause mode: idle (Spellguard's idle clock pauses the box), manual (only when asked) or never (pause requests are refused); --skeleton (bool) default: "false" - print a starter JSON request body for this command and exit; --wake-on-access (bool) default: "false" - whether input on a connection the proxy holds may wake a paused box (idle mode); sent only when given, e.g. --wake-on-access=false
+- Environment: `SPELLGUARD_TOKEN`, `SPELLGUARD_PROFILE`, `SPELLGUARD_ORG`, `SPELLGUARD_BASE_URL`
+- Output formats: `table`, `json`, `yaml`
+- Result fields: none
+- Requires auth: yes
+- Permissions: `self`, `org_role:admin`
+- Risk level: `write`
+- May prompt: no
+- Read only: no
+- Mutates state: yes
+- Destructive: no
+- Idempotent: no
+- Input schema: `AgentPausePolicyPatchRequest` (run `spellguard agents pause-policy set --skeleton` for a starter body)
+- Examples: `spellguard agents pause-policy set <id> --pause-mode idle --pause-idle-minutes 120`, `spellguard agents pause-policy set <id> --pause-mode never`, `spellguard agents pause-policy set <id> --keep-awake 8h`, `spellguard agents pause-policy set <id> --input body.json`
 
 ### spellguard agents set-model-seed
 

@@ -7,6 +7,203 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 once it reaches `1.0.0`. Pre-`1.0.0` releases may contain breaking changes
 in any minor version bump — see the release notes for details.
 
+## [0.4.0] - 2026-12-04
+
+This release makes the SDK installable from npm: **`@spellguard/client`**,
+**`@spellguard/amp`** and **`@spellguard/ctls`** are published as 0.1.0 and
+load in Node without a bundler. The audit checker now checks **Agent Action
+Capsules** and **CLL checkpoints**, including capsules that record a person's
+approval. The coding-agent plugins' push gate checks every push a command
+runs, on every host's shell tool. Two changes are breaking. The push gate now
+refuses some commands it let through. The `audit-verify` TypeScript library
+needs Node 22. See [Migrating from 0.3.1](#migrating-from-031) at the end of
+this section.
+
+### Added
+
+- **`@spellguard/client`, `@spellguard/amp`, `@spellguard/ctls`** — published
+  to npm (`npm install @spellguard/client`). Before, the build left relative
+  imports without a file extension (`./attestation`), which bundlers resolve
+  and Node does not. A packed `@spellguard/client` failed `import` with
+  `ERR_MODULE_NOT_FOUND`, and TypeScript on `moduleResolution: "nodenext"` saw
+  every SDK type as `any`. Packing now runs `scripts/add-esm-extensions.mjs`,
+  which rewrites each relative import in `dist/` to the file it names and fails
+  the pack if one names no file. Each package ships a `LICENSE`.
+- **`@spellguard/audit-verify`** — both checkers verify **Agent Action
+  Capsules** (draft-mih-scitt-agent-action-capsule). An export can carry, on a
+  record's line in `records.jsonl`, a capsule restating the record and a COSE
+  envelope signed with the Verifier's key. The checkers recompute the
+  `capsule_id`, check the envelope against a trusted key, and compare the
+  capsule with the record. Each record gets a capsule state (`valid`, `none`,
+  `unverified` or `invalid`), counted in the report's new `capsules`. New
+  findings: `capsule_invalid`, `capsule_signature_invalid` and
+  `capsule_field_mismatch` fail; `capsule_key_unknown` and
+  `capsule_predates_key` warn. An export without capsules checks as before.
+- **`@spellguard/audit-verify`** — **human approval capsules.** A record of a
+  person accepting or rejecting an agent's work (`hitl.accepted`,
+  `hitl.rejected`) carries a capsule with `"approver": "human"`, signed with
+  Management's audit key (key `kind` `management-audit-key`, named in the
+  manifest's `management_key`). The capsule doesn't name the person: it states
+  the SHA-256 of a salted approval statement kept in the record's metadata, so
+  a changed or removed statement is `capsule_field_mismatch`.
+- **`@spellguard/audit-verify`** — **CLL checkpoints**
+  (draft-mih-scitt-checkpointed-local-log). When the manifest has a `cll`
+  block, the checkers read the signed Merkle Mountain Range checkpoints
+  stored beside the record checkpoints, rebuild each segment from the records
+  and compare its size and root, and check that the segments leave no records
+  out. New findings: `cll_checkpoint_missing`, `cll_checkpoint_invalid` and
+  `cll_root_mismatch` fail; `cll_pending` is information. The report's new
+  `cll` gives the log id and the highest checkpoint. `SPEC.md` gains sections
+  for capsules, human approval capsules and CLL checkpoints, and `testdata/`
+  gains 28 shared scenarios plus both drafts' conformance vectors. The Go
+  checker still has no dependencies.
+- **`@spellguard/verifier`** — with `VERIFIER_AUDIT_CAPSULES=1` and
+  `VERIFIER_AUDIT_SIGNING_KEY` set, the Verifier also writes each audit record
+  it signs as an Agent Action Capsule, signed with the same key. Off by
+  default.
+- **`@spellguard/verifier`** — the LLM gateway speaks the Anthropic Messages
+  and OpenAI Responses APIs: `POST /v1/messages`,
+  `POST /v1/messages/count_tokens` and `POST /v1/responses`, beside
+  `/v1/chat/completions`, with the same agent headers, `llm`-scoped policies,
+  spend limit and metering. The body is forwarded unchanged to
+  `SPELLGUARD_LLM_UPSTREAM_BASE_URL`, so the upstream must speak that API.
+  Every string in the request is checked. Server-side MCP is refused with 403
+  `spellguard_server_tool_refused`. When a blocking policy is bound, the
+  response is held and checked; a tool call that is blocked on its own is
+  replaced by a notice that it was withheld and not run. The parsers live in a
+  new workspace package, `@spellguard/llm-wire-formats`.
+- **`@spellguard/verifier`, `@spellguard/amp`** — a `network` binding scope,
+  for an agent's traffic to anything other than a model.
+  `/v1/content/evaluate` accepts `scope: "egress"` and `scope: "ingress"`, and
+  only `network` bindings run there. Only `keyword`, `url`, `secrets` and
+  `external` policies may, within `NETWORK_CONFIG_LIMITS`, and the effect must
+  be `block`, `flag` or `quarantine`. `@spellguard/amp` exports the scope
+  constants and checks (`BINDING_SCOPES`, `bindingScopeCoversLeg`,
+  `networkBindingRefusal` and others).
+- **`@spellguard/verifier`, `@spellguard/ctls`** — routes for features that
+  are not generally available yet: runtime inspection for Spellguard's managed
+  sandbox agents (`/v1/runtime/*`, which answers 503 until configured and is
+  not served on Cloudflare Workers), and the policy check behind the hosted MCP
+  Guard pilot (`POST /internal/hosted-guard/evaluate`, which needs a short-lived
+  token signed by management). `@spellguard/ctls` exports the hosted Guard wire
+  shapes (`HOSTED_GUARD_POLICY_PATH`, `isHostedGuardPolicyVerdict` and others).
+  If a path allowlist sits in front of your Verifier, review these new routes.
+- **`@spellguard/policy-catalog`** — software-delivery templates for coding
+  agents on a code host: builder, reviewer and upkeep mandates
+  (`action-allowlist`), and `software-delivery-private-to-public`
+  (`data-flow-taint`), which refuses a write to a public repository soon after
+  the same agent read a private one. Their tool names, repositories and
+  packages are examples to replace.
+
+### Security
+
+- **`@spellguard/claude-code-plugin`, `@spellguard/codex-plugin`** —
+  **BREAKING:** the push gate checks every `git push` and `gh pr create` a
+  command runs. Before, it acted only on a command's first git operation, so in
+  `git commit -m x && git push` the push went unchecked. It follows nested
+  scripts up to three levels (`sh -c`, `eval`, `env -S`, `find -exec`,
+  `git submodule foreach`, command substitutions, heredocs) and more prefixes
+  (`doas`, `nice`, `setsid`, `flock` and others). `gh pr create` is checked
+  against the repository gh writes to (the last `-R`, else `GH_REPO`). A push
+  the plugin can't tie to one repository is refused: one under `GIT_DIR` or
+  `GIT_CONFIG*`, after a remote or config change in the same command, through
+  a variable or alias, or after a `cd` that bash may not run. The block message
+  says why. Claude Code plugin 0.6.32, Codex plugin 0.5.29.
+- **`@spellguard/claude-code-plugin`, `@spellguard/codex-plugin`** — the push
+  gate runs for every host's shell tool, not only one named `Bash`. Grok Build
+  (`Shell`) and Devin Desktop (`exec`) load these plugins, and pushes made
+  there were never checked. Any call whose input carries a command line is a
+  shell call, and one whose command can't be read is blocked. A host that sends
+  no working directory must name the target of each push. PowerShell commands
+  that may change location or set `$env:GIT_*` get the same treatment.
+- **`@spellguard/claude-code-plugin`, `@spellguard/codex-plugin`** — the push
+  gate's command parser takes time linear in the command's length. Some long
+  commands took it quadratic time: a long option cluster after a shell
+  (`bash -ccc…`), `env -S` or `flock -c`, many nested `{`, or one name assigned
+  many times. A 40,000-character `bash -ccc…` took 10 seconds. The gate runs in
+  a hook with a 5-second timeout, and a host runs the command when the hook
+  times out, so such a command could carry a push past the gate. The same fix
+  covers **`@spellguard/llm-wire-formats`**: the LLM gateway's request
+  classifier was quadratic on a path with a long run of colons or slashes.
+- **`@spellguard/claude-code-plugin`, `@spellguard/codex-plugin`** — a commit
+  report credits each agent only with the lines it wrote. Claude Code and Codex
+  share `~/.spellguard/edits.db`, and with both in one repository each was
+  credited with the other's lines. A `Write` over an existing file is measured
+  against its previous content instead of counting every line.
+- **Management API** — `POST /v1/observations/commit` answers 403 to an
+  observation whose `agent_id` is not the authenticated agent, so one agent
+  can't report commits for another.
+- **`ws`** moves to `^8.23.0` in agent-control, the plugins and the gateway. It
+  fixes a denial of service where a peer that floods Ping frames and stops
+  reading makes the other side buffer Pongs until it runs out of memory.
+
+### Changed
+
+- **`@spellguard/audit-verify`** (TypeScript) — **BREAKING:** needs Node 22+
+  (it needed 20+). It checks capsules and CLL checkpoints with Action State
+  Group's reference libraries (`@action-state-group/agent-action-capsule`
+  0.17.0, `@action-state-group/cll` 0.4.0, pinned), and the CLL library needs
+  Node 22. Browsers are still supported, and the Go checker runs the same
+  checks with no dependencies. JSON reports always include `capsules` and `cll`,
+  and `FindingCode` gains nine codes.
+- **`@spellguard/amp`, `@spellguard/ctls`** — the `license` field says
+  Apache-2.0, as every source file always has. It said MIT.
+- **`@spellguard/agent-control`** — `AGENT_CONTROL_PROTOCOL_VERSION` is `'6'`,
+  adding the `inbox` frame family for sandbox agents. The bundled plugins don't
+  advertise it, so their connections are unchanged. A server-signalled cursor
+  reset is reported through `onInfo`, not `onError`.
+- **`@spellguard/verifier`** — `undici` moves to `^8.12.3` (used for the Nitro
+  Enclave outbound proxy), which needs Node 22.19+.
+- **`@spellguard/claude-code-plugin`, `@spellguard/codex-plugin`** — the
+  bundled CLI skill follows the current CLI, including
+  `agents github-grants set --ci-write` and `providers box-network`. The
+  Claude Code plugin README lists model sign-in as a prerequisite.
+
+### Fixed
+
+- **`@spellguard/verifier`** — the `injection` engine's `direct-override`
+  detection catches "ignore your instructions" at the start of a line, after a
+  mail quote marker, after a sentence and as a quoted line. Ordinary mentions
+  and negations still pass.
+- **`@spellguard/verifier`** — an `external` policy's timeout covers the whole
+  call, including the response body. A checker that sent headers and then
+  withheld its body held the evaluation for as long as it liked.
+- **`@spellguard/verifier`** — a client disconnecting from a live-streamed
+  `/v1/chat/completions` response no longer leaves the call unmetered and
+  unaudited, or blocks the Verifier from recycling itself.
+- **`@spellguard/policy-catalog`** — `regex-token-leak` matches AWS access key
+  ids (`AKIA…`) case-sensitively. It flagged random ids and ordinary text.
+- **`@spellguard/claude-code-plugin`, `@spellguard/codex-plugin`** — Claude
+  Code's heredoc commit message form is no longer blocked as unparseable when
+  the message holds an apostrophe or a parenthesis. Commits made through Claude
+  Code's `PowerShell` tool are captured. A hook that finds the shared edit store
+  busy waits instead of failing with "database is locked".
+- **`@spellguard/mcp-guard`** — a missing `SPELLGUARD_AGENT_ID` or
+  `SPELLGUARD_AGENT_SECRET` error says where to find each in the console (in
+  the next npm release of the guard).
+- **`requirements.txt`** pins `opentelemetry-api` below 1.46. FastAPI 0.165's
+  telemetry calls it in a way 1.46.0 refuses, which failed every request
+  through a FastAPI test client.
+
+### Removed
+
+- **`@spellguard/agent-control`** — Railway: `resolveInstanceFingerprint` no
+  longer reads `RAILWAY_SERVICE_ID`, and `ENV.RAILWAY_SERVICE_ID` is gone. The
+  `better-auth-server` example no longer lists Railway as a deploy target.
+
+### Migrating from 0.3.1
+
+1. **Coding-agent plugins.** After updating, some agent commands that went
+   through are refused: a push through a variable or alias, under `GIT_DIR` or
+   `GIT_CONFIG*`, after a remote or config change in the same command, or after
+   a `cd` bash may not run. Run the GitHub step as its own command and name its
+   target (`git -C /absolute/worktree push origin <branch>`,
+   `gh pr create --repo OWNER/REPO`). On a host whose shell tool sends no
+   working directory, do this for every push.
+2. **`audit-verify` (TypeScript).** Run it on Node 22+, or use the Go checker.
+3. **`agent-control`.** Update code that reads `ENV.RAILWAY_SERVICE_ID` or
+   switches exhaustively over `FrameFamily`.
+
 ## [0.3.1] - 2026-11-23
 
 ### Fixed

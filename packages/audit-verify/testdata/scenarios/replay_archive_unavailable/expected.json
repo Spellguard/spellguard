@@ -15,6 +15,13 @@
     "unverified": 0,
     "invalid": 0
   },
+  "capsules": {
+    "valid": 0,
+    "none": 12,
+    "unverified": 0,
+    "invalid": 0
+  },
+  "cll": null,
   "codes": [],
   "replay": {
     "session": "session-1",

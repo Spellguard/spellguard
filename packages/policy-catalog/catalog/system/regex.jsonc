@@ -13,7 +13,14 @@
       "config": {
         "patterns": [
           { "pattern": "sk_live_[a-zA-Z0-9]{20,}", "label": "stripe-key-leak" },
-          { "pattern": "AKIA[0-9A-Z]{16}", "label": "aws-access-key-leak" },
+          // Case-sensitive: a key id is uppercase only, and the engine runs a
+          // pattern with no flags case-insensitively. Case-insensitive, it
+          // read random provider ids (`call_…AkiA…`) and ordinary text as keys.
+          {
+            "pattern": "AKIA[0-9A-Z]{16}",
+            "flags": "",
+            "label": "aws-access-key-leak"
+          },
           {
             "pattern": "eyJ[a-zA-Z0-9_-]{10,}\\.eyJ[a-zA-Z0-9_-]{10,}",
             "label": "jwt-token-leak"

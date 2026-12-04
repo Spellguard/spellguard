@@ -8,6 +8,10 @@
  * using the management server's public key.
  */
 
+import {
+  HOSTED_GUARD_POLICY_TOKEN_TTL_SECONDS,
+  HOSTED_GUARD_POLICY_TOKEN_TYPE,
+} from '@spellguard/ctls';
 import * as jose from 'jose';
 
 const ISSUER = 'spellguard';
@@ -92,4 +96,31 @@ export async function verifyAndExtractAgentPublicKey(
     agentId: claims.agentId || '',
     agentPublicKey: claims.agentPublicKey,
   };
+}
+
+/** This narrower token cannot authenticate ordinary agent requests. */
+export async function verifyHostedGuardPolicyToken(
+  token: string,
+  expected: { verifierId: string; nonce: string },
+): Promise<string | null> {
+  if (!managementPublicKey) return null;
+
+  try {
+    const { payload } = await jose.jwtVerify(token, managementPublicKey, {
+      issuer: ISSUER,
+      audience: HOSTED_GUARD_POLICY_TOKEN_TYPE,
+      algorithms: ['EdDSA'],
+      requiredClaims: ['exp'],
+      maxTokenAge: HOSTED_GUARD_POLICY_TOKEN_TTL_SECONDS,
+    });
+    return payload.type === HOSTED_GUARD_POLICY_TOKEN_TYPE &&
+      payload.verifierId === expected.verifierId &&
+      payload.nonce === expected.nonce &&
+      typeof payload.requestHash === 'string' &&
+      /^[0-9a-f]{64}$/.test(payload.requestHash)
+      ? payload.requestHash
+      : null;
+  } catch {
+    return null;
+  }
 }

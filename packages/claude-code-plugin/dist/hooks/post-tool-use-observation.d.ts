@@ -24,6 +24,8 @@ export interface PostToolUseInput {
      * commit path) keep working without modification.
      */
     toolInput?: Record<string, unknown>;
+    /** PostToolUse's tool result; a Write's previous content comes from it. */
+    toolResponse?: unknown;
     /**
      * Override the rootDir under which the edit store is opened. Defaults to
      * `~/.spellguard`. Test-injectable so unit tests can use a temp dir and

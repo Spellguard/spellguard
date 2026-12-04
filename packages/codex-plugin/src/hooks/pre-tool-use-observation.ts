@@ -47,6 +47,10 @@ import {
   type ObserveResult,
   observeGitOperation,
 } from '../lib/observation-pipeline';
+import {
+  UNREADABLE_SHELL_COMMAND_MESSAGE,
+  isShellCommandTool,
+} from '../lib/shell-tool';
 
 export interface PreToolUseInput {
   toolName: string;
@@ -73,6 +77,8 @@ export interface PreToolUseInput {
   /** Why attribution failed, when `githubCredentialState` is `unattributed`. */
   githubTargetReason?: string;
   githubTargetContext?: 'resolved' | 'execution-directory-missing';
+  /** A known shell tool whose command could not be read (#2073). */
+  shellCommandUnreadable?: boolean;
   clientSessionId: string;
   endpoint: string;
   agentSecret: string;
@@ -105,12 +111,15 @@ export type PreToolUseDecision =
 
 // Maps tool-name + args → high-level OperationType expected by the
 // observation pipeline. Wraps `detectGitOp` (lower-level git-only parsing)
-// and adds the `gh pr create` branch.
+// and adds the `gh pr create` branch. Any host's shell tool qualifies, not
+// only one named `Bash`: the adapter fills `args` only for calls carrying a
+// command line, so a tool without one classifies as no operation (#2073).
+// `apply_patch` args hold patch text and are never classified.
 export function detectGitOperation(
   toolName: string,
   args: string[],
 ): OperationType | null {
-  if (!isBashTool(toolName)) return null;
+  if (!isShellCommandTool(toolName)) return null;
   const cmd = args.join(' ');
   const op = detectGitOp(cmd);
   if (op === 'push') return 'push';
@@ -370,6 +379,12 @@ export async function runPreToolUse(
     });
   }
 
+  // A known shell tool whose command could not be read may run anything,
+  // including a push. Waving it through is the #2073 failure.
+  if (input.shellCommandUnreadable) {
+    return { decision: 'block', message: UNREADABLE_SHELL_COMMAND_MESSAGE };
+  }
+
   const op = detectGitOperation(input.toolName, input.toolArgs);
   // A command the tokenizer could not read AT ALL, whose raw text mentions a
   // git mutation, is not "no git op here" — it is "I do not know what this
@@ -379,7 +394,7 @@ export async function runPreToolUse(
   // trailing `# it's done` comment was enough.
   const unreadable =
     op === null &&
-    isBashTool(input.toolName) &&
+    isShellCommandTool(input.toolName) &&
     detectGitOp(input.toolArgs.join(' ')) === 'unparseable';
   if (unreadable) return credentialDecision(input) ?? { decision: 'skip' };
   if (!op) return { decision: 'skip' };
@@ -388,7 +403,7 @@ export async function runPreToolUse(
     return {
       decision: 'block',
       message:
-        'Codex did not supply the command execution directory. The session directory is not a reliable GitHub target. Retry with git -C /absolute/worktree push ... or gh pr create --repo OWNER/REPO. Keep the intended repository unchanged. Credential checks still apply; do not repair credentials based on this message.',
+        'Codex did not supply the command execution directory, or (in PowerShell) the command changes location or git environment in a way Spellguard does not follow. The session directory is not a reliable GitHub target. Run the push as its own command and name its target: git -C /absolute/worktree push ... or gh pr create --repo OWNER/REPO. Keep the intended repository unchanged. Credential checks still apply; do not repair credentials based on this message.',
     };
   }
 

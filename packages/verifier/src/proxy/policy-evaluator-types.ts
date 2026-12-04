@@ -5,7 +5,11 @@
  * ResolvedPolicyBinding shape for use within the Verifier package.
  */
 
-import type { PolicyType as AmpPolicyType, Obligation } from '@spellguard/amp';
+import type {
+  PolicyType as AmpPolicyType,
+  BindingScope,
+  Obligation,
+} from '@spellguard/amp';
 import type { AgentOutput } from '../session/agent-output';
 import type { DecisionModelClient } from '../session/decision-model';
 import type { SessionHandle } from '../session/session-store';
@@ -49,7 +53,13 @@ export interface ResolvedPolicyBinding {
   externalMtlsCert?: string;
   sourceLevel?: 'org' | 'group' | 'agent';
   sourceName?: string;
-  scope?: 'all' | 'messages' | 'tools' | 'llm';
+  /**
+   * `BINDING_SCOPES` in `@spellguard/amp`. `'network'` is a sandbox agent's
+   * non-model traffic: from the outbound list it governs the `'egress'` leg,
+   * from the inbound list the `'ingress'` leg (`filterByScope`). The value
+   * arrives as JSON; one this build does not know governs no leg.
+   */
+  scope?: BindingScope;
 }
 
 /**
@@ -117,6 +127,15 @@ export interface ResolvedPolicyConfig {
    * management: the Verifier uses DOCUMENT_LIMIT_DEFAULTS.
    */
   documentLimits?: { maxBytes: number; maxPages: number };
+  /**
+   * The canonical framework slugs the control plane records for this agent
+   * (a box may run more than one). It chooses the rule for the agent's model
+   * traffic (`model-traffic-selection.ts`). Only a value the control plane
+   * decided belongs here, never one the agent or its client reported.
+   * Absent from the current management, which makes every agent's type
+   * unknown and so gives every agent the stricter rule.
+   */
+  agentFrameworks?: string[];
 }
 
 // ─── Pluggable Engine Types ────────────────────────────────────────
@@ -185,6 +204,8 @@ export interface PolicyEvalContext {
    * policy that constrains parameters reads them here, never out of `content`.
    */
   toolParams?: Record<string, unknown>;
+  /** Require an actual decision from any configured external checker. */
+  requireExternalDecision?: boolean;
   recentMessages?: BufferedMessage[];
   /** Normalized identity claims from platform attestation */
   identity?: NormalizedIdentityClaims[];

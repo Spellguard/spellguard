@@ -167,6 +167,23 @@ export {
   verifyVerdict,
 } from './verdict/verdict-signature';
 
+export {
+  HOSTED_GUARD_POLICY_MAX_REQUEST_BYTES,
+  HOSTED_GUARD_POLICY_MAX_RESPONSE_BYTES,
+  HOSTED_GUARD_POLICY_PATH,
+  HOSTED_GUARD_POLICY_TOKEN_TTL_SECONDS,
+  HOSTED_GUARD_POLICY_TOKEN_TYPE,
+  type HostedGuardPolicyCheck,
+  type HostedGuardPolicyRequest,
+  type HostedGuardPolicyVerdict,
+  type HostedGuardTextResult,
+  hostedGuardPayloadWithinLimit,
+  isHostedGuardPolicyRequest,
+  isHostedGuardPolicyVerdict,
+  isHostedGuardRule,
+  readHostedGuardPolicyBody,
+} from './verdict/hosted-guard';
+
 // ═══════════════════════════════════════════════════════════════════
 // Signed Verifier → management requests (#1344)
 // ═══════════════════════════════════════════════════════════════════

@@ -17,16 +17,36 @@
  * always enforces, and an unmanaged one (no `MANAGEMENT_URL`) evaluates local
  * policies without identity, matching every other leg.
  *
- * Only the `'llm'` scope is accepted today, and only bindings scoped exactly
- * `'llm'` apply (`filterByScope`'s `explicitOnly`). Unscoped and `'all'`
- * bindings do not, unlike on the LLM gateway (internal design notes
- * §5.5). The default catalog is built for chat traffic, and its unscoped
- * policies block almost all of a coding agent's model traffic: every JSON
- * tool call, URLs read out of code, git author emails (#1438, #1480, #1489).
- * An admin opts this leg in by binding policies with scope LLM only. Every
- * verdict says how many policies it applied (`appliedPolicies`), so a caller
- * can tell "allowed" from "nothing to check against". Block bindings fail
- * closed, as on the gateway.
+ * Three scopes are accepted (`CONTENT_SCOPES`, the same list as the runtime
+ * inspection contract's; a test keeps them equal): `'llm'` for model
+ * traffic, and the sandbox egress legs `'egress'` (any other outbound request
+ * body, always `outbound`) and `'ingress'` (the response to it, always
+ * `inbound`; another pairing is refused). On this route only bindings
+ * scoped for the leg apply (`llm`, or `network` for the two egress legs;
+ * `filterByScope`'s `explicitOnly`). Unscoped and
+ * `'all'` bindings do not, unlike on the LLM gateway
+ * (internal design notes). The default catalog is built for chat
+ * traffic, and its unscoped policies block almost all of a coding agent's
+ * model traffic: every JSON tool call, URLs read out of code, git author
+ * emails (#1438, #1480, #1489). An admin opts a leg in by binding policies
+ * with that scope only. With no such binding the leg is allowed and counted:
+ * every verdict says how many policies it applied (`appliedPolicies`), so a
+ * caller can tell "allowed" from "nothing to check against", and the audit
+ * row records the same count. Block bindings fail closed, as on the gateway.
+ *
+ * The evaluation itself (`evaluateContent`) is the decision core the egress
+ * inspection route shares. Each front door selects the bindings in
+ * `model-traffic-selection.ts`: this route with `selectEvaluateRouteBindings`
+ * (only bindings that name the scope, as it always has), the inspection route
+ * with `selectInspectionBindings`, whose `'llm'` legs get the gateway's
+ * per-agent rule, so an agent's model traffic is checked the same way
+ * through the egress as through the gateway.
+ *
+ * An `'egress'` or `'ingress'` row written here records what the caller
+ * claims (`legSource: 'caller_claim'`): the destination and body are the
+ * caller's word, not an inspection of the box's traffic. A leg allowed with
+ * no policy applied is logged (`uninspected_leg`) and its row says
+ * `inspected: false`, so it is never read as a checked leg.
  */
 
 import type { Context } from 'hono';
@@ -35,6 +55,7 @@ import { getAgentPolicies } from '../management/policy-cache';
 import { reportBilateralEvent } from '../management/reporter';
 import { CORRELATION_ID_ERROR, isValidCorrelationId } from '../session/keys';
 import { createConcurrencyGate } from '../slim/concurrency-gate';
+import { checkAgentSecret } from './caller-identity';
 import {
   handleQuarantine,
   mapResponseLevel,
@@ -42,8 +63,12 @@ import {
   shouldQuarantineFromChecks,
 } from './effect-handlers';
 import type { ResponseLevel } from './effect-handlers';
-import { checkAgentSecret, makeCommitment } from './llm-gateway';
-import { evaluatePolicies, filterByScope } from './policy-evaluator';
+import { makeCommitment } from './leg-commitment';
+import {
+  type ContentScope,
+  selectEvaluateRouteBindings,
+} from './model-traffic-selection';
+import { evaluatePolicies } from './policy-evaluator';
 import type { PolicyCheckResult } from './policy-evaluator';
 import type {
   ContentPart,
@@ -61,8 +86,39 @@ export const CONTENT_EVALUATE_EVENT_TYPE = 'content-evaluate';
  */
 export const MAX_CONTENT_CHARS = 16 * 1024 * 1024;
 
-const SCOPES = ['llm'] as const;
-type Scope = (typeof SCOPES)[number];
+/** The scopes this route accepts. */
+export const CONTENT_SCOPES = [
+  'llm',
+  'egress',
+  'ingress',
+] as const satisfies readonly ContentScope[];
+export type { ContentScope } from './model-traffic-selection';
+type Scope = ContentScope;
+
+/**
+ * The one direction each egress leg has: a request body leaves the box
+ * (`outbound`), a response body comes back (`inbound`), as the runtime
+ * inspection contract derives them. `'llm'` takes both.
+ */
+const EGRESS_LEG_DIRECTION: Partial<
+  Record<ContentScope, 'inbound' | 'outbound'>
+> = { egress: 'outbound', ingress: 'inbound' };
+
+/** Why a scope and direction do not go together, or null when they do. */
+function legDirectionProblem(scope: Scope, direction: unknown): string | null {
+  const required = EGRESS_LEG_DIRECTION[scope];
+  return required && direction !== required
+    ? `scope "${scope}" is evaluated with direction "${required}"`
+    : null;
+}
+
+/**
+ * Where an egress-leg row's destination and body come from. On this route
+ * they are the caller's claim; the inspection route, which reads the box's
+ * traffic itself, records its own value, so a box holding its agent secret
+ * cannot write a row that reads as an inspected egress leg.
+ */
+export const CALLER_CLAIM_LEG_SOURCE = 'caller_claim';
 
 export interface ContentEvaluateRequest {
   direction: 'inbound' | 'outbound';
@@ -111,8 +167,8 @@ export interface ContentEvaluateResponse {
   policyVersion?: string;
   /**
    * How many of the agent's policies this evaluation applied: its bindings
-   * scoped `'llm'` for this direction. Zero means the content was checked
-   * against nothing, so an `allow` is not a judgement.
+   * for this scope and direction. Zero means the content was checked against
+   * nothing, so an `allow` is not a judgement.
    */
   appliedPolicies: number;
 }
@@ -129,9 +185,11 @@ export function validateRequest(body: unknown): string | null {
   if (b.direction !== 'inbound' && b.direction !== 'outbound') {
     return 'direction must be "inbound" or "outbound"';
   }
-  if (!SCOPES.includes(b.scope as Scope)) {
-    return `scope must be one of: ${SCOPES.join(', ')}`;
+  if (!CONTENT_SCOPES.includes(b.scope as Scope)) {
+    return `scope must be one of: ${CONTENT_SCOPES.join(', ')}`;
   }
+  const pairing = legDirectionProblem(b.scope as Scope, b.direction);
+  if (pairing) return pairing;
   const d = b.destination as Record<string, unknown> | undefined;
   if (typeof d !== 'object' || d === null || typeof d.host !== 'string') {
     return 'destination.host is required';
@@ -395,7 +453,7 @@ async function authenticate(
   c: Context,
   agentId: string,
 ): Promise<Response | null> {
-  const rejection = await checkAgentSecret(
+  const { rejection } = await checkAgentSecret(
     c,
     agentId,
     process.env.MANAGEMENT_URL ? 'enforce' : 'off',
@@ -408,18 +466,22 @@ async function authenticate(
   );
 }
 
-/** Evaluate the content against the agent's `'llm'`-scoped bindings. */
-async function evaluateRequest(
+/**
+ * Evaluate one leg's content against `bindings`, which the front door chose
+ * for the leg in `model-traffic-selection.ts`. The decision core shared by
+ * `/v1/content/evaluate` and the egress inspection route. It writes no audit
+ * row and applies no quarantine; its caller does both.
+ */
+export async function evaluateContent(
   agentId: string,
   cfg: Awaited<ReturnType<typeof getAgentPolicies>>,
-  req: ContentEvaluateRequest,
+  req: Pick<
+    ContentEvaluateRequest,
+    'direction' | 'content' | 'context' | 'attribute'
+  >,
+  bindings: ResolvedPolicyBinding[],
 ): Promise<{ checks: PolicyCheckResult[]; verdict: ContentEvaluateResponse }> {
   if (!cfg) return { checks: [], verdict: buildVerdict([], 0) };
-  const bindings = filterByScope(
-    req.direction === 'outbound' ? cfg.outbound : cfg.inbound,
-    'llm',
-    { explicitOnly: true },
-  );
   const options: EvaluateOptions = {
     agentId,
     direction: req.direction,
@@ -439,6 +501,56 @@ async function evaluateRequest(
     );
   }
   return { checks, verdict };
+}
+
+/**
+ * Say so when an egress leg was allowed with no policy applied: nothing
+ * checked it. One line per leg, counts and identifiers only, never the
+ * destination or the content.
+ */
+function noteUninspectedLeg(
+  agentId: string,
+  req: ContentEvaluateRequest,
+  verdict: ContentEvaluateResponse,
+  contentChars: number,
+): void {
+  if (verdict.appliedPolicies > 0 || verdict.result === 'block') return;
+  console.info(
+    `[content-evaluate] uninspected_leg scope=${req.scope} direction=${req.direction} agent=${agentId} parts=${req.content.length} chars=${contentChars}`,
+  );
+}
+
+/**
+ * The audit row's metadata. An egress-leg row also says whether any policy
+ * checked it (`inspected`) and that its destination and body are the
+ * caller's claim (`legSource`); `'llm'` rows are as they were.
+ */
+function auditMetadata(
+  req: ContentEvaluateRequest,
+  verdict: ContentEvaluateResponse,
+  contentChars: number,
+): Record<string, unknown> {
+  return {
+    scope: req.scope,
+    destination: {
+      host: req.destination.host,
+      method: req.destination.method,
+      path: req.destination.path,
+    },
+    contentParts: req.content.length,
+    contentChars,
+    appliedPolicies: verdict.appliedPolicies,
+    ...(req.scope !== 'llm'
+      ? {
+          inspected: verdict.appliedPolicies > 0,
+          legSource: CALLER_CLAIM_LEG_SOURCE,
+        }
+      : {}),
+    ...(verdict.blockedParts
+      ? { blockedParts: verdict.blockedParts.length }
+      : {}),
+    ...(req.context ? { caller: req.context } : {}),
+  };
 }
 
 export async function handleContentEvaluate(c: Context): Promise<Response> {
@@ -495,9 +607,17 @@ export async function handleContentEvaluate(c: Context): Promise<Response> {
     );
   }
 
-  const { checks, verdict } = await evaluateRequest(agentId, cfg, req);
+  const { checks, verdict } = await evaluateContent(
+    agentId,
+    cfg,
+    req,
+    cfg ? selectEvaluateRouteBindings(cfg, req.scope, req.direction) : [],
+  );
   if (req.final === false && verdict.result !== 'block') {
     return c.json(verdict);
+  }
+  if (req.scope !== 'llm') {
+    noteUninspectedLeg(agentId, req, verdict, content.length);
   }
 
   reportBilateralEvent(
@@ -507,21 +627,7 @@ export async function handleContentEvaluate(c: Context): Promise<Response> {
     req.direction,
     agentId,
     CONTENT_EVALUATE_EVENT_TYPE,
-    {
-      scope: req.scope,
-      destination: {
-        host: req.destination.host,
-        method: req.destination.method,
-        path: req.destination.path,
-      },
-      contentParts: req.content.length,
-      contentChars: content.length,
-      appliedPolicies: verdict.appliedPolicies,
-      ...(verdict.blockedParts
-        ? { blockedParts: verdict.blockedParts.length }
-        : {}),
-      ...(req.context ? { caller: req.context } : {}),
-    },
+    auditMetadata(req, verdict, content.length),
   );
   if (shouldQuarantineFromChecks(checks)) {
     await handleQuarantine(
