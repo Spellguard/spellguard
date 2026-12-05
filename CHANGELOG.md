@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 once it reaches `1.0.0`. Pre-`1.0.0` releases may contain breaking changes
 in any minor version bump — see the release notes for details.
 
+## [0.4.1] - 2026-12-04
+
+A security release for the Claude Code and Codex plugins. No other package
+changed, so the SDK packages on npm stay at the versions 0.4.0 shipped.
+
+### Security
+
+- **`@spellguard/claude-code-plugin`, `@spellguard/codex-plugin`**: the push
+  gate decides in bounded time. It runs in a hook with a 5-second timeout, and
+  a host runs the command when the hook times out, so a command the gate was
+  slow on carried its pushes past it. Two kinds of command were slow:
+  - Repeated pushes. The gate ran its git lookups again for every push, so
+    `git push; ` 200 times, a 2,000-character command, started 1,200 git
+    processes and took 8.5 seconds. Each lookup now runs once per command and
+    directory. A command that pushes to more repositories than the gate checks
+    in one command is blocked, with a message that says to run each push as
+    its own command.
+  - Long chains of `cd` or `git -C`. The gate resolved the whole directory
+    again at every step: 128 KB of `git -C a` took 7 seconds. Past a fixed
+    amount of directory work, a push that depends on the directory is blocked.
+
+  The gate also no longer reads a shell command longer than 131,072
+  characters (128 KiB). It blocks the command with a message that says so.
+  Linux limits a single argument to 128 KiB, so a host that passes the
+  command to `bash -c` there cannot run a longer one anyway. Claude Code
+  plugin 0.6.33, Codex plugin 0.5.30.
+
 ## [0.4.0] - 2026-12-04
 
 This release makes the SDK installable from npm: **`@spellguard/client`**,

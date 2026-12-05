@@ -32,8 +32,11 @@ export interface PreToolUseInput {
      * mutation without saying where it runs or naming its target.
      */
     githubTargetContext?: 'resolved' | 'execution-directory-missing';
-    /** A known shell tool whose command could not be read (#2073). */
-    shellCommandUnreadable?: boolean;
+    /**
+     * Why a known shell tool's command could not be read, worded for the block
+     * (#2073, #2185); absent when it could.
+     */
+    unreadableShellCommand?: string;
     clientSessionId: string;
     endpoint: string;
     agentSecret: string;

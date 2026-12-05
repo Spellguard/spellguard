@@ -75,7 +75,7 @@ export SPELLGUARD_BASE_URL=https://your-spellguard-console.example.com
 | Hook | What it does |
 |---|---|
 | `SessionStart` | Validates your credential, injects the git credential helper (via `CLAUDE_ENV_FILE`) so in-scope `github.com` pushes use the Spellguard-issued scoped token, and spawns the background credential daemon. |
-| `PreToolUse` (Bash) | On `git push` / branch-create / `gh pr create`: checks the credential isn't revoked, then emits a scope-filtered observation. |
+| `PreToolUse` (Bash) | On `git push` / branch-create / `gh pr create`: checks the credential isn't revoked, then emits a scope-filtered observation. Blocks a push it cannot attribute to a repository in bounded time, and any shell command longer than 128 KiB, which it does not read. |
 | `PostToolUse` | On `git commit`: records the commit and emits a commit observation. |
 
 Your activity shows up in the dashboard's **Activity** view, attributed to you.

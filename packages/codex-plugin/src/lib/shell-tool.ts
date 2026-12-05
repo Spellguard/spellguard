@@ -46,6 +46,17 @@ const SHELL_TOOL_NAME_SET: ReadonlySet<string> = new Set(SHELL_TOOL_NAMES);
 export const UNREADABLE_SHELL_COMMAND_MESSAGE =
   'Spellguard could not read the command this shell tool runs, so it cannot check the GitHub credential for it, and the call is blocked. The host sent the shell call in a shape Spellguard does not recognise. This is NOT a credential failure: nothing needs repairing or re-authorizing.';
 
+/**
+ * The longest shell command the gate reads, in characters. Every check it runs
+ * is linear in the command, but its hook runs under a 5-second timeout after
+ * which the host runs the command unchecked, on machines several times slower
+ * than a laptop (#2185). Linux caps one argument at 128 KiB, so a host that
+ * hands the command to `bash -c` there cannot run a longer one anyway.
+ */
+export const MAX_SHELL_COMMAND_LENGTH = 128 * 1024;
+
+export const OVERLONG_SHELL_COMMAND_MESSAGE = `This shell command is longer than the ${MAX_SHELL_COMMAND_LENGTH.toLocaleString('en-US')} characters Spellguard reads, so it cannot check the GitHub credential for it, and the call is blocked. Write long content to a file with the file-editing tool, or split the command into shorter ones. This is NOT a credential failure: nothing needs repairing or re-authorizing.`;
+
 /** Tools whose `tool_input.command` is not a shell command line. */
 const NON_SHELL_COMMAND_TOOLS: ReadonlySet<string> = new Set(['apply_patch']);
 
@@ -102,10 +113,12 @@ export type ShellCommandRead =
   /** Not a shell call: the tool carries no command line. */
   | { kind: 'none' }
   /**
-   * A known shell tool whose payload carries no command line Spellguard can
-   * read. The gate cannot tell what it runs, so it must not wave it through.
+   * A known shell tool whose command Spellguard cannot read: the payload
+   * carries none it recognises, or one longer than `MAX_SHELL_COMMAND_LENGTH`.
+   * The gate cannot tell what it runs, so it must not wave it through;
+   * `message` says why, for the block.
    */
-  | { kind: 'unreadable' };
+  | { kind: 'unreadable'; message: string };
 
 /**
  * Read the shell command line a hook call carries. An argv array is quoted
@@ -126,12 +139,16 @@ export function readShellCommand(
   }
   if (commands.size === 1) {
     const [command] = commands;
-    return { kind: 'command', command };
+    return command.length > MAX_SHELL_COMMAND_LENGTH
+      ? { kind: 'unreadable', message: OVERLONG_SHELL_COMMAND_MESSAGE }
+      : { kind: 'command', command };
   }
-  if (commands.size > 1) return { kind: 'unreadable' };
-  return SHELL_TOOL_NAME_SET.has(toolName)
-    ? { kind: 'unreadable' }
-    : { kind: 'none' };
+  const unreadable = {
+    kind: 'unreadable',
+    message: UNREADABLE_SHELL_COMMAND_MESSAGE,
+  } as const;
+  if (commands.size > 1) return unreadable;
+  return SHELL_TOOL_NAME_SET.has(toolName) ? unreadable : { kind: 'none' };
 }
 
 /** Where a hook call says its command runs. */

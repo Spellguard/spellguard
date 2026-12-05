@@ -239,9 +239,36 @@ function pushTargetHiddenReason(
     : null;
 }
 
+/**
+ * Characters of path one command's scan may resolve while it follows `cd` and
+ * `git -C`. Each step resolves the whole directory again, so a chain of them
+ * (`cd a; cd a; …`, `git -C a -C a …`) cost time quadratic in the command, and
+ * the gate's hook runs under a timeout after which the host runs the command
+ * unchecked: 64 KB of `-C a` took 2.1 s (#2185). Past the budget the directory
+ * is unknown, so a push that depends on it is unattributed and blocked. A real
+ * command spends a few thousand.
+ */
+const DIRECTORY_WORK_BUDGET = 1_000_000;
+
+/** What is left of one scan's `DIRECTORY_WORK_BUDGET`. */
+interface DirectoryWork {
+  left: number;
+}
+
+/** `resolvePath(base, relative)`, or null once the scan's budget is spent. */
+function resolveDirectory(
+  work: DirectoryWork,
+  base: string,
+  relative: string,
+): string | null {
+  work.left -= base.length + relative.length;
+  return work.left < 0 ? null : resolvePath(base, relative);
+}
+
 function applyChdirs(
   chdirs: string[],
   cwd: string | null,
+  work: DirectoryWork,
 ): { cwd: string | null; absolute: boolean } {
   let effective = cwd;
   let absolute = false;
@@ -253,7 +280,8 @@ function applyChdirs(
     } else if (effective === null) {
       return { cwd: null, absolute };
     } else {
-      effective = resolvePath(effective, dir);
+      effective = resolveDirectory(work, effective, dir);
+      if (effective === null) return { cwd: null, absolute };
     }
   }
   return { cwd: effective, absolute };
@@ -263,10 +291,11 @@ function gitPushTarget(
   words: string[],
   cwd: string | null,
   cwdFromCommand: boolean,
+  work: DirectoryWork,
 ): MutationTarget | null {
   const git = parseGitCommand(words);
   if (git?.subcommand !== 'push') return null;
-  const moved = applyChdirs(git.chdirs, cwd);
+  const moved = applyChdirs(git.chdirs, cwd, work);
   if (git.redirected) {
     return {
       cwd: moved.cwd,
@@ -354,7 +383,8 @@ const DIRECTORY_COMMANDS: ReadonlySet<string> = new Set([
 function applyDirectoryChange(
   words: string[],
   cwd: string | null,
-  cdpath = false,
+  cdpath: boolean,
+  work: DirectoryWork,
 ): { cwd: string | null; absolute: boolean } | null {
   // Only a `cd` this shell runs moves it: behind `env`, `sudo` or `timeout`
   // it is a program in a child process, and moves nothing.
@@ -388,44 +418,83 @@ function applyDirectoryChange(
   // entries; only `./name` and `../name` stay relative.
   const searched = cdpath && !/^\.\.?(?:\/|$)/.test(operand);
   if (cwd === null || searched) return { cwd: null, absolute: false };
-  return { cwd: resolvePath(cwd, operand), absolute: false };
+  return { cwd: resolveDirectory(work, cwd, operand), absolute: false };
 }
 
-function run(exec: GitExec, cwd: string, command: string): string | undefined {
-  try {
-    return exec(command, { cwd, encoding: 'utf8' }).trim() || undefined;
-  } catch {
+/**
+ * The git processes one command's attribution may start. Each is a git process
+ * (milliseconds apiece, more on a slow box), and the gate's hook waits on them
+ * under a timeout after which the host runs the command unchecked:
+ * `git push; ` 200 times, a 2,000-character command, started 1,200 of them and
+ * took 8.5 s (#2185). So each lookup runs once per command and directory, and
+ * past this many a lookup answers nothing, which leaves its target
+ * unattributed and the push blocked. One directory's default remote takes at
+ * most six, so this covers four directories.
+ */
+const MAX_GIT_LOOKUPS = 24;
+
+/** The git lookups of one command's attribution. */
+interface GitLookups {
+  exec: GitExec;
+  /** Answers so far, by directory and command. */
+  answers: Map<string, string | undefined>;
+  /** Set once a lookup was refused for want of budget. */
+  refused: boolean;
+}
+
+function gitLookups(exec: GitExec): GitLookups {
+  return { exec, answers: new Map(), refused: false };
+}
+
+function run(
+  git: GitLookups,
+  cwd: string,
+  command: string,
+): string | undefined {
+  // A path never holds a NUL, so the key is unambiguous.
+  const key = `${cwd}\0${command}`;
+  if (git.answers.has(key)) return git.answers.get(key);
+  if (git.answers.size >= MAX_GIT_LOOKUPS) {
+    git.refused = true;
     return undefined;
   }
+  let answer: string | undefined;
+  try {
+    answer = git.exec(command, { cwd, encoding: 'utf8' }).trim() || undefined;
+  } catch {
+    answer = undefined;
+  }
+  git.answers.set(key, answer);
+  return answer;
 }
 
 function namedRemoteUrl(
-  exec: GitExec,
+  git: GitLookups,
   cwd: string,
   name: string,
 ): string | undefined {
   if (!/^[A-Za-z0-9._-]+$/.test(name)) return undefined;
-  return run(exec, cwd, `git remote get-url --push ${name}`);
+  return run(git, cwd, `git remote get-url --push ${name}`);
 }
 
-function defaultRemoteName(exec: GitExec, cwd: string): string | undefined {
-  const branch = run(exec, cwd, 'git symbolic-ref --quiet --short HEAD');
+function defaultRemoteName(git: GitLookups, cwd: string): string | undefined {
+  const branch = run(git, cwd, 'git symbolic-ref --quiet --short HEAD');
   if (branch && /^[A-Za-z0-9._/-]+$/.test(branch)) {
     const pushRemote = run(
-      exec,
+      git,
       cwd,
       `git config --get branch.${branch}.pushRemote`,
     );
     if (pushRemote) return pushRemote;
   }
-  const pushDefault = run(exec, cwd, 'git config --get remote.pushDefault');
+  const pushDefault = run(git, cwd, 'git config --get remote.pushDefault');
   if (pushDefault) return pushDefault;
   if (branch && /^[A-Za-z0-9._/-]+$/.test(branch)) {
-    const remote = run(exec, cwd, `git config --get branch.${branch}.remote`);
+    const remote = run(git, cwd, `git config --get branch.${branch}.remote`);
     if (remote && remote !== '.') return remote;
   }
   const remotes =
-    run(exec, cwd, 'git remote')?.split(/\s+/).filter(Boolean) ?? [];
+    run(git, cwd, 'git remote')?.split(/\s+/).filter(Boolean) ?? [];
   if (remotes.length === 1) return remotes[0];
   return remotes.includes('origin') ? 'origin' : undefined;
 }
@@ -435,7 +504,7 @@ function defaultRemoteName(exec: GitExec, cwd: string): string | undefined {
  * to gh: git reads it as a remote name or a path, which is left unresolved.
  */
 function repositoryToUrl(
-  exec: GitExec,
+  git: GitLookups,
   cwd: string | null,
   target: { repository: string; explicitGhRepository?: boolean },
 ): string | undefined {
@@ -446,12 +515,12 @@ function repositoryToUrl(
       ? `https://github.com/${repository}`
       : undefined;
   }
-  return cwd === null ? undefined : namedRemoteUrl(exec, cwd, repository);
+  return cwd === null ? undefined : namedRemoteUrl(git, cwd, repository);
 }
 
-function remoteUrlForCwd(exec: GitExec, cwd: string): string | undefined {
-  const remote = defaultRemoteName(exec, cwd);
-  return remote ? namedRemoteUrl(exec, cwd, remote) : undefined;
+function remoteUrlForCwd(git: GitLookups, cwd: string): string | undefined {
+  const remote = defaultRemoteName(git, cwd);
+  return remote ? namedRemoteUrl(git, cwd, remote) : undefined;
 }
 
 interface ScannedCommand {
@@ -497,6 +566,8 @@ interface ScanState {
   cdpath: boolean;
   /** The command defines a function, whose body runs wherever it is called. */
   definesFunction: boolean;
+  /** What is left of the scan's `DIRECTORY_WORK_BUDGET`. */
+  directoryWork: DirectoryWork;
 }
 
 /**
@@ -530,7 +601,12 @@ function segmentTarget(
   words: string[],
   state: ScanState,
 ): MutationTarget | null {
-  const push = gitPushTarget(words, state.cwd, state.cwdFromCommand);
+  const push = gitPushTarget(
+    words,
+    state.cwd,
+    state.cwdFromCommand,
+    state.directoryWork,
+  );
   const target =
     push ?? ghMutationTarget(words, state.cwd, state.cwdFromCommand);
   if (!target || target.unattributed) return target;
@@ -783,11 +859,16 @@ function scanSegment(segment: ShellSegment, state: ScanState): void {
   state.configChanged = gitConfigWriteReason(words) ?? state.configChanged;
   const git = parseGitCommand(words);
   if (git) {
-    const moved = applyChdirs(git.chdirs, state.cwd);
+    const moved = applyChdirs(git.chdirs, state.cwd, state.directoryWork);
     if (moved.cwd !== null) state.fallbackCwd = moved.cwd;
   }
   if (segment.nested) scanNested(segment, state);
-  const directory = applyDirectoryChange(words, state.cwd, state.cdpath);
+  const directory = applyDirectoryChange(
+    words,
+    state.cwd,
+    state.cdpath,
+    state.directoryWork,
+  );
   if (directory) applyDirectory(segment, directory, state);
   if (directory && state.loops.length > 0) leaveLoopDirectory(state);
 }
@@ -834,6 +915,10 @@ function scanNested(segment: ShellSegment, state: ScanState): void {
 const UNMATCHED_MUTATION =
   'Spellguard found a push or pull request in the command but could not tell which repository it writes to';
 
+/** Why a command whose targets need more than `MAX_GIT_LOOKUPS` is unattributed. */
+const TOO_MANY_LOOKUPS =
+  'it pushes to more repositories than Spellguard checks in one command';
+
 /** Why a command the parser cannot read is unattributed. */
 const UNREADABLE_REASONS = {
   syntax:
@@ -869,6 +954,7 @@ function scanCommand(command: string, sessionCwd: string): ScannedCommand {
     loops: [],
     cdpath: assigned.has('CDPATH') || Boolean(process.env.CDPATH),
     definesFunction: functions,
+    directoryWork: { left: DIRECTORY_WORK_BUDGET },
   };
   scanSegments(segments, state);
   return {
@@ -895,7 +981,7 @@ function noTargetAttribution(
   }
   return {
     targets: { state: 'no-mutation' },
-    remoteUrl: remoteUrlForCwd(exec, fallbackCwd),
+    remoteUrl: remoteUrlForCwd(gitLookups(exec), fallbackCwd),
   };
 }
 
@@ -932,7 +1018,9 @@ export function attributeCommandGithubTargets(
     return noTargetAttribution(args, exec, scanned.fallbackCwd);
   }
 
+  const git = gitLookups(exec);
   const remoteUrls: string[] = [];
+  const seen = new Set<string>();
   for (const target of scanned.targets) {
     if (target.unattributed) {
       return {
@@ -940,25 +1028,29 @@ export function attributeCommandGithubTargets(
       };
     }
     const url = target.repository
-      ? repositoryToUrl(exec, target.cwd, {
+      ? repositoryToUrl(git, target.cwd, {
           repository: target.repository,
           explicitGhRepository: target.explicitGhRepository,
         })
       : target.cwd === null
         ? undefined
-        : remoteUrlForCwd(exec, target.cwd);
+        : remoteUrlForCwd(git, target.cwd);
     if (!url) {
       return {
         targets: {
           state: 'unattributed',
-          reason:
-            target.cwd === null
+          reason: git.refused
+            ? TOO_MANY_LOOKUPS
+            : target.cwd === null
               ? 'the directory the GitHub command runs in could not be determined from the command text'
               : `no push remote could be resolved for ${target.repository ? `"${target.repository}" in ` : ''}${target.cwd}`,
         },
       };
     }
-    if (!remoteUrls.includes(url)) remoteUrls.push(url);
+    if (!seen.has(url)) {
+      seen.add(url);
+      remoteUrls.push(url);
+    }
   }
   return {
     targets: { state: 'resolved', remoteUrls },

@@ -9527,6 +9527,8 @@ var SHELL_TOOL_NAMES = [
 ];
 var SHELL_TOOL_NAME_SET = new Set(SHELL_TOOL_NAMES);
 var UNREADABLE_SHELL_COMMAND_MESSAGE = "Spellguard could not read the command this shell tool runs, so it cannot check the GitHub credential for it, and the call is blocked. The host sent the shell call in a shape Spellguard does not recognise. This is NOT a credential failure: nothing needs repairing or re-authorizing.";
+var MAX_SHELL_COMMAND_LENGTH = 128 * 1024;
+var OVERLONG_SHELL_COMMAND_MESSAGE = `This shell command is longer than the ${MAX_SHELL_COMMAND_LENGTH.toLocaleString("en-US")} characters Spellguard reads, so it cannot check the GitHub credential for it, and the call is blocked. Write long content to a file with the file-editing tool, or split the command into shorter ones. This is NOT a credential failure: nothing needs repairing or re-authorizing.`;
 var NON_SHELL_COMMAND_TOOLS = /* @__PURE__ */ new Set(["apply_patch"]);
 var COMMAND_FIELDS = ["command", "cmd", "CommandLine", "command_line"];
 var EXECUTION_DIRECTORY_FIELDS = [
@@ -9555,10 +9557,14 @@ function readShellCommand(toolName, toolInput) {
   }
   if (commands.size === 1) {
     const [command] = commands;
-    return { kind: "command", command };
+    return command.length > MAX_SHELL_COMMAND_LENGTH ? { kind: "unreadable", message: OVERLONG_SHELL_COMMAND_MESSAGE } : { kind: "command", command };
   }
-  if (commands.size > 1) return { kind: "unreadable" };
-  return SHELL_TOOL_NAME_SET.has(toolName) ? { kind: "unreadable" } : { kind: "none" };
+  const unreadable = {
+    kind: "unreadable",
+    message: UNREADABLE_SHELL_COMMAND_MESSAGE
+  };
+  if (commands.size > 1) return unreadable;
+  return SHELL_TOOL_NAME_SET.has(toolName) ? unreadable : { kind: "none" };
 }
 function shellExecutionDirectoryOf(toolInput) {
   const named = /* @__PURE__ */ new Set();
@@ -9713,8 +9719,8 @@ async function runPreToolUse(input) {
       nowMs: Date.now()
     });
   }
-  if (input.shellCommandUnreadable) {
-    return { decision: "block", message: UNREADABLE_SHELL_COMMAND_MESSAGE };
+  if (input.unreadableShellCommand) {
+    return { decision: "block", message: input.unreadableShellCommand };
   }
   const op = detectGitOperation(input.toolName, input.toolArgs);
   const unreadable = op === null && isShellCommandTool(input.toolName) && detectGitOp(input.toolArgs.join(" ")) === "unparseable";
@@ -10761,7 +10767,12 @@ function pushTargetHiddenReason(words, args) {
   const fromInput = mode === "append" ? positional === void 0 : placeholder !== null && [positional, repoOption].some((word) => word?.includes(placeholder));
   return fromInput || mode === "replace" && positional === void 0 ? "xargs adds words read from its input to the push, so the repository it writes to is not in the command text" : null;
 }
-function applyChdirs(chdirs, cwd) {
+var DIRECTORY_WORK_BUDGET = 1e6;
+function resolveDirectory(work, base, relative) {
+  work.left -= base.length + relative.length;
+  return work.left < 0 ? null : resolvePath(base, relative);
+}
+function applyChdirs(chdirs, cwd, work) {
   let effective = cwd;
   let absolute = false;
   for (const dir of chdirs) {
@@ -10772,15 +10783,16 @@ function applyChdirs(chdirs, cwd) {
     } else if (effective === null) {
       return { cwd: null, absolute };
     } else {
-      effective = resolvePath(effective, dir);
+      effective = resolveDirectory(work, effective, dir);
+      if (effective === null) return { cwd: null, absolute };
     }
   }
   return { cwd: effective, absolute };
 }
-function gitPushTarget(words, cwd, cwdFromCommand) {
+function gitPushTarget(words, cwd, cwdFromCommand, work) {
   const git = parseGitCommand(words);
   if (git?.subcommand !== "push") return null;
-  const moved = applyChdirs(git.chdirs, cwd);
+  const moved = applyChdirs(git.chdirs, cwd, work);
   if (git.redirected) {
     return {
       cwd: moved.cwd,
@@ -10845,7 +10857,7 @@ var DIRECTORY_COMMANDS = /* @__PURE__ */ new Set([
   "pushd",
   "popd"
 ]);
-function applyDirectoryChange(words, cwd, cdpath = false) {
+function applyDirectoryChange(words, cwd, cdpath, work) {
   const at = inShellCommandIndex(words, DIRECTORY_COMMANDS);
   if (at === UNKNOWN_IN_SHELL) return { cwd: null, absolute: false };
   if (at < 0 || words[at] === "pushd" && words.includes("-n")) return null;
@@ -10862,50 +10874,63 @@ function applyDirectoryChange(words, cwd, cdpath = false) {
   }
   const searched = cdpath && !/^\.\.?(?:\/|$)/.test(operand);
   if (cwd === null || searched) return { cwd: null, absolute: false };
-  return { cwd: resolvePath(cwd, operand), absolute: false };
+  return { cwd: resolveDirectory(work, cwd, operand), absolute: false };
 }
-function run(exec, cwd, command) {
-  try {
-    return exec(command, { cwd, encoding: "utf8" }).trim() || void 0;
-  } catch {
+var MAX_GIT_LOOKUPS = 24;
+function gitLookups(exec) {
+  return { exec, answers: /* @__PURE__ */ new Map(), refused: false };
+}
+function run(git, cwd, command) {
+  const key = `${cwd}\0${command}`;
+  if (git.answers.has(key)) return git.answers.get(key);
+  if (git.answers.size >= MAX_GIT_LOOKUPS) {
+    git.refused = true;
     return void 0;
   }
+  let answer;
+  try {
+    answer = git.exec(command, { cwd, encoding: "utf8" }).trim() || void 0;
+  } catch {
+    answer = void 0;
+  }
+  git.answers.set(key, answer);
+  return answer;
 }
-function namedRemoteUrl(exec, cwd, name) {
+function namedRemoteUrl(git, cwd, name) {
   if (!/^[A-Za-z0-9._-]+$/.test(name)) return void 0;
-  return run(exec, cwd, `git remote get-url --push ${name}`);
+  return run(git, cwd, `git remote get-url --push ${name}`);
 }
-function defaultRemoteName(exec, cwd) {
-  const branch = run(exec, cwd, "git symbolic-ref --quiet --short HEAD");
+function defaultRemoteName(git, cwd) {
+  const branch = run(git, cwd, "git symbolic-ref --quiet --short HEAD");
   if (branch && /^[A-Za-z0-9._/-]+$/.test(branch)) {
     const pushRemote = run(
-      exec,
+      git,
       cwd,
       `git config --get branch.${branch}.pushRemote`
     );
     if (pushRemote) return pushRemote;
   }
-  const pushDefault = run(exec, cwd, "git config --get remote.pushDefault");
+  const pushDefault = run(git, cwd, "git config --get remote.pushDefault");
   if (pushDefault) return pushDefault;
   if (branch && /^[A-Za-z0-9._/-]+$/.test(branch)) {
-    const remote = run(exec, cwd, `git config --get branch.${branch}.remote`);
+    const remote = run(git, cwd, `git config --get branch.${branch}.remote`);
     if (remote && remote !== ".") return remote;
   }
-  const remotes = run(exec, cwd, "git remote")?.split(/\s+/).filter(Boolean) ?? [];
+  const remotes = run(git, cwd, "git remote")?.split(/\s+/).filter(Boolean) ?? [];
   if (remotes.length === 1) return remotes[0];
   return remotes.includes("origin") ? "origin" : void 0;
 }
-function repositoryToUrl(exec, cwd, target) {
+function repositoryToUrl(git, cwd, target) {
   const { repository } = target;
   if (canonicalizeGitRemote(repository)) return repository;
   if (/^[^/\s]+\/[^/\s]+$/.test(repository)) {
     return target.explicitGhRepository ? `https://github.com/${repository}` : void 0;
   }
-  return cwd === null ? void 0 : namedRemoteUrl(exec, cwd, repository);
+  return cwd === null ? void 0 : namedRemoteUrl(git, cwd, repository);
 }
-function remoteUrlForCwd(exec, cwd) {
-  const remote = defaultRemoteName(exec, cwd);
-  return remote ? namedRemoteUrl(exec, cwd, remote) : void 0;
+function remoteUrlForCwd(git, cwd) {
+  const remote = defaultRemoteName(git, cwd);
+  return remote ? namedRemoteUrl(git, cwd, remote) : void 0;
 }
 function commandWideRedirect(kind, words, state) {
   if (state.configChanged) return state.configChanged;
@@ -10922,7 +10947,12 @@ function commandWideRedirect(kind, words, state) {
   return null;
 }
 function segmentTarget(words, state) {
-  const push = gitPushTarget(words, state.cwd, state.cwdFromCommand);
+  const push = gitPushTarget(
+    words,
+    state.cwd,
+    state.cwdFromCommand,
+    state.directoryWork
+  );
   const target = push ?? ghMutationTarget(words, state.cwd, state.cwdFromCommand);
   if (!target || target.unattributed) return target;
   const redirect = commandWideRedirect(push ? "git" : "gh", words, state);
@@ -11077,11 +11107,16 @@ function scanSegment(segment, state) {
   state.configChanged = gitConfigWriteReason(words) ?? state.configChanged;
   const git = parseGitCommand(words);
   if (git) {
-    const moved = applyChdirs(git.chdirs, state.cwd);
+    const moved = applyChdirs(git.chdirs, state.cwd, state.directoryWork);
     if (moved.cwd !== null) state.fallbackCwd = moved.cwd;
   }
   if (segment.nested) scanNested(segment, state);
-  const directory = applyDirectoryChange(words, state.cwd, state.cdpath);
+  const directory = applyDirectoryChange(
+    words,
+    state.cwd,
+    state.cdpath,
+    state.directoryWork
+  );
   if (directory) applyDirectory(segment, directory, state);
   if (directory && state.loops.length > 0) leaveLoopDirectory(state);
 }
@@ -11116,6 +11151,7 @@ function scanNested(segment, state) {
   state.cwdFromCommand = saved.fromCommand;
 }
 var UNMATCHED_MUTATION = "Spellguard found a push or pull request in the command but could not tell which repository it writes to";
+var TOO_MANY_LOOKUPS = "it pushes to more repositories than Spellguard checks in one command";
 var UNREADABLE_REASONS = {
   syntax: "the command could not be parsed as a shell command (an unterminated quote or substitution)",
   "too-deep": "it nests shells, eval or command substitutions more than three levels deep, which Spellguard does not follow"
@@ -11146,7 +11182,8 @@ function scanCommand(command, sessionCwd) {
     compoundDepth: 0,
     loops: [],
     cdpath: assigned.has("CDPATH") || Boolean(process.env.CDPATH),
-    definesFunction: functions
+    definesFunction: functions,
+    directoryWork: { left: DIRECTORY_WORK_BUDGET }
   };
   scanSegments(segments, state);
   return {
@@ -11162,7 +11199,7 @@ function noTargetAttribution(args, exec, fallbackCwd) {
   }
   return {
     targets: { state: "no-mutation" },
-    remoteUrl: remoteUrlForCwd(exec, fallbackCwd)
+    remoteUrl: remoteUrlForCwd(gitLookups(exec), fallbackCwd)
   };
 }
 function attributeCommandGithubTargets(toolName, args, cwd, exec) {
@@ -11176,26 +11213,31 @@ function attributeCommandGithubTargets(toolName, args, cwd, exec) {
   if (scanned.targets.length === 0) {
     return noTargetAttribution(args, exec, scanned.fallbackCwd);
   }
+  const git = gitLookups(exec);
   const remoteUrls = [];
+  const seen = /* @__PURE__ */ new Set();
   for (const target of scanned.targets) {
     if (target.unattributed) {
       return {
         targets: { state: "unattributed", reason: target.unattributed }
       };
     }
-    const url = target.repository ? repositoryToUrl(exec, target.cwd, {
+    const url = target.repository ? repositoryToUrl(git, target.cwd, {
       repository: target.repository,
       explicitGhRepository: target.explicitGhRepository
-    }) : target.cwd === null ? void 0 : remoteUrlForCwd(exec, target.cwd);
+    }) : target.cwd === null ? void 0 : remoteUrlForCwd(git, target.cwd);
     if (!url) {
       return {
         targets: {
           state: "unattributed",
-          reason: target.cwd === null ? "the directory the GitHub command runs in could not be determined from the command text" : `no push remote could be resolved for ${target.repository ? `"${target.repository}" in ` : ""}${target.cwd}`
+          reason: git.refused ? TOO_MANY_LOOKUPS : target.cwd === null ? "the directory the GitHub command runs in could not be determined from the command text" : `no push remote could be resolved for ${target.repository ? `"${target.repository}" in ` : ""}${target.cwd}`
         }
       };
     }
-    if (!remoteUrls.includes(url)) remoteUrls.push(url);
+    if (!seen.has(url)) {
+      seen.add(url);
+      remoteUrls.push(url);
+    }
   }
   return {
     targets: { state: "resolved", remoteUrls },
@@ -11604,7 +11646,7 @@ function adaptHookPayload(payload, opts = {}) {
     githubCredentialState: credential.state,
     githubTargetReason: attribution?.targets.state === "unattributed" ? attribution.targets.reason : missingExecutionCwd ? "Codex did not supply the command execution directory" : void 0,
     githubTargetContext: missingExecutionCwd ? "execution-directory-missing" : "resolved",
-    shellCommandUnreadable: shell.kind === "unreadable",
+    unreadableShellCommand: shell.kind === "unreadable" ? shell.message : void 0,
     agentSecret: config.agentSecret,
     clientSessionId: payload.session_id ?? "",
     endpoint: `${baseUrl}/v1/observations`,
