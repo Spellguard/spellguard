@@ -1,6 +1,6 @@
 {
   "name": "spellguard",
-  "version": "0.5.29",
+  "version": "0.5.30",
   "description": "Spellguard agent credential management for OpenAI Codex (GitHub MVP).",
   "author": {
     "name": "Spellguard"

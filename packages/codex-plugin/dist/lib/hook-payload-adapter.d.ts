@@ -40,8 +40,11 @@ export interface AdaptedHookInput {
      */
     githubTargetReason?: string;
     githubTargetContext: 'resolved' | 'execution-directory-missing';
-    /** A known shell tool whose command Spellguard could not read (#2073). */
-    shellCommandUnreadable: boolean;
+    /**
+     * Why Spellguard cannot read this known shell tool's command, worded for the
+     * block (#2073, #2185); absent when it can.
+     */
+    unreadableShellCommand?: string;
     agentSecret: string;
     clientSessionId: string;
     /** Full `${spellguardBaseUrl}/v1/observations` URL. */

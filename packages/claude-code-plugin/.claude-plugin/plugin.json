@@ -1,6 +1,6 @@
 {
   "name": "spellguard",
-  "version": "0.6.32",
+  "version": "0.6.33",
   "description": "Spellguard agent credential management for Claude Code (GitHub MVP).",
   "author": {
     "name": "Spellguard"

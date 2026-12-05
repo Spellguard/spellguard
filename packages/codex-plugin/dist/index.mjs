@@ -8184,7 +8184,8 @@ var SHELL_TOOL_NAMES = [
   "PowerShell"
 ];
 var SHELL_TOOL_NAME_SET = new Set(SHELL_TOOL_NAMES);
-var UNREADABLE_SHELL_COMMAND_MESSAGE = "Spellguard could not read the command this shell tool runs, so it cannot check the GitHub credential for it, and the call is blocked. The host sent the shell call in a shape Spellguard does not recognise. This is NOT a credential failure: nothing needs repairing or re-authorizing.";
+var MAX_SHELL_COMMAND_LENGTH = 128 * 1024;
+var OVERLONG_SHELL_COMMAND_MESSAGE = `This shell command is longer than the ${MAX_SHELL_COMMAND_LENGTH.toLocaleString("en-US")} characters Spellguard reads, so it cannot check the GitHub credential for it, and the call is blocked. Write long content to a file with the file-editing tool, or split the command into shorter ones. This is NOT a credential failure: nothing needs repairing or re-authorizing.`;
 var NON_SHELL_COMMAND_TOOLS = /* @__PURE__ */ new Set(["apply_patch"]);
 function isShellCommandTool(toolName) {
   return !NON_SHELL_COMMAND_TOOLS.has(toolName);
@@ -8316,8 +8317,8 @@ async function runPreToolUse(input) {
       nowMs: Date.now()
     });
   }
-  if (input.shellCommandUnreadable) {
-    return { decision: "block", message: UNREADABLE_SHELL_COMMAND_MESSAGE };
+  if (input.unreadableShellCommand) {
+    return { decision: "block", message: input.unreadableShellCommand };
   }
   const op = detectGitOperation(input.toolName, input.toolArgs);
   const unreadable = op === null && isShellCommandTool(input.toolName) && detectGitOp(input.toolArgs.join(" ")) === "unparseable";

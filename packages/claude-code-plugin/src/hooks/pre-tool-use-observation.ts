@@ -48,10 +48,7 @@ import {
   type ObserveResult,
   observeGitOperation,
 } from '../lib/observation-pipeline';
-import {
-  UNREADABLE_SHELL_COMMAND_MESSAGE,
-  isShellCommandTool,
-} from '../lib/shell-tool';
+import { isShellCommandTool } from '../lib/shell-tool';
 
 export interface PreToolUseInput {
   toolName: string;
@@ -82,8 +79,11 @@ export interface PreToolUseInput {
    * mutation without saying where it runs or naming its target.
    */
   githubTargetContext?: 'resolved' | 'execution-directory-missing';
-  /** A known shell tool whose command could not be read (#2073). */
-  shellCommandUnreadable?: boolean;
+  /**
+   * Why a known shell tool's command could not be read, worded for the block
+   * (#2073, #2185); absent when it could.
+   */
+  unreadableShellCommand?: string;
   clientSessionId: string;
   endpoint: string;
   agentSecret: string;
@@ -324,8 +324,8 @@ export async function runPreToolUse(
 
   // A known shell tool whose command could not be read may run anything,
   // including a push. Waving it through is the #2073 failure.
-  if (input.shellCommandUnreadable) {
-    return { decision: 'block', message: UNREADABLE_SHELL_COMMAND_MESSAGE };
+  if (input.unreadableShellCommand) {
+    return { decision: 'block', message: input.unreadableShellCommand };
   }
 
   const op = detectGitOperation(input.toolName, input.toolArgs);

@@ -23,6 +23,15 @@ export declare const SHELL_TOOL_NAMES: readonly ["Bash", "bash", "Shell", "shell
 /** The block an agent sees when a known shell tool's command cannot be read. */
 export declare const UNREADABLE_SHELL_COMMAND_MESSAGE = "Spellguard could not read the command this shell tool runs, so it cannot check the GitHub credential for it, and the call is blocked. The host sent the shell call in a shape Spellguard does not recognise. This is NOT a credential failure: nothing needs repairing or re-authorizing.";
 /**
+ * The longest shell command the gate reads, in characters. Every check it runs
+ * is linear in the command, but its hook runs under a 5-second timeout after
+ * which the host runs the command unchecked, on machines several times slower
+ * than a laptop (#2185). Linux caps one argument at 128 KiB, so a host that
+ * hands the command to `bash -c` there cannot run a longer one anyway.
+ */
+export declare const MAX_SHELL_COMMAND_LENGTH: number;
+export declare const OVERLONG_SHELL_COMMAND_MESSAGE: string;
+/**
  * What a PowerShell command may do that the push gate's parser, a POSIX shell
  * reader, cannot follow. `location`: it may move the shell (a location cmdlet
  * or alias starting a statement, `-C` or `--git-dir` with a Windows path,
@@ -51,11 +60,14 @@ export type ShellCommandRead =
     kind: 'none';
 }
 /**
- * A known shell tool whose payload carries no command line Spellguard can
- * read. The gate cannot tell what it runs, so it must not wave it through.
+ * A known shell tool whose command Spellguard cannot read: the payload
+ * carries none it recognises, or one longer than `MAX_SHELL_COMMAND_LENGTH`.
+ * The gate cannot tell what it runs, so it must not wave it through;
+ * `message` says why, for the block.
  */
  | {
     kind: 'unreadable';
+    message: string;
 };
 /**
  * Read the shell command line a hook call carries. An argv array is quoted
