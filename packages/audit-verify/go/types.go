@@ -12,7 +12,7 @@ import "encoding/json"
 const Format = 1
 
 // ProductionBucket is the only bucket a verifier allows unless told otherwise.
-const ProductionBucket = "spellguard-audit-checkpoints-production"
+const ProductionBucket = "spellguard-audit-checkpoints-prod"
 
 // ListPageSeqs is the stride of the listing pages: page i starts after the key
 // of seq i × ListPageSeqs.

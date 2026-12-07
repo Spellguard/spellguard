@@ -1069,7 +1069,7 @@ add('url_mismatch_prefix', (sc) => {
 });
 
 add('bucket_not_allowed', (sc) => {
-  sc.allowedBuckets = ['spellguard-audit-checkpoints-production'];
+  sc.allowedBuckets = ['spellguard-audit-checkpoints-prod'];
   sc.expected = {
     ok: false,
     counts: zero,

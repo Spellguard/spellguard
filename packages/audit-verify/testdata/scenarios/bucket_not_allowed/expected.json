@@ -1,6 +1,6 @@
 {
   "now": "2026-11-10T05:17:04.000Z",
-  "allowed_buckets": ["spellguard-audit-checkpoints-production"],
+  "allowed_buckets": ["spellguard-audit-checkpoints-prod"],
   "ok": false,
   "counts": {
     "ok": 0,

@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 once it reaches `1.0.0`. Pre-`1.0.0` releases may contain breaking changes
 in any minor version bump — see the release notes for details.
 
+## [0.4.2] - 2026-12-07
+
+Spellguard's production environment is now named `prod`, and its audit
+checkpoint bucket is `spellguard-audit-checkpoints-prod`. The audit checker
+trusts that bucket by default. The SDK packages on npm stay at the versions
+0.4.0 shipped.
+
+### Changed
+
+- **`@spellguard/audit-verify`** — the bucket both checkers trust by default
+  is `spellguard-audit-checkpoints-prod` in `us-east-1`
+  (`PRODUCTION_BUCKET` in TypeScript, `ProductionBucket` in Go). It was
+  `spellguard-audit-checkpoints-production`. Production wrote no checkpoint
+  there, so no export refers to it. Spellguard keeps that bucket and never
+  deletes it, so nobody else can claim the name that 0.4.1 and earlier trust.
+  The Spellguard CLI trusts the new bucket from 0.4.79
+  (`spellguard audit verify`).
+
+### Security
+
+- **`agent-pc`** (example agent) — `filelock` moves from 4.2.1 to 4.3.0 in
+  its `uv.lock`, which fixes the 39 advisories Dependabot reported against
+  it.
+
 ## [0.4.1] - 2026-12-04
 
 A security release for the Claude Code and Codex plugins. No other package

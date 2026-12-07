@@ -110,7 +110,7 @@ when the export's S3 links have expired: export again).
 Options:
 
 - `--allow-bucket NAME` also trusts another checkpoint bucket. Only
-  `spellguard-audit-checkpoints-production` is trusted by default.
+  `spellguard-audit-checkpoints-prod` is trusted by default.
 - `--state FILE` keeps the checkpoints you have verified in `FILE` (default: a
   file in your user config directory). Each run compares the stream with what
   you saw before, so a rewritten stream is caught even if the bucket itself
@@ -130,7 +130,7 @@ import { memoryState, parseRecordsJsonl, verify } from '@spellguard/audit-verify
 const report = await verify(
   { manifest, records: parseRecordsJsonl(recordsText) },
   {
-    allowedBuckets: ['spellguard-audit-checkpoints-production'],
+    allowedBuckets: ['spellguard-audit-checkpoints-prod'],
     state: memoryState(),
   },
 );
