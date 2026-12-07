@@ -28,7 +28,7 @@ export { AUDIT_RECORD_MEMBER } from './capsule';
 export { cllLogIdPrefix, cllPrefix } from './cll';
 
 export const FORMAT = 1;
-export const PRODUCTION_BUCKET = 'spellguard-audit-checkpoints-production';
+export const PRODUCTION_BUCKET = 'spellguard-audit-checkpoints-prod';
 /** Each listing page starts after the key of seq `page × LIST_PAGE_SEQS`. */
 export const LIST_PAGE_SEQS = 500;
 /** Where Verifier audit signing keys are published. */

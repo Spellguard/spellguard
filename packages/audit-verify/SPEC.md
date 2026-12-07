@@ -366,8 +366,8 @@ An export is a directory with two files.
 {
   "format": 1,
   "exported_at": "2026-11-10T22:40:00.000Z",
-  "bucket": "spellguard-audit-checkpoints-production",
-  "region": "us-west-2",
+  "bucket": "spellguard-audit-checkpoints-prod",
+  "region": "us-east-1",
   "generation": "…",
   "stream": "…",
   "prefix": "audit-checkpoints/<generation>/<stream>/",
@@ -481,8 +481,8 @@ its `checkpoint_key` URL follows the rule for a key URL. When the manifest has
 key URL. Any other URL is `url_mismatch`
 (**fails**, and verification stops).
 
-The production bucket is `spellguard-audit-checkpoints-production` in
-`us-west-2`. An audit checker allows only that bucket unless told otherwise.
+The production bucket is `spellguard-audit-checkpoints-prod` in
+`us-east-1`. An audit checker allows only that bucket unless told otherwise.
 
 ### 2. List the stream
 
