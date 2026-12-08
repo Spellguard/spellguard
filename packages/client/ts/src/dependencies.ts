@@ -11,7 +11,7 @@
 //     this (no `fs` access); they should bundle the lockfile content at
 //     build time and pass it directly to `reportDependencies`.
 //   - `reportDependencies(opts)` — POSTs the lockfile content (or pre-
-//     parsed dependencies) to `${managementUrl}/v1/agents/:agentId/dependencies`.
+//     parsed dependencies) to `<management>/v1/agents/:agentId/dependencies`.
 //
 // Both are tree-shakeable; agents only pay for what they import.
 
@@ -69,12 +69,12 @@ export async function readLockfileFromDir(
 }
 
 export interface ReportDependenciesOptions {
+  /** Management's URL, with or without the `/v1` suffix agents configure. */
   managementUrl: string;
   agentId: string;
   /**
-   * The agent's bearer token — typically the management agent secret.
-   * `requireAuthOrApiKey` on the route accepts either a user JWT or an
-   * agent token, so this works for both manual (CI) and runtime calls.
+   * The agent's own secret, the one it registered with. Management accepts
+   * it for the agent it belongs to only. A person's session token works too.
    */
   agentToken: string;
   /**
@@ -121,7 +121,9 @@ export async function reportDependencies(
       'reportDependencies: pass either {lockfile} or {dependencies, lockfileHash}',
     );
   }
-  const url = `${managementUrl.replace(/\/$/, '')}/v1/agents/${encodeURIComponent(agentId)}/dependencies`;
+  // Agents configure `managementUrl` with the `/v1` suffix or without it.
+  const base = managementUrl.replace(/\/$/, '').replace(/\/v1$/, '');
+  const url = `${base}/v1/agents/${encodeURIComponent(agentId)}/dependencies`;
   const response = await fetchImpl(url, {
     method: 'POST',
     headers: {

@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 once it reaches `1.0.0`. Pre-`1.0.0` releases may contain breaking changes
 in any minor version bump — see the release notes for details.
 
+## [0.4.4] - 2026-12-08
+
+`@spellguard/client` 0.1.1 fixes `reportDependencies`, which no agent could
+use. `@spellguard/amp` and `@spellguard/ctls` stay at 0.1.0.
+
+### Fixed
+
+- **`@spellguard/client` 0.1.1: `reportDependencies` reaches Spellguard
+  (#2232)** — the dependency report sent the agent's own secret, which
+  Spellguard's management service refused with 401, so no agent's packages
+  arrived. A management URL ending in `/v1`, as agents configure it, also
+  posted to `/v1/v1/…` and got 404. Management now accepts an agent's secret
+  for that agent's own report, and the SDK posts to one `/v1` whether the URL
+  ends in it or not. The Python client's `report_dependencies` has the same
+  URL fix; `spellguard-client` is not on PyPI yet.
+
 ## [0.4.3] - 2026-12-08
 
 The Claude Code and Codex plugins now report the MCP servers their host is

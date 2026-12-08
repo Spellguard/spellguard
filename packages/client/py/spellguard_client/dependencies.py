@@ -72,8 +72,10 @@ async def report_dependencies(
     """POST the agent's lockfile / dependencies to Management.
 
     Pass either ``lockfile`` (parser-driven ingestion) or ``dependencies``
-    + ``lockfile_hash`` (caller pre-parsed). Returns the server's parse
-    summary; raises ``RuntimeError`` on non-2xx responses.
+    + ``lockfile_hash`` (caller pre-parsed). ``management_url`` may end in
+    ``/v1`` or not. ``agent_token`` is the agent's own secret, the one it
+    registered with; Management accepts it for that agent only. Returns the
+    server's parse summary; raises ``RuntimeError`` on non-2xx responses.
     """
     body: dict[str, Any]
     if lockfile is not None:
@@ -101,7 +103,9 @@ async def report_dependencies(
             "report_dependencies: pass either lockfile= or "
             "dependencies= + lockfile_hash="
         )
-    url = f"{management_url.rstrip('/')}/v1/agents/{agent_id}/dependencies"
+    # Agents configure the management URL with the /v1 suffix or without it.
+    base = management_url.rstrip("/").removesuffix("/v1")
+    url = f"{base}/v1/agents/{agent_id}/dependencies"
     async with httpx.AsyncClient(timeout=timeout_seconds) as client:
         response = await client.post(
             url,

@@ -83,3 +83,59 @@ class TestPythonReportDependencies:
         )
         assert dep.ecosystem == "npm"
         assert dep.dep_type == "runtime"
+
+
+class _RecordingClient:
+    """Stands in for httpx.AsyncClient: records the POST, answers 200."""
+
+    posts: list[tuple[str, dict[str, str]]] = []
+
+    def __init__(self, *args: object, **kwargs: object) -> None:
+        pass
+
+    async def __aenter__(self) -> "_RecordingClient":
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        return None
+
+    async def post(self, url: str, *, headers: dict[str, str], json: object) -> object:
+        _RecordingClient.posts.append((url, headers))
+        import httpx
+
+        return httpx.Response(
+            200,
+            json={"format": "pre-parsed", "upserted": 1, "newAlerts": 0, "lockfileHash": "h"},
+            request=httpx.Request("POST", url),
+        )
+
+
+class TestPythonReportDependenciesUrl:
+    """#2232: agents configure the management URL with /v1; it must not double."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "management_url",
+        [
+            "https://m.example.com",
+            "https://m.example.com/",
+            "https://m.example.com/v1",
+            "https://m.example.com/v1/",
+        ],
+    )
+    async def test_posts_to_one_v1_with_the_agent_secret(
+        self, monkeypatch: pytest.MonkeyPatch, management_url: str
+    ) -> None:
+        import httpx
+
+        _RecordingClient.posts = []
+        monkeypatch.setattr(httpx, "AsyncClient", _RecordingClient)
+        await report_dependencies(
+            management_url=management_url,
+            agent_id="agent-a",
+            agent_token="agent-secret",
+            lockfile=LockfileFile(filename="requirements.txt", content="minimist==1.2.5\n"),
+        )
+        url, headers = _RecordingClient.posts[0]
+        assert url == "https://m.example.com/v1/agents/agent-a/dependencies"
+        assert headers["Authorization"] == "Bearer agent-secret"
