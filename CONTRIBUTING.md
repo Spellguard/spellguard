@@ -121,7 +121,9 @@ means:
 ## Getting help
 
 - Check the [README](README.md) for the project overview.
-- Browse existing [issues](https://github.com/Spellguard/spellguard/issues)
-  and PRs; your question may already be answered.
-- Open a new issue if you're stuck — we'd rather hear an unclear question
-  than have you spin your wheels.
+- Ask questions in [Q&A](https://github.com/Spellguard/spellguard/discussions/categories/q-a)
+  in Discussions, after searching it: your question may already be answered.
+  We'd rather hear an unclear question than have you spin your wheels.
+- Keep issues for bugs and feature requests.
+- [SUPPORT.md](.github/SUPPORT.md) lists every way to get help, including
+  private support on a Business or Enterprise plan.

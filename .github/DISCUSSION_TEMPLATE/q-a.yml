@@ -1,0 +1,70 @@
+labels: [question]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for asking. Search [Q&A](https://github.com/Spellguard/spellguard/discussions/categories/q-a) first: someone may have asked already.
+
+        **This is public.** Don't paste API keys, tokens, credentials, or private details about your organization or agents. Redact them from logs.
+
+        - Found a bug? [Open a bug report](https://github.com/Spellguard/spellguard/issues/new?template=bug_report.yml) instead.
+        - Found a vulnerability? [Report it privately](https://github.com/Spellguard/spellguard/security/advisories/new). Never post it here.
+        - On a Business or Enterprise plan? Use **Contact Support** in the [console](https://console.spellguard.ai)'s Resources menu for private help.
+
+  - type: textarea
+    id: goal
+    attributes:
+      label: What are you trying to do?
+      description: The outcome you want, in a sentence or two.
+    validations:
+      required: true
+
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened?
+      description: What you tried, and what you saw instead. Include error messages.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: deployment
+    attributes:
+      label: Where are you running Spellguard?
+      options:
+        - Spellguard console (Free plan)
+        - Spellguard console (Business or Enterprise plan)
+        - Self-hosted, from this repository
+        - Not sure
+    validations:
+      required: true
+
+  - type: dropdown
+    id: integration
+    attributes:
+      label: Which agent or integration?
+      multiple: true
+      options:
+        - Claude Code plugin
+        - Codex plugin
+        - Hermes plugin
+        - OpenClaw plugin
+        - MCP Guard
+        - Spellguard CLI
+        - TypeScript SDK
+        - Python SDK
+        - Verifier
+        - Other
+
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: For example `spellguard --version`, the plugin version, or the package versions you installed.
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Relevant output, with secrets removed.
+      render: text

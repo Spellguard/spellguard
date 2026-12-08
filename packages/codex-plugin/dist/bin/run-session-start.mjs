@@ -91,9 +91,9 @@ var require_node_gyp_build = __commonJS({
         var debug = getFirst(path.join(dir, "build/Debug"), matchBuild);
         if (debug) return debug;
       }
-      var prebuild = resolve4(dir);
+      var prebuild = resolve5(dir);
       if (prebuild) return prebuild;
-      var nearby = resolve4(path.dirname(process.execPath));
+      var nearby = resolve5(path.dirname(process.execPath));
       if (nearby) return nearby;
       var target = [
         "platform=" + platform3,
@@ -109,7 +109,7 @@ var require_node_gyp_build = __commonJS({
         // eslint-disable-line
       ].filter(Boolean).join(" ");
       throw new Error("No native build was found for " + target + "\n    loaded from: " + dir + "\n");
-      function resolve4(dir2) {
+      function resolve5(dir2) {
         var tuples = readdirSync3(path.join(dir2, "prebuilds")).map(parseTuple);
         var tuple = tuples.filter(matchTuple(platform3, arch)).sort(compareTuples)[0];
         if (!tuple) return;
@@ -4686,7 +4686,7 @@ function createManagementClient(opts) {
     if (!retryOn5xx) return baseFetch(req);
     const first = await baseFetch(req.clone());
     if (first.status >= 500) {
-      await new Promise((resolve4) => setTimeout(resolve4, retryDelay));
+      await new Promise((resolve5) => setTimeout(resolve5, retryDelay));
       return baseFetch(req);
     }
     return first;
@@ -4808,14 +4808,14 @@ function registerBoxSession(registration, options = {}) {
       ...registration.taskId ? { taskId: registration.taskId } : {}
     }
   });
-  return new Promise((resolve4) => {
+  return new Promise((resolve5) => {
     let settled = false;
     const finish = (outcome) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       socket.destroy();
-      resolve4(outcome);
+      resolve5(outcome);
     };
     const socket = createConnection(socketPath);
     socket.setEncoding("utf8");
@@ -4866,7 +4866,7 @@ async function captureSessionStart(stdin, framework, options = {}) {
 }
 
 // src/hooks/session-start.ts
-import { join as join12 } from "node:path";
+import { join as join13 } from "node:path";
 
 // src/lib/codex-config-probe.ts
 import { existsSync, readFileSync as readFileSync2 } from "node:fs";
@@ -7402,18 +7402,258 @@ function isPlatformSupported(info) {
 }
 
 // src/lib/plugin-sync.ts
-import { readFileSync as readFileSync7 } from "node:fs";
-import { dirname as dirname6, resolve as resolve3 } from "node:path";
+import { readFileSync as readFileSync8 } from "node:fs";
+import { dirname as dirname6, resolve as resolve4 } from "node:path";
 import { fileURLToPath as fileURLToPath4 } from "node:url";
+
+// src/lib/mcp-inventory.ts
+import { readFileSync as readFileSync7, statSync as statSync3 } from "node:fs";
+import { homedir as homedir5 } from "node:os";
+import { join as join12, resolve as resolve3 } from "node:path";
+
+// src/lib/mcp-server-summary.ts
+var MAX_REPORTED_MCP_SERVERS = 100;
+var GUARD_PACKAGE = /^@spellguard\/mcp-guard(@[\w.^~<>=*-]+)?$/;
+var GUARD_BINARIES = /* @__PURE__ */ new Set(["mcp-guard", "spellguard-mcp-guard"]);
+var COMMAND_NAME = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/;
+var NPM_PACKAGE = /^(@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*(@[A-Za-z0-9._^~<>=*-]+)?$/;
+var PY_PACKAGE = /^[A-Za-z0-9][A-Za-z0-9._-]*(\[[A-Za-z0-9,._-]+\])?(@[A-Za-z0-9.+!_-]+|[=<>!~]=?[A-Za-z0-9.*+!_-]+)?$/;
+var IMAGE = /^[a-z0-9]+([._-][a-z0-9]+)*(:[0-9]+)?(\/[a-z0-9]+([._-][a-z0-9]+)*)*(:[A-Za-z0-9._-]{1,128})?(@sha256:[a-f0-9]{64})?$/;
+var HOSTNAME = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/;
+var DOCKER_BOOLEAN_FLAGS = /* @__PURE__ */ new Set([
+  "-i",
+  "-t",
+  "-it",
+  "-ti",
+  "-d",
+  "--rm",
+  "--init",
+  "--interactive",
+  "--tty",
+  "--detach",
+  "--privileged",
+  "--read-only"
+]);
+function isRecord(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function looksLikeKey(value) {
+  return (value.match(/[A-Za-z0-9]{24,}/g) ?? []).some(
+    (run) => /[0-9]/.test(run) && /[A-Za-z]/.test(run)
+  );
+}
+function baseCommand(command) {
+  const base = (command.split(/[\\/]/).pop() ?? "").replace(
+    /\.(exe|cmd|bat)$/i,
+    ""
+  );
+  return COMMAND_NAME.test(base) ? base : void 0;
+}
+function stringArgs(value) {
+  return Array.isArray(value) ? value.filter((arg) => typeof arg === "string") : [];
+}
+function firstPositional(args, valueFlags) {
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (arg === "--") return args[i + 1];
+    if (arg.startsWith("-")) {
+      if (!arg.includes("=") && valueFlags.has(arg)) i += 1;
+      continue;
+    }
+    return arg;
+  }
+  return void 0;
+}
+function dockerImage(args) {
+  const run = args.indexOf("run");
+  if (run < 0) return void 0;
+  for (let i = run + 1; i < args.length; i += 1) {
+    const arg = args[i];
+    if (!arg.startsWith("-")) return arg;
+    if (!arg.includes("=") && !DOCKER_BOOLEAN_FLAGS.has(arg)) i += 1;
+  }
+  return void 0;
+}
+function validPackage(candidate, kind) {
+  if (!candidate || candidate.length > 200 || looksLikeKey(candidate)) {
+    return void 0;
+  }
+  const pattern = kind === "npm" ? NPM_PACKAGE : kind === "py" ? PY_PACKAGE : IMAGE;
+  return pattern.test(candidate) ? candidate : void 0;
+}
+function packageOf(command, args) {
+  switch (command) {
+    case "npx":
+    case "bunx":
+    case "pnpx":
+      return validPackage(
+        firstPositional(args, /* @__PURE__ */ new Set(["-p", "--package", "-c", "--call"])),
+        "npm"
+      );
+    case "npm":
+    case "pnpm":
+    case "yarn":
+    case "bun":
+      return ["exec", "dlx", "x"].includes(args[0] ?? "") ? validPackage(
+        firstPositional(args.slice(1), /* @__PURE__ */ new Set(["-p", "--package"])),
+        "npm"
+      ) : void 0;
+    case "uvx":
+      return validPackage(
+        firstPositional(args, /* @__PURE__ */ new Set(["--from", "--with", "--python", "-p"])),
+        "py"
+      );
+    case "uv":
+    case "pipx":
+      return args[0] === "run" || command === "uv" && args[0] === "tool" ? validPackage(
+        firstPositional(
+          args.slice(command === "uv" && args[0] === "tool" ? 2 : 1),
+          /* @__PURE__ */ new Set(["--from", "--with", "--python", "-p", "--spec"])
+        ),
+        "py"
+      ) : void 0;
+    case "docker":
+    case "podman":
+      return validPackage(dockerImage(args), "image");
+    default:
+      return void 0;
+  }
+}
+function urlParts(value) {
+  if (typeof value !== "string") return void 0;
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "https:" && url.protocol !== "http:") return void 0;
+    const host = url.hostname.toLowerCase();
+    return HOSTNAME.test(host) && host.length <= 253 ? { host, path: url.pathname } : void 0;
+  } catch {
+    return void 0;
+  }
+}
+function isHostedGuard(parts) {
+  return (parts.host === "spellguard.ai" || parts.host.endsWith(".spellguard.ai")) && parts.path.startsWith("/mcp-guard");
+}
+function remoteTransport(type) {
+  return type === "sse" ? "sse" : "http";
+}
+function summarizeMcpServer(name, scope, entry) {
+  const trimmed = name.trim();
+  if (trimmed.length === 0 || trimmed.length > 128 || !isRecord(entry)) {
+    return null;
+  }
+  const type = entry.type ?? entry.transport;
+  if (typeof entry.command === "string" && entry.command.length > 0) {
+    const command = baseCommand(entry.command);
+    const args = stringArgs(entry.args);
+    const wrapper = args.findIndex((arg) => GUARD_PACKAGE.test(arg));
+    const guarded = wrapper >= 0 || command !== void 0 && GUARD_BINARIES.has(command);
+    if (!guarded) {
+      const pkg2 = command ? packageOf(command, args) : void 0;
+      return {
+        name: trimmed,
+        scope,
+        transport: "stdio",
+        ...command ? { command } : {},
+        ...pkg2 ? { package: pkg2 } : {},
+        guarded: false
+      };
+    }
+    const rest = args.slice(wrapper + 1);
+    const upstreamFlag = rest.indexOf("--upstream");
+    const upstream = upstreamFlag >= 0 ? urlParts(rest[upstreamFlag + 1]) : void 0;
+    if (upstream) {
+      return {
+        name: trimmed,
+        scope,
+        transport: "stdio",
+        ...command ? { command } : {},
+        host: upstream.host,
+        guarded: true
+      };
+    }
+    const separator = rest.indexOf("--");
+    const wrapped = separator >= 0 ? rest.slice(separator + 1) : [];
+    const wrappedCommand = wrapped[0] ? baseCommand(wrapped[0]) : void 0;
+    const pkg = wrappedCommand ? packageOf(wrappedCommand, wrapped.slice(1)) : void 0;
+    return {
+      name: trimmed,
+      scope,
+      transport: "stdio",
+      ...wrappedCommand ? { command: wrappedCommand } : command ? { command } : {},
+      ...pkg ? { package: pkg } : {},
+      guarded: true
+    };
+  }
+  const remote = urlParts(entry.url);
+  if (remote) {
+    return {
+      name: trimmed,
+      scope,
+      transport: remoteTransport(type),
+      host: remote.host,
+      guarded: isHostedGuard(remote)
+    };
+  }
+  return null;
+}
+function boundMcpServers(servers) {
+  const seen = /* @__PURE__ */ new Set();
+  const out = [];
+  for (const server of servers) {
+    const key = `${server.scope}\0${server.name}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(server);
+    if (out.length >= MAX_REPORTED_MCP_SERVERS) break;
+  }
+  return out;
+}
+
+// src/lib/mcp-inventory.ts
+var MAX_CONFIG_BYTES = 4 * 1024 * 1024;
+function readToml(path) {
+  try {
+    if (statSync3(path).size > MAX_CONFIG_BYTES) return void 0;
+    return parse(readFileSync7(path, "utf8"));
+  } catch {
+    return void 0;
+  }
+}
+function isRecord2(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function serversIn(config, scope) {
+  const table = isRecord2(config) ? config.mcp_servers : void 0;
+  if (!isRecord2(table)) return [];
+  return Object.entries(table).map(([name, entry]) => summarizeMcpServer(name, scope, entry)).filter((server) => server !== null);
+}
+function collectMcpServers(options = {}) {
+  try {
+    const home = options.codexHome ?? process.env.CODEX_HOME ?? join12(homedir5(), ".codex");
+    const cwd = resolve3(options.cwd ?? process.cwd());
+    const projectPath = join12(cwd, ".codex", "config.toml");
+    const userPath = join12(home, "config.toml");
+    return boundMcpServers([
+      // A project whose `.codex` IS the Codex home is not a second scope.
+      ...resolve3(projectPath) === resolve3(userPath) ? [] : serversIn(readToml(projectPath), "project"),
+      ...serversIn(readToml(userPath), "user")
+    ]);
+  } catch {
+    return void 0;
+  }
+}
+
+// src/lib/plugin-sync.ts
 var FRAMEWORK = "codex";
+var PLUGIN_MANIFEST = ".codex-plugin/plugin.json";
 var TIMEOUT_MS = 5e3;
 function readPluginVersion() {
   try {
     const here = dirname6(fileURLToPath4(import.meta.url));
-    const pkg = JSON.parse(
-      readFileSync7(resolve3(here, "..", "..", "package.json"), "utf8")
+    const manifest = JSON.parse(
+      readFileSync8(resolve4(here, "..", "..", PLUGIN_MANIFEST), "utf8")
     );
-    return pkg.version;
+    return typeof manifest.version === "string" ? manifest.version : "unknown";
   } catch {
     return "unknown";
   }
@@ -7439,7 +7679,8 @@ async function syncFrameworkIdentity(options) {
       params: { path: { id: options.agentId } },
       body: {
         framework: FRAMEWORK,
-        pluginVersion: readPluginVersion()
+        pluginVersion: readPluginVersion(),
+        mcpServers: "mcpServers" in options ? options.mcpServers : collectMcpServers()
       }
     });
     if (error) {
@@ -7638,7 +7879,7 @@ async function runSessionStart(deps = {}) {
   const managed = (deps.isManagedBox ?? isManagedBox)();
   if (!managed) {
     healLeakedGlobalGitConfig(
-      join12(
+      join13(
         deps.configDir ?? defaultConfigDir(),
         ".codex-global-gitconfig-healed"
       )
@@ -7852,7 +8093,7 @@ async function runSessionStart(deps = {}) {
 async function defaultPollForFreshCredential(initialExpiresAt, timeoutMs) {
   const deadline = Date.now() + timeoutMs;
   const initialTs = new Date(initialExpiresAt).getTime();
-  const delay2 = (ms) => new Promise((resolve4) => setTimeout(resolve4, ms));
+  const delay2 = (ms) => new Promise((resolve5) => setTimeout(resolve5, ms));
   while (Date.now() < deadline) {
     await delay2(500);
     const result = readConfig2();

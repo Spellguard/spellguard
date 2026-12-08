@@ -9,6 +9,8 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createManagementClient } from '@spellguard/agent-control';
+import { collectMcpServers } from './mcp-inventory';
+import type { McpServerSummary } from './mcp-server-summary';
 
 /**
  * Canonical framework slug for the WIRE/DB (`agents.framework`) — distinct from
@@ -17,15 +19,21 @@ import { createManagementClient } from '@spellguard/agent-control';
  * the server records at creation matches what plugin-sync reconciles to.
  */
 export const FRAMEWORK = 'claude_code';
+/**
+ * The plugin manifest, whose `version` is the release the host installed.
+ * Never `package.json`: its version is a fixed `0.0.1` placeholder, so every
+ * agent reported plugin 0.0.1 (found on #2219).
+ */
+export const PLUGIN_MANIFEST = '.claude-plugin/plugin.json';
 const TIMEOUT_MS = 5_000;
 
 function readPluginVersion(): string {
   try {
     const here = dirname(fileURLToPath(import.meta.url));
-    const pkg = JSON.parse(
-      readFileSync(resolve(here, '..', '..', 'package.json'), 'utf8'),
+    const manifest = JSON.parse(
+      readFileSync(resolve(here, '..', '..', PLUGIN_MANIFEST), 'utf8'),
     );
-    return pkg.version as string;
+    return typeof manifest.version === 'string' ? manifest.version : 'unknown';
   } catch {
     return 'unknown';
   }
@@ -36,6 +44,12 @@ export async function syncFrameworkIdentity(options: {
   managementUrl: string;
   agentSecret: string;
   fetchImpl?: typeof fetch;
+  /**
+   * The configured MCP servers to report (#2219). Default: read from this
+   * host's config. `undefined` from the reader (a failed read) sends no list,
+   * which leaves the server's last report in place.
+   */
+  mcpServers?: McpServerSummary[];
 }): Promise<void> {
   const base = options.managementUrl.replace(/\/v1\/?$/, '').replace(/\/$/, '');
   const controller = new AbortController();
@@ -60,6 +74,8 @@ export async function syncFrameworkIdentity(options: {
       body: {
         framework: FRAMEWORK,
         pluginVersion: readPluginVersion(),
+        mcpServers:
+          'mcpServers' in options ? options.mcpServers : collectMcpServers(),
       },
     });
 

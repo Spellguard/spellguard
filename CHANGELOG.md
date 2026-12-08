@@ -7,6 +7,65 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 once it reaches `1.0.0`. Pre-`1.0.0` releases may contain breaking changes
 in any minor version bump — see the release notes for details.
 
+## [0.4.3] - 2026-12-08
+
+The Claude Code and Codex plugins now report the MCP servers their host is
+set up to start, and the AWS shadow scan finds MCP servers. You can now get
+help in this repository's Discussions, or through Contact Support in the
+console. The SDK packages on npm stay at the versions 0.4.0 shipped.
+
+### Added
+
+- **Contact Support in the console** — Resources has a Contact Support card,
+  and its phone menu an entry, that goes where the organization's plan gets
+  help. On Free it opens Q&A in this repository's Discussions. On Business and
+  Enterprise it opens an email draft to `support@spellguard.ai`: the subject
+  carries the plan (`[Enterprise]`), and the body ends with the organization,
+  the plan and the page. Console messages that said "contact support" now say
+  where. The Spellguard CLI's messages change in its next release.
+- **Community support in Discussions** — questions go to Q&A in this
+  repository's Discussions, with a form that asks what you tried, where you run
+  Spellguard and which versions. `SUPPORT.md` lists every way to get help, the
+  new-issue chooser links to Q&A, the bug report form points questions there,
+  and the README and CONTRIBUTING say the same.
+- **Claude Code plugin 0.6.34, Codex plugin 0.5.31** — at session start the
+  plugins report the MCP servers the agent's host is configured to start, so
+  the console can show every server and which ones MCP Guard fronts. Claude
+  Code's come from `~/.claude.json`, the project's `.mcp.json` and the managed
+  `managed-mcp.json`; Codex's come from `config.toml`. Only names are sent:
+  the server name, where it is configured, its transport, the launcher's base
+  name and the package or image it runs, or a remote server's host. A server's
+  environment, headers, arguments and full URL never leave the machine.
+- **Spellguard CLI 0.4.81** — carries the API client and Hermes bundle
+  regenerated for the report above. Its behavior is unchanged from 0.4.79.
+- **MCP Server Discovery on the AWS shadow scan** — the configuration detector
+  marks a workload that names an MCP server in an ECS container image, a Lambda
+  function name, an environment variable key, or a Secrets Manager or SSM
+  parameter name. The finding reads "MCP Server", found by Configuration.
+  Collection stays names only, and no new IAM permission is needed. The
+  detector is now version 2, so existing readiness and preflight assessments
+  must be re-run.
+
+### Changed
+
+- **Compare Plans** — MCP Guard is its own Business row under Runtime
+  Protection, and the placeholder "Custom Protocols" row is gone. MCP Server
+  Discovery is listed under the renamed Shadow AI Detection row. The plan gate
+  now says "MCP Guard is on Business".
+
+### Fixed
+
+- **Plugin version reported by Claude Code and Codex agents** — the plugins
+  read their version from `package.json`, which is a fixed `0.0.1`, so every
+  such agent reported plugin `0.0.1`. They now read the plugin manifest
+  (`.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`).
+- **Shadow detection verification outside us-east-1** — verification read the
+  connect stack in the scan's control Region, so a scan scope without
+  us-east-1 reported `unknown` though the connection verified. It now reads the
+  stack's own Region.
+- **ECS task definition names on shadow findings** — the resource name now
+  keeps `family:revision`, where it used to show only the revision.
+
 ## [0.4.2] - 2026-12-07
 
 Spellguard's production environment is now named `prod`, and its audit

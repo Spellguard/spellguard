@@ -9722,6 +9722,9 @@ async function runLoginRelay(deps) {
   });
 }
 
+// src/lib/mcp-inventory.ts
+var MAX_CONFIG_BYTES = 32 * 1024 * 1024;
+
 // src/lib/plugin-sync.ts
 var FRAMEWORK = "claude_code";
 
