@@ -1,5 +1,11 @@
 blank_issues_enabled: false
 contact_links:
+  - name: Ask a question or get help
+    url: https://github.com/Spellguard/spellguard/discussions/categories/q-a
+    about: Questions about setting up or using Spellguard go to Q&A in Discussions. Issues are for bugs and feature requests.
+  - name: Business or Enterprise support
+    url: https://console.spellguard.ai
+    about: On a paid plan? Use Contact Support in the console's Resources menu for private help.
   - name: Security vulnerability
     url: https://github.com/Spellguard/spellguard/security/advisories/new
     about: Report a security issue privately. Do not file public issues for vulnerabilities.

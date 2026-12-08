@@ -203,6 +203,15 @@ If typecheck or test fails with `Cannot find module '@spellguard/...'`, run
 `pnpm run build:libs` first — workspace packages import each other through
 compiled `./dist/` outputs.
 
+## Getting Help
+
+- **Questions:** ask in [Q&A](https://github.com/Spellguard/spellguard/discussions/categories/q-a) in Discussions.
+- **Bugs and feature requests:** [open an issue](https://github.com/Spellguard/spellguard/issues/new/choose).
+- **Security vulnerabilities:** report them privately, as [SECURITY.md](SECURITY.md) describes.
+- **Business and Enterprise customers:** use Contact Support in the [Spellguard console](https://console.spellguard.ai)'s Resources menu.
+
+See [SUPPORT.md](.github/SUPPORT.md) for more.
+
 ## License
 
 See [LICENSE](LICENSE).

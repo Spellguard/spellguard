@@ -1708,13 +1708,13 @@ var AgentControlClient = class {
     if (!this.#ps) throw new Error("client not started");
     const clientMsgId = crypto.randomUUID();
     const timeoutMs = opts.timeoutMs ?? 3e4;
-    return await new Promise((resolve5, reject) => {
+    return await new Promise((resolve6, reject) => {
       const timer = setTimeout(() => {
         this.#pendingRequests.delete(clientMsgId);
         reject(new Error("credential_request_timeout"));
       }, timeoutMs);
       this.#pendingRequests.set(clientMsgId, {
-        resolve: resolve5,
+        resolve: resolve6,
         reject,
         timer,
         requestedProvider: args.provider,
@@ -2550,7 +2550,7 @@ function createManagementClient(opts) {
     if (!retryOn5xx) return baseFetch(req);
     const first = await baseFetch(req.clone());
     if (first.status >= 500) {
-      await new Promise((resolve5) => setTimeout(resolve5, retryDelay));
+      await new Promise((resolve6) => setTimeout(resolve6, retryDelay));
       return baseFetch(req);
     }
     return first;
@@ -3393,18 +3393,276 @@ function isPlatformSupported(info) {
 }
 
 // src/lib/plugin-sync.ts
-import { readFileSync as readFileSync5 } from "node:fs";
-import { dirname as dirname5, resolve as resolve3 } from "node:path";
+import { readFileSync as readFileSync6 } from "node:fs";
+import { dirname as dirname5, resolve as resolve4 } from "node:path";
 import { fileURLToPath as fileURLToPath3 } from "node:url";
+
+// src/lib/mcp-inventory.ts
+import { readFileSync as readFileSync5, statSync as statSync3 } from "node:fs";
+import { homedir as homedir3 } from "node:os";
+import { join as join8, resolve as resolve3 } from "node:path";
+
+// src/lib/mcp-server-summary.ts
+var MAX_REPORTED_MCP_SERVERS = 100;
+var GUARD_PACKAGE = /^@spellguard\/mcp-guard(@[\w.^~<>=*-]+)?$/;
+var GUARD_BINARIES = /* @__PURE__ */ new Set(["mcp-guard", "spellguard-mcp-guard"]);
+var COMMAND_NAME = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/;
+var NPM_PACKAGE = /^(@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*(@[A-Za-z0-9._^~<>=*-]+)?$/;
+var PY_PACKAGE = /^[A-Za-z0-9][A-Za-z0-9._-]*(\[[A-Za-z0-9,._-]+\])?(@[A-Za-z0-9.+!_-]+|[=<>!~]=?[A-Za-z0-9.*+!_-]+)?$/;
+var IMAGE = /^[a-z0-9]+([._-][a-z0-9]+)*(:[0-9]+)?(\/[a-z0-9]+([._-][a-z0-9]+)*)*(:[A-Za-z0-9._-]{1,128})?(@sha256:[a-f0-9]{64})?$/;
+var HOSTNAME = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/;
+var DOCKER_BOOLEAN_FLAGS = /* @__PURE__ */ new Set([
+  "-i",
+  "-t",
+  "-it",
+  "-ti",
+  "-d",
+  "--rm",
+  "--init",
+  "--interactive",
+  "--tty",
+  "--detach",
+  "--privileged",
+  "--read-only"
+]);
+function isRecord(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function looksLikeKey(value) {
+  return (value.match(/[A-Za-z0-9]{24,}/g) ?? []).some(
+    (run) => /[0-9]/.test(run) && /[A-Za-z]/.test(run)
+  );
+}
+function baseCommand(command) {
+  const base = (command.split(/[\\/]/).pop() ?? "").replace(
+    /\.(exe|cmd|bat)$/i,
+    ""
+  );
+  return COMMAND_NAME.test(base) ? base : void 0;
+}
+function stringArgs(value) {
+  return Array.isArray(value) ? value.filter((arg) => typeof arg === "string") : [];
+}
+function firstPositional(args, valueFlags) {
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (arg === "--") return args[i + 1];
+    if (arg.startsWith("-")) {
+      if (!arg.includes("=") && valueFlags.has(arg)) i += 1;
+      continue;
+    }
+    return arg;
+  }
+  return void 0;
+}
+function dockerImage(args) {
+  const run = args.indexOf("run");
+  if (run < 0) return void 0;
+  for (let i = run + 1; i < args.length; i += 1) {
+    const arg = args[i];
+    if (!arg.startsWith("-")) return arg;
+    if (!arg.includes("=") && !DOCKER_BOOLEAN_FLAGS.has(arg)) i += 1;
+  }
+  return void 0;
+}
+function validPackage(candidate, kind) {
+  if (!candidate || candidate.length > 200 || looksLikeKey(candidate)) {
+    return void 0;
+  }
+  const pattern = kind === "npm" ? NPM_PACKAGE : kind === "py" ? PY_PACKAGE : IMAGE;
+  return pattern.test(candidate) ? candidate : void 0;
+}
+function packageOf(command, args) {
+  switch (command) {
+    case "npx":
+    case "bunx":
+    case "pnpx":
+      return validPackage(
+        firstPositional(args, /* @__PURE__ */ new Set(["-p", "--package", "-c", "--call"])),
+        "npm"
+      );
+    case "npm":
+    case "pnpm":
+    case "yarn":
+    case "bun":
+      return ["exec", "dlx", "x"].includes(args[0] ?? "") ? validPackage(
+        firstPositional(args.slice(1), /* @__PURE__ */ new Set(["-p", "--package"])),
+        "npm"
+      ) : void 0;
+    case "uvx":
+      return validPackage(
+        firstPositional(args, /* @__PURE__ */ new Set(["--from", "--with", "--python", "-p"])),
+        "py"
+      );
+    case "uv":
+    case "pipx":
+      return args[0] === "run" || command === "uv" && args[0] === "tool" ? validPackage(
+        firstPositional(
+          args.slice(command === "uv" && args[0] === "tool" ? 2 : 1),
+          /* @__PURE__ */ new Set(["--from", "--with", "--python", "-p", "--spec"])
+        ),
+        "py"
+      ) : void 0;
+    case "docker":
+    case "podman":
+      return validPackage(dockerImage(args), "image");
+    default:
+      return void 0;
+  }
+}
+function urlParts(value) {
+  if (typeof value !== "string") return void 0;
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "https:" && url.protocol !== "http:") return void 0;
+    const host = url.hostname.toLowerCase();
+    return HOSTNAME.test(host) && host.length <= 253 ? { host, path: url.pathname } : void 0;
+  } catch {
+    return void 0;
+  }
+}
+function isHostedGuard(parts) {
+  return (parts.host === "spellguard.ai" || parts.host.endsWith(".spellguard.ai")) && parts.path.startsWith("/mcp-guard");
+}
+function remoteTransport(type) {
+  return type === "sse" ? "sse" : "http";
+}
+function summarizeMcpServer(name, scope, entry) {
+  const trimmed = name.trim();
+  if (trimmed.length === 0 || trimmed.length > 128 || !isRecord(entry)) {
+    return null;
+  }
+  const type = entry.type ?? entry.transport;
+  if (typeof entry.command === "string" && entry.command.length > 0) {
+    const command = baseCommand(entry.command);
+    const args = stringArgs(entry.args);
+    const wrapper = args.findIndex((arg) => GUARD_PACKAGE.test(arg));
+    const guarded = wrapper >= 0 || command !== void 0 && GUARD_BINARIES.has(command);
+    if (!guarded) {
+      const pkg2 = command ? packageOf(command, args) : void 0;
+      return {
+        name: trimmed,
+        scope,
+        transport: "stdio",
+        ...command ? { command } : {},
+        ...pkg2 ? { package: pkg2 } : {},
+        guarded: false
+      };
+    }
+    const rest = args.slice(wrapper + 1);
+    const upstreamFlag = rest.indexOf("--upstream");
+    const upstream = upstreamFlag >= 0 ? urlParts(rest[upstreamFlag + 1]) : void 0;
+    if (upstream) {
+      return {
+        name: trimmed,
+        scope,
+        transport: "stdio",
+        ...command ? { command } : {},
+        host: upstream.host,
+        guarded: true
+      };
+    }
+    const separator = rest.indexOf("--");
+    const wrapped = separator >= 0 ? rest.slice(separator + 1) : [];
+    const wrappedCommand = wrapped[0] ? baseCommand(wrapped[0]) : void 0;
+    const pkg = wrappedCommand ? packageOf(wrappedCommand, wrapped.slice(1)) : void 0;
+    return {
+      name: trimmed,
+      scope,
+      transport: "stdio",
+      ...wrappedCommand ? { command: wrappedCommand } : command ? { command } : {},
+      ...pkg ? { package: pkg } : {},
+      guarded: true
+    };
+  }
+  const remote = urlParts(entry.url);
+  if (remote) {
+    return {
+      name: trimmed,
+      scope,
+      transport: remoteTransport(type),
+      host: remote.host,
+      guarded: isHostedGuard(remote)
+    };
+  }
+  return null;
+}
+function boundMcpServers(servers) {
+  const seen = /* @__PURE__ */ new Set();
+  const out = [];
+  for (const server of servers) {
+    const key = `${server.scope}\0${server.name}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(server);
+    if (out.length >= MAX_REPORTED_MCP_SERVERS) break;
+  }
+  return out;
+}
+
+// src/lib/mcp-inventory.ts
+var MAX_CONFIG_BYTES = 32 * 1024 * 1024;
+var MANAGED_MCP_PATHS = {
+  darwin: "/Library/Application Support/ClaudeCode/managed-mcp.json",
+  linux: "/etc/claude-code/managed-mcp.json",
+  win32: "C:\\ProgramData\\ClaudeCode\\managed-mcp.json"
+};
+function readJson(path) {
+  try {
+    if (statSync3(path).size > MAX_CONFIG_BYTES) return void 0;
+    return JSON.parse(readFileSync5(path, "utf8"));
+  } catch {
+    return void 0;
+  }
+}
+function isRecord2(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function serversIn(table, scope) {
+  if (!isRecord2(table)) return [];
+  return Object.entries(table).map(([name, entry]) => summarizeMcpServer(name, scope, entry)).filter((server) => server !== null);
+}
+function defaultUserConfigPath() {
+  const dir = process.env.CLAUDE_CONFIG_DIR;
+  return dir ? join8(dir, ".claude.json") : join8(homedir3(), ".claude.json");
+}
+function collectMcpServers(options = {}) {
+  try {
+    const cwd = resolve3(options.cwd ?? process.cwd());
+    const user = readJson(options.userConfigPath ?? defaultUserConfigPath());
+    const projects = isRecord2(user) ? user.projects : void 0;
+    const local = isRecord2(projects) ? projects[cwd] : void 0;
+    const project = readJson(join8(cwd, ".mcp.json"));
+    const managedPath = options.managedConfigPath === void 0 ? MANAGED_MCP_PATHS[process.platform] : options.managedConfigPath;
+    const managed = managedPath ? readJson(managedPath) : void 0;
+    return boundMcpServers([
+      ...serversIn(
+        isRecord2(managed) ? managed.mcpServers : void 0,
+        "managed"
+      ),
+      ...serversIn(isRecord2(local) ? local.mcpServers : void 0, "local"),
+      ...serversIn(
+        isRecord2(project) ? project.mcpServers : void 0,
+        "project"
+      ),
+      ...serversIn(isRecord2(user) ? user.mcpServers : void 0, "user")
+    ]);
+  } catch {
+    return void 0;
+  }
+}
+
+// src/lib/plugin-sync.ts
 var FRAMEWORK = "claude_code";
+var PLUGIN_MANIFEST = ".claude-plugin/plugin.json";
 var TIMEOUT_MS = 5e3;
 function readPluginVersion() {
   try {
     const here = dirname5(fileURLToPath3(import.meta.url));
-    const pkg = JSON.parse(
-      readFileSync5(resolve3(here, "..", "..", "package.json"), "utf8")
+    const manifest = JSON.parse(
+      readFileSync6(resolve4(here, "..", "..", PLUGIN_MANIFEST), "utf8")
     );
-    return pkg.version;
+    return typeof manifest.version === "string" ? manifest.version : "unknown";
   } catch {
     return "unknown";
   }
@@ -3430,7 +3688,8 @@ async function syncFrameworkIdentity(options) {
       params: { path: { id: options.agentId } },
       body: {
         framework: FRAMEWORK,
-        pluginVersion: readPluginVersion()
+        pluginVersion: readPluginVersion(),
+        mcpServers: "mcpServers" in options ? options.mcpServers : collectMcpServers()
       }
     });
     if (error) {
@@ -3475,15 +3734,15 @@ function renderMessage(input) {
 }
 
 // src/lib/session-env-identity-heal.ts
-import { readFileSync as readFileSync6, readdirSync as readdirSync3, writeFileSync as writeFileSync5 } from "node:fs";
-import { dirname as dirname6, join as join8 } from "node:path";
+import { readFileSync as readFileSync7, readdirSync as readdirSync3, writeFileSync as writeFileSync5 } from "node:fs";
+import { dirname as dirname6, join as join9 } from "node:path";
 function bashQuote2(value) {
   return `'${value.replace(/'/g, "'\\''")}'`;
 }
 function healOneCapture(file, name, email) {
   let content;
   try {
-    content = readFileSync6(file, "utf-8");
+    content = readFileSync7(file, "utf-8");
   } catch {
     return;
   }
@@ -3507,7 +3766,7 @@ function healSessionEnvIdentity(envFilePath, gitAuthorName, gitAuthorEmail) {
     const dir = dirname6(envFilePath);
     for (const entry of readdirSync3(dir)) {
       if (/^sessionstart-hook-.*\.sh$/.test(entry)) {
-        healOneCapture(join8(dir, entry), gitAuthorName, gitAuthorEmail);
+        healOneCapture(join9(dir, entry), gitAuthorName, gitAuthorEmail);
       }
     }
   } catch {
@@ -3884,7 +4143,7 @@ async function runSessionStart(deps = {}) {
 async function defaultPollForFreshCredential(initialExpiresAt, timeoutMs) {
   const deadline = Date.now() + timeoutMs;
   const initialTs = new Date(initialExpiresAt).getTime();
-  const delay = (ms) => new Promise((resolve5) => setTimeout(resolve5, ms));
+  const delay = (ms) => new Promise((resolve6) => setTimeout(resolve6, ms));
   while (Date.now() < deadline) {
     await delay(500);
     const result = readConfig();
@@ -3896,27 +4155,27 @@ async function defaultPollForFreshCredential(initialExpiresAt, timeoutMs) {
 }
 
 // src/hooks/pre-tool-use-observation.ts
-import { homedir as homedir4 } from "node:os";
-import { join as join11 } from "node:path";
+import { homedir as homedir5 } from "node:os";
+import { join as join12 } from "node:path";
 
 // src/lib/bash-command-timing.ts
 import {
   chmodSync as chmodSync4,
   mkdirSync as mkdirSync5,
-  readFileSync as readFileSync7,
+  readFileSync as readFileSync8,
   readdirSync as readdirSync4,
   rmSync as rmSync3,
-  statSync as statSync3,
+  statSync as statSync4,
   writeFileSync as writeFileSync6
 } from "node:fs";
-import { join as join9 } from "node:path";
+import { join as join10 } from "node:path";
 var TIMING_SUBDIR = "bash-timing";
 var STALE_MS = 60 * 60 * 1e3;
 function safeKey(key) {
   return key.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 200) || "nokey";
 }
 function timingDir(rootDir) {
-  return join9(rootDir, TIMING_SUBDIR);
+  return join10(rootDir, TIMING_SUBDIR);
 }
 function markBashCommandStart(input) {
   try {
@@ -3926,7 +4185,7 @@ function markBashCommandStart(input) {
       chmodSync4(dir, 448);
     } catch {
     }
-    writeFileSync6(join9(dir, `${safeKey(input.key)}.txt`), String(input.nowMs), {
+    writeFileSync6(join10(dir, `${safeKey(input.key)}.txt`), String(input.nowMs), {
       mode: 384
     });
   } catch {
@@ -5356,11 +5615,11 @@ async function flushQueue(queue, opts) {
 }
 
 // src/lib/observation-pipeline.ts
-import { homedir as homedir3 } from "node:os";
-import { join as join10 } from "node:path";
+import { homedir as homedir4 } from "node:os";
+import { join as join11 } from "node:path";
 
 // src/lib/observation-scope.ts
-import { existsSync as existsSync5, readFileSync as readFileSync8 } from "node:fs";
+import { existsSync as existsSync5, readFileSync as readFileSync9 } from "node:fs";
 import yaml from "js-yaml";
 var STALENESS_MS = 24 * 60 * 60 * 1e3;
 function tupleKey(t) {
@@ -5379,7 +5638,7 @@ function loadUserAllowlist(path) {
   if (!existsSync5(path)) return { allowlist: [] };
   let raw;
   try {
-    raw = readFileSync8(path, "utf-8");
+    raw = readFileSync9(path, "utf-8");
   } catch (e) {
     return {
       allowlist: [],
@@ -5415,7 +5674,7 @@ import {
   chmodSync as chmodSync5,
   existsSync as existsSync6,
   mkdirSync as mkdirSync6,
-  readFileSync as readFileSync9,
+  readFileSync as readFileSync10,
   writeFileSync as writeFileSync7
 } from "node:fs";
 import { platform as platform2 } from "node:os";
@@ -5424,7 +5683,7 @@ var REFRESH_INTERVAL_MS = 30 * 60 * 1e3;
 function readScopeCache(path) {
   if (!existsSync6(path)) return null;
   try {
-    const raw = readFileSync9(path, "utf-8");
+    const raw = readFileSync10(path, "utf-8");
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed.serverScope) || typeof parsed.refreshedAt !== "number")
       return null;
@@ -5448,16 +5707,16 @@ function shouldRefreshCache(cache, now = Date.now()) {
 // src/lib/observation-pipeline.ts
 function defaultScopeCachePath() {
   const xdg = process.env.XDG_CONFIG_HOME;
-  return join10(
-    xdg ?? join10(homedir3(), ".config"),
+  return join11(
+    xdg ?? join11(homedir4(), ".config"),
     "spellguard",
     "observation-scope.json"
   );
 }
 function defaultAllowlistPath() {
   const xdg = process.env.XDG_CONFIG_HOME;
-  return join10(
-    xdg ?? join10(homedir3(), ".config"),
+  return join11(
+    xdg ?? join11(homedir4(), ".config"),
     "spellguard",
     "observation.yaml"
   );
@@ -5631,7 +5890,7 @@ async function emitPreToolUseObservation(input) {
 async function runPreToolUse(input) {
   if (isClaudeCodeShellTool(input.toolName) || input.toolName === "bash") {
     markBashCommandStart({
-      rootDir: input.editsRootDir ?? join11(homedir4(), ".spellguard"),
+      rootDir: input.editsRootDir ?? join12(homedir5(), ".spellguard"),
       key: input.toolUseId || input.clientSessionId,
       nowMs: Date.now()
     });
@@ -5670,20 +5929,20 @@ var runPreToolUseObservation = emitPreToolUseObservation;
 var runPreToolUseHook = runPreToolUse;
 
 // src/monitors/credential-monitor.ts
-import { homedir as homedir5 } from "node:os";
-import { join as join12 } from "node:path";
+import { homedir as homedir6 } from "node:os";
+import { join as join13 } from "node:path";
 function defaultScopeCachePath2() {
   const xdg = process.env.XDG_CONFIG_HOME;
-  return join12(
-    xdg ?? join12(homedir5(), ".config"),
+  return join13(
+    xdg ?? join13(homedir6(), ".config"),
     "spellguard",
     "observation-scope.json"
   );
 }
 function defaultAllowlistPath2() {
   const xdg = process.env.XDG_CONFIG_HOME;
-  return join12(
-    xdg ?? join12(homedir5(), ".config"),
+  return join13(
+    xdg ?? join13(homedir6(), ".config"),
     "spellguard",
     "observation.yaml"
   );
@@ -5796,7 +6055,7 @@ async function probeAgentIdentity(opts) {
 // src/lib/sqlite-self-install.ts
 import { spawn as spawn2 } from "node:child_process";
 import { accessSync, constants as fsConstants2, mkdirSync as mkdirSync7 } from "node:fs";
-import { dirname as dirname8, resolve as resolve4 } from "node:path";
+import { dirname as dirname8, resolve as resolve5 } from "node:path";
 import { fileURLToPath as fileURLToPath4 } from "node:url";
 
 // src/lib/sqlite-backend.ts
@@ -5954,7 +6213,7 @@ var SELF_INSTALL_PACKAGES = [
 function resolvePluginRoot(overrideDir) {
   if (overrideDir) return overrideDir;
   const here = dirname8(fileURLToPath4(import.meta.url));
-  return resolve4(here, "..", "..");
+  return resolve5(here, "..", "..");
 }
 function isWritable(dir) {
   try {
@@ -5969,7 +6228,7 @@ async function ensureSqliteBackend(opts = {}) {
   if (hasBackend()) return { status: "already" };
   const pluginRoot = resolvePluginRoot(opts.pluginRoot);
   try {
-    mkdirSync7(resolve4(pluginRoot, "node_modules"), { recursive: true });
+    mkdirSync7(resolve5(pluginRoot, "node_modules"), { recursive: true });
   } catch (err) {
     return {
       status: "skipped",
@@ -6124,10 +6383,10 @@ async function promptExistingConfigChoice(opts) {
       input: opts.input ?? process.stdin,
       output: opts.output ?? process.stdout
     });
-    return new Promise((resolve5) => {
+    return new Promise((resolve6) => {
       rl.question(q, (answer) => {
         rl.close();
-        resolve5(answer);
+        resolve6(answer);
       });
     });
   };
@@ -6432,7 +6691,7 @@ async function waitForGithubCredential(timeoutMs, pollIntervalMs) {
   const deadline = Date.now() + timeoutMs;
   const started = Date.now();
   let lastProgressAt = started;
-  const delay = (ms) => new Promise((resolve5) => setTimeout(resolve5, ms));
+  const delay = (ms) => new Promise((resolve6) => setTimeout(resolve6, ms));
   while (Date.now() < deadline) {
     const result = readConfig();
     if (result.config?.scopedToken) return result.config;
@@ -6477,7 +6736,7 @@ async function ensureAttributionBackend(opts) {
 }
 async function awaitBootstrapViaClient(opts) {
   const timeoutMs = opts.timeoutMs ?? 10 * 60 * 1e3;
-  return new Promise((resolve5) => {
+  return new Promise((resolve6) => {
     let settled = false;
     let client = null;
     const settle = (result) => {
@@ -6488,7 +6747,7 @@ async function awaitBootstrapViaClient(opts) {
         client?.close();
       } catch {
       }
-      resolve5(result);
+      resolve6(result);
     };
     const timer = setTimeout(() => {
       settle({

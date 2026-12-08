@@ -64,6 +64,7 @@ export interface paths {
           'application/json': {
             framework: string;
             pluginVersion?: string;
+            mcpServers?: components['schemas']['PluginMcpServer'][];
           };
         };
       };
@@ -716,6 +717,17 @@ export interface components {
       updatedAt: string;
       loginState?: string | null;
       loginUrl?: string | null;
+    };
+    PluginMcpServer: {
+      name: string;
+      /** @enum {string} */
+      scope: 'user' | 'project' | 'local' | 'managed';
+      /** @enum {string} */
+      transport: 'stdio' | 'http' | 'sse';
+      command?: string;
+      package?: string;
+      host?: string;
+      guarded: boolean;
     };
     AgentSelfDeregisterResponse: {
       /** @enum {boolean} */

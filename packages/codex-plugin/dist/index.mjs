@@ -1712,13 +1712,13 @@ var AgentControlClient = class {
     if (!this.#ps) throw new Error("client not started");
     const clientMsgId = crypto.randomUUID();
     const timeoutMs = opts.timeoutMs ?? 3e4;
-    return await new Promise((resolve5, reject) => {
+    return await new Promise((resolve6, reject) => {
       const timer = setTimeout(() => {
         this.#pendingRequests.delete(clientMsgId);
         reject(new Error("credential_request_timeout"));
       }, timeoutMs);
       this.#pendingRequests.set(clientMsgId, {
-        resolve: resolve5,
+        resolve: resolve6,
         reject,
         timer,
         requestedProvider: args.provider,
@@ -2554,7 +2554,7 @@ function createManagementClient(opts) {
     if (!retryOn5xx) return baseFetch(req);
     const first = await baseFetch(req.clone());
     if (first.status >= 500) {
-      await new Promise((resolve5) => setTimeout(resolve5, retryDelay));
+      await new Promise((resolve6) => setTimeout(resolve6, retryDelay));
       return baseFetch(req);
     }
     return first;
@@ -3793,1038 +3793,14 @@ function defaultSpawnDaemon(execPath, args, opts) {
 }
 
 // src/lib/plugin-sync.ts
-import { readFileSync as readFileSync4 } from "node:fs";
-import { dirname as dirname4, resolve as resolve2 } from "node:path";
+import { readFileSync as readFileSync5 } from "node:fs";
+import { dirname as dirname4, resolve as resolve3 } from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
-var FRAMEWORK = "codex";
-var TIMEOUT_MS = 5e3;
-function readPluginVersion() {
-  try {
-    const here = dirname4(fileURLToPath2(import.meta.url));
-    const pkg = JSON.parse(
-      readFileSync4(resolve2(here, "..", "..", "package.json"), "utf8")
-    );
-    return pkg.version;
-  } catch {
-    return "unknown";
-  }
-}
-async function syncFrameworkIdentity(options) {
-  const base = options.managementUrl.replace(/\/v1\/?$/, "").replace(/\/$/, "");
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
-  try {
-    const api = createManagementClient({
-      baseUrl: base,
-      agentId: options.agentId,
-      agentSecret: options.agentSecret,
-      // The plugin-sync route is authed with Authorization: Bearer
-      // (requireAgentBearer), not the X-Spellguard-Agent-* headers.
-      auth: "bearer",
-      fetchImpl: (input, init) => (options.fetchImpl ?? fetch)(input, {
-        ...init,
-        signal: controller.signal
-      })
-    });
-    const { error, response } = await api.POST("/agents/{id}/plugin-sync", {
-      params: { path: { id: options.agentId } },
-      body: {
-        framework: FRAMEWORK,
-        pluginVersion: readPluginVersion()
-      }
-    });
-    if (error) {
-      console.error(
-        JSON.stringify({
-          event: "plugin_sync.failed",
-          status: response.status,
-          agentId: options.agentId
-        })
-      );
-      return;
-    }
-    console.error(
-      JSON.stringify({
-        event: "plugin_sync.ok",
-        agentId: options.agentId
-      })
-    );
-  } catch (err) {
-    console.error(
-      JSON.stringify({
-        event: "plugin_sync.failed",
-        error: err.message,
-        agentId: options.agentId
-      })
-    );
-  } finally {
-    clearTimeout(timer);
-  }
-}
 
-// src/lib/probe-identity.ts
-async function probeAgentIdentity(opts) {
-  try {
-    const api = createManagementClient({
-      baseUrl: opts.baseUrl,
-      agentId: opts.agentId,
-      agentSecret: opts.agentSecret,
-      fetchImpl: opts.fetchImpl
-    });
-    const { error, response } = await api.GET("/credentials/github/status", {
-      params: { query: { scoped_token_id: opts.scopedTokenId ?? "" } }
-    });
-    if (!error) return "ok";
-    const status = response?.status;
-    if (opts.scopedTokenId) {
-      return isAgentGoneStatus(status) ? "gone" : "transient";
-    }
-    return status === 401 ? "gone" : "transient";
-  } catch {
-    return "transient";
-  }
-}
-
-// src/lib/render-message.ts
-var __renderedForTest = [];
-function formatRenderLine(input) {
-  const prefix = input.level === "error" ? "[spellguard error]" : input.level === "warn" ? "[spellguard warn]" : "[spellguard]";
-  return input.detail ? `${prefix} ${input.message} \u2014 ${input.detail}` : `${prefix} ${input.message}`;
-}
-function renderMessage(input) {
-  __renderedForTest.push(input);
-  process.stderr.write(`${formatRenderLine(input)}
-`);
-}
-
-// src/lib/sqlite-self-install.ts
-import { spawn as spawn2 } from "node:child_process";
-import { accessSync, constants as fsConstants2, mkdirSync as mkdirSync3 } from "node:fs";
-import { dirname as dirname5, resolve as resolve3 } from "node:path";
-import { fileURLToPath as fileURLToPath3 } from "node:url";
-
-// src/lib/sqlite-backend.ts
-import { createRequire } from "node:module";
-var localRequire = typeof __require === "function" ? __require : createRequire(import.meta.url);
-function suppressSqliteExperimentalWarning() {
-  const original = process.emitWarning;
-  process.emitWarning = ((warning, ...rest) => {
-    const optsOrType = rest[0];
-    const type = typeof optsOrType === "object" && optsOrType !== null ? optsOrType.type : optsOrType;
-    const name = typeof warning === "object" ? warning?.name : void 0;
-    const message = typeof warning === "string" ? warning : warning?.message ?? "";
-    const isSqliteExperimental = type === "ExperimentalWarning" || name === "ExperimentalWarning" || typeof message === "string" && message.includes("SQLite is an experimental");
-    if (isSqliteExperimental) return;
-    return original.call(process, warning, ...rest);
-  });
-  return () => {
-    process.emitWarning = original;
-  };
-}
-function namedParamsIn(sql) {
-  const names = /* @__PURE__ */ new Set();
-  const re = /[@:$]([A-Za-z_][A-Za-z0-9_]*)/g;
-  let m = re.exec(sql);
-  while (m !== null) {
-    names.add(m[1]);
-    m = re.exec(sql);
-  }
-  return names;
-}
-function pickKnownParams(params, known) {
-  if (!params) return params;
-  const out = {};
-  for (const key of Object.keys(params)) {
-    const bare = key.replace(/^[@:$]/, "");
-    if (known.has(bare)) out[bare] = params[key];
-  }
-  return out;
-}
-function adaptNodeSqlite(DatabaseSync) {
-  return {
-    kind: "node:sqlite",
-    open(dbPath) {
-      const db = new DatabaseSync(dbPath);
-      const wrapStatement = (sql) => {
-        const stmt = db.prepare(sql);
-        const known = namedParamsIn(sql);
-        return {
-          run(params) {
-            return stmt.run(pickKnownParams(params, known) ?? {});
-          },
-          get(params) {
-            return stmt.get(pickKnownParams(params, known) ?? {});
-          },
-          all(params) {
-            return stmt.all(pickKnownParams(params, known) ?? {});
-          }
-        };
-      };
-      return {
-        exec(sql) {
-          db.exec(sql);
-        },
-        prepare: wrapStatement,
-        pragma(directive) {
-          db.exec(`PRAGMA ${directive}`);
-        },
-        close() {
-          db.close();
-        }
-      };
-    }
-  };
-}
-function adaptBetterSqlite3(Database) {
-  return {
-    kind: "better-sqlite3",
-    open(dbPath) {
-      const db = new Database(dbPath);
-      const wrapStatement = (sql) => {
-        const stmt = db.prepare(sql);
-        const known = namedParamsIn(sql);
-        return {
-          // better-sqlite3 ignores extra keys already, but we sanitize too so
-          // both backends receive the exact same bind object.
-          run(params) {
-            const p = pickKnownParams(params, known);
-            return p ? stmt.run(p) : stmt.run();
-          },
-          get(params) {
-            const p = pickKnownParams(params, known);
-            return p ? stmt.get(p) : stmt.get();
-          },
-          all(params) {
-            const p = pickKnownParams(params, known);
-            return p ? stmt.all(p) : stmt.all();
-          }
-        };
-      };
-      return {
-        exec(sql) {
-          db.exec(sql);
-        },
-        prepare: wrapStatement,
-        pragma(directive) {
-          db.pragma(directive);
-        },
-        close() {
-          db.close();
-        }
-      };
-    }
-  };
-}
-function tryNodeSqlite() {
-  const restore = suppressSqliteExperimentalWarning();
-  try {
-    const mod = localRequire("node:sqlite");
-    if (!mod?.DatabaseSync) return null;
-    const backend2 = adaptNodeSqlite(mod.DatabaseSync);
-    const probe = backend2.open(":memory:");
-    probe.exec("CREATE TABLE __probe (x); DROP TABLE __probe;");
-    probe.close();
-    return backend2;
-  } catch {
-    return null;
-  } finally {
-    restore();
-  }
-}
-function tryBetterSqlite3() {
-  try {
-    const Database = localRequire("better-sqlite3");
-    return adaptBetterSqlite3(Database);
-  } catch {
-    return null;
-  }
-}
-var cachedBackend;
-function loadSqliteBackend() {
-  if (cachedBackend !== void 0) return cachedBackend;
-  cachedBackend = tryNodeSqlite() ?? tryBetterSqlite3() ?? null;
-  return cachedBackend;
-}
-function hasUsableSqliteBackend() {
-  return loadSqliteBackend() !== null;
-}
-
-// src/lib/sqlite-self-install.ts
-var SELF_INSTALL_PACKAGES = [
-  "better-sqlite3@^12",
-  "bindings@^1",
-  "file-uri-to-path@^1"
-];
-function resolvePluginRoot(overrideDir) {
-  if (overrideDir) return overrideDir;
-  const here = dirname5(fileURLToPath3(import.meta.url));
-  return resolve3(here, "..", "..");
-}
-function isWritable(dir) {
-  try {
-    accessSync(dir, fsConstants2.W_OK);
-    return true;
-  } catch {
-    return false;
-  }
-}
-async function ensureSqliteBackend(opts = {}) {
-  const hasBackend = opts.hasBackend ?? hasUsableSqliteBackend;
-  if (hasBackend()) return { status: "already" };
-  const pluginRoot = resolvePluginRoot(opts.pluginRoot);
-  try {
-    mkdirSync3(resolve3(pluginRoot, "node_modules"), { recursive: true });
-  } catch (err) {
-    return {
-      status: "skipped",
-      installDir: pluginRoot,
-      reason: `plugin directory is not writable (${err.message})`
-    };
-  }
-  if (!isWritable(pluginRoot)) {
-    return {
-      status: "skipped",
-      installDir: pluginRoot,
-      reason: "plugin directory is not writable"
-    };
-  }
-  const runInstall = opts.runInstall ?? defaultNpmInstall;
-  let installOutcome;
-  try {
-    installOutcome = await runInstall({
-      cwd: pluginRoot,
-      packages: SELF_INSTALL_PACKAGES
-    });
-  } catch (err) {
-    return {
-      status: "failed",
-      installDir: pluginRoot,
-      reason: `npm install could not run (${err.message}); is npm on PATH?`
-    };
-  }
-  if (installOutcome.code !== 0) {
-    return {
-      status: "failed",
-      installDir: pluginRoot,
-      reason: `npm install exited ${installOutcome.code}${installOutcome.stderr ? `: ${installOutcome.stderr.trim()}` : ""}`
-    };
-  }
-  const hasAfter = opts.hasBackendAfter ?? hasUsableSqliteBackend;
-  if (!hasAfter()) {
-    return {
-      status: "failed",
-      installDir: pluginRoot,
-      reason: "better-sqlite3 installed but did not load (no prebuilt binary for this platform/arch?)"
-    };
-  }
-  return { status: "installed", installDir: pluginRoot };
-}
-function defaultNpmInstall(args) {
-  return new Promise((resolveP, rejectP) => {
-    const child = spawn2(
-      "npm",
-      [
-        "install",
-        "--no-save",
-        "--no-audit",
-        "--no-fund",
-        "--prefer-offline",
-        ...args.packages
-      ],
-      {
-        cwd: args.cwd,
-        // Inherit stdout so prebuild-install progress is visible; capture
-        // stderr so we can surface a concise reason on failure.
-        stdio: ["ignore", "inherit", "pipe"],
-        env: process.env
-      }
-    );
-    let stderr = "";
-    child.stderr?.on("data", (chunk) => {
-      stderr += String(chunk);
-    });
-    child.on("error", rejectP);
-    child.on("close", (code) => resolveP({ code: code ?? 1, stderr }));
-  });
-}
-
-// src/lib/stop-daemons.ts
-import { readFileSync as readFileSync5, readdirSync as readdirSync2, unlinkSync as unlinkSync2 } from "node:fs";
-import { join as join4 } from "node:path";
-function stopLocalDaemons(opts) {
-  const dir = join4(opts?.configDir ?? defaultConfigDir(), "agents");
-  const kill = opts?.killImpl ?? process.kill.bind(process);
-  let entries;
-  try {
-    entries = readdirSync2(dir).filter((f) => f.endsWith(".pid"));
-  } catch {
-    return [];
-  }
-  const stopped = [];
-  for (const f of entries) {
-    const p = join4(dir, f);
-    let pid;
-    try {
-      pid = Number.parseInt(readFileSync5(p, "utf8").trim(), 10);
-    } catch {
-      continue;
-    }
-    if (!Number.isInteger(pid) || pid <= 0) continue;
-    const agentId = f.slice(0, -".pid".length);
-    const signalled = opts?.killImpl ? (() => {
-      try {
-        kill(pid, "SIGTERM");
-        return true;
-      } catch {
-        return false;
-      }
-    })() : signalOwnedCredentialDaemon({
-      pid,
-      agentId,
-      configDir: opts?.configDir ?? defaultConfigDir(),
-      signal: "SIGTERM"
-    });
-    if (!signalled) continue;
-    stopped.push(pid);
-    try {
-      unlinkSync2(p);
-    } catch {
-    }
-  }
-  return stopped;
-}
-
-// src/skills/spellguard-setup.ts
-var DEFAULT_SPELLGUARD_BASE = (() => { const v = process.env.SPELLGUARD_BASE_URL; if (!v) throw new Error('SPELLGUARD_BASE_URL is not set. Set it to your Spellguard console URL, e.g. export SPELLGUARD_BASE_URL=https://your-spellguard-console.example.com'); return v; })();
-async function pollChannelToken(apiBaseUrl, nonce, opts = {}) {
-  const pollIntervalMs = opts.pollIntervalMs ?? 2e3;
-  const maxAttempts = opts.maxAttempts ?? 300;
-  const fetchImpl = opts.fetchImpl ?? fetch;
-  const base = apiBaseUrl.replace(/\/$/, "");
-  const url = `${base}/v1/bootstrap/channel-token/${encodeURIComponent(nonce)}`;
-  for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    if (opts.signal?.aborted) throw new Error("aborted");
-    const res = await fetchImpl(url).catch(() => null);
-    if (res?.ok) {
-      const body = await res.json();
-      if (body.channelToken && body.userId && body.orgId && body.agentName) {
-        return {
-          channelToken: body.channelToken,
-          userId: body.userId,
-          orgId: body.orgId,
-          agentName: body.agentName,
-          reason: body.reason,
-          agentId: body.agentId
-        };
-      }
-    } else if (res && res.status !== 404) {
-      let errText = "";
-      try {
-        errText = await res.text();
-      } catch {
-      }
-      throw new Error(
-        `channel-token poll failed: ${res.status}${errText ? ` ${errText}` : ""}`
-      );
-    }
-    if (attempt < maxAttempts - 1) {
-      await new Promise((r) => setTimeout(r, pollIntervalMs));
-    }
-  }
-  throw new Error(
-    "Channel token not minted within 10 minutes \u2014 user may not have visited /setup in their browser or submitted the agent name form."
-  );
-}
-function generateNonce() {
-  return randomBytes(32).toString("base64url");
-}
-var INITIATING_FRAMEWORK = FRAMEWORK;
-async function registerInitiatingFramework(baseUrl, nonce, opts = {}) {
-  const fetchImpl = opts.fetchImpl ?? fetch;
-  const base = baseUrl.replace(/\/$/, "");
-  try {
-    await fetchImpl(`${base}/v1/bootstrap/register-framework`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ nonce, framework: INITIATING_FRAMEWORK })
-    });
-  } catch {
-  }
-}
-function dashboardUrl(baseUrl, nonce) {
-  return `${baseUrl.replace(/\/$/, "")}/setup?bootstrap=${encodeURIComponent(nonce)}`;
-}
-async function promptExistingConfigChoice(opts) {
-  const question = [
-    "Spellguard: an existing credential is present. Choose an action:",
-    "  1) Print current identity and exit",
-    "  2) Provision an additional agent (the server keeps the existing agent; the credential stored on THIS machine is replaced)",
-    "  3) Re-authorize (re-binds the same agent identity; only the secret rotates)",
-    "Enter 1, 2, or 3: "
-  ].join("\n");
-  if (!opts.promptFn && !process.stdin.isTTY) {
-    renderMessage({
-      level: "warn",
-      message: "Spellguard: an existing credential is present and no interactive terminal is available. Printing the current identity. To act on it non-interactively, re-run with --choice reauthorize | additional | print."
-    });
-    return "print_identity";
-  }
-  const ask = opts.promptFn ? opts.promptFn : (q) => {
-    const rl = createInterface({
-      input: opts.input ?? process.stdin,
-      output: opts.output ?? process.stdout
-    });
-    return new Promise((resolve5) => {
-      rl.question(q, (answer) => {
-        rl.close();
-        resolve5(answer);
-      });
-    });
-  };
-  for (let i = 0; i < 3; i++) {
-    const raw = (await ask(question)).trim();
-    if (raw === "1") return "print_identity";
-    if (raw === "2") return "provision_additional";
-    if (raw === "3") return "reauthorize";
-    renderMessage({
-      level: "warn",
-      message: `Spellguard: unrecognized choice "${raw}". Enter 1, 2, or 3.`
-    });
-  }
-  renderMessage({
-    level: "warn",
-    message: 'Spellguard: no valid choice after 3 attempts. Defaulting to "print identity and exit".'
-  });
-  return "print_identity";
-}
-function extractBootstrapIdentity(frame) {
-  const rawCreds = frame.credentials;
-  if (!Array.isArray(rawCreds)) {
-    return {
-      ok: false,
-      reason: "malformed_credentials_array",
-      message: "Spellguard: bootstrap frame was malformed (missing credentials array). Re-run @spellguard-setup."
-    };
-  }
-  if (!frame.agent_secret) {
-    return {
-      ok: false,
-      reason: "missing_agent_secret",
-      message: "Spellguard: server bootstrap response missing agent_secret \u2014 out-of-date server version. Please upgrade the server and re-run @spellguard-setup."
-    };
-  }
-  const ghMaybe = rawCreds.find(
-    (c) => typeof c === "object" && c !== null && c.provider === "github"
-  );
-  const pd = ghMaybe?.provider_data;
-  const ghWellFormed = ghMaybe?.scoped_token && pd && typeof pd.git_author_name === "string" && pd.git_author_name.length > 0 && typeof pd.git_author_email === "string" && pd.git_author_email.length > 0;
-  return {
-    ok: true,
-    agentSecret: frame.agent_secret,
-    ...ghWellFormed ? { ghCred: ghMaybe } : {}
-  };
-}
-async function runSpellguardSetup(args = {}) {
-  const baseUrl = args.baseUrl ?? DEFAULT_SPELLGUARD_BASE;
-  const existing = readConfig();
-  let reuseAgentId;
-  let probeSaysGone = false;
-  if (existing.config && !existing.config.revoked) {
-    const probe = await probeAgentIdentity({
-      baseUrl: existing.config.spellguardBaseUrl ?? baseUrl,
-      agentId: existing.config.agentId,
-      agentSecret: existing.config.agentSecret,
-      scopedTokenId: existing.config.scopedTokenId,
-      fetchImpl: args.fetchImpl
-    });
-    if (probe === "gone") {
-      markConfigRevoked();
-      renderMessage({
-        level: "warn",
-        message: "Spellguard: the stored agent is no longer recognized by the server (it was likely deleted or revoked in the dashboard). Starting fresh setup."
-      });
-      probeSaysGone = true;
-    }
-  }
-  if (existing.config && !existing.config.revoked && !probeSaysGone) {
-    const choice = args.existingConfigChoice ? await args.existingConfigChoice() : await promptExistingConfigChoice({});
-    if (choice === "print_identity") {
-      const lines = [
-        "Spellguard: current identity:",
-        `  agent=${existing.config.agentId}`,
-        `  config_dir=${defaultConfigDir()}`
-      ];
-      if (existing.config.scopedTokenId) {
-        lines.push(`  scoped_token_id=${existing.config.scopedTokenId}`);
-      }
-      if (existing.config.expiresAt) {
-        lines.push(`  expires_at=${existing.config.expiresAt}`);
-      }
-      if (existing.config.scopeSummary) {
-        lines.push(
-          `  scope=${describeGithubCredentialScope(existing.config.scopeSummary)}`
-        );
-      } else {
-        lines.push(
-          "  github=not connected (complete the dashboard GitHub-App install to grant repo access)"
-        );
-      }
-      lines.push(
-        "No changes made. Re-run @spellguard-setup to choose a different action."
-      );
-      renderMessage({ level: "info", message: lines.join("\n") });
-      return { ok: true, reason: "print_identity" };
-    }
-    if (choice === "provision_additional") {
-      renderMessage({
-        level: "info",
-        message: "Spellguard: provisioning an additional agent \u2014 choose a unique agent name in the browser form. Note: the local credential on this machine will be replaced by the new one at the end of the flow."
-      });
-    } else {
-      reuseAgentId = existing.config.agentId;
-      renderMessage({
-        level: "info",
-        message: `Spellguard: re-authorizing \u2014 the same agent identity (agent=${existing.config.agentId}) is re-used and only the secret rotates (the server defers rotation until after issuance, so a mid-flow failure does not strand the old secret).`
-      });
-    }
-  }
-  if (existing.config?.revoked) {
-    const cause = existing.config.revokedMessage ? `Spellguard: ${existing.config.revokedMessage}` : "Spellguard: this machine's Spellguard credential was revoked.";
-    renderMessage({
-      level: "warn",
-      message: `${cause}
-
-Re-running setup to RECONNECT this machine. In the browser, choose "Select an existing agent" to re-attach to your existing agent \u2014 it keeps the agent's history and restores its GitHub connection automatically. Only choose "Create a new agent" if you intend to provision a brand-new, separate agent.`
-    });
-  }
-  let agentId = args.agentIdOverride ?? reuseAgentId ?? crypto.randomUUID();
-  const nonce = generateNonce();
-  await registerInitiatingFramework(baseUrl, nonce, {
-    ...args.fetchImpl ? { fetchImpl: args.fetchImpl } : {}
-  });
-  const url = dashboardUrl(baseUrl, nonce);
-  renderMessage({
-    level: "info",
-    message: `Spellguard: open this URL in your browser to complete setup:
-  ${url}
-
-Waiting up to 10 minutes for browser approval and agent name\u2026`
-  });
-  const start = Date.now();
-  const intervalMs = args.intervalMs ?? 3e4;
-  const interval = setInterval(() => {
-    const elapsedSec = Math.floor((Date.now() - start) / 1e3);
-    const m = Math.floor(elapsedSec / 60);
-    const s = elapsedSec % 60;
-    renderMessage({
-      level: "info",
-      message: `Spellguard: still waiting for browser approval (${m}m ${s}s elapsed of 10m).`
-    });
-    args.onProgress?.(elapsedSec);
-  }, intervalMs);
-  let channelToken;
-  let orgId;
-  let agentName;
-  let statementOfReason;
-  let isReattach = false;
-  try {
-    const polled = await pollChannelToken(baseUrl, nonce, {
-      fetchImpl: args.fetchImpl,
-      pollIntervalMs: args.pollIntervalMs,
-      maxAttempts: args.pollMaxAttempts
-    });
-    channelToken = polled.channelToken;
-    orgId = polled.orgId;
-    agentName = polled.agentName;
-    statementOfReason = polled.reason;
-    if (polled.agentId) {
-      agentId = polled.agentId;
-      isReattach = true;
-    }
-  } catch (e) {
-    clearInterval(interval);
-    renderMessage({
-      level: "error",
-      message: `Spellguard: bootstrap timed out waiting for browser approval (${e.message}). Re-run @spellguard-setup to try again.`
-    });
-    return { ok: false, reason: e.message };
-  }
-  const result = await awaitBootstrapViaClient({
-    apiBaseUrl: baseUrl,
-    agentId,
-    nonce,
-    channelToken,
-    orgId,
-    agentName,
-    statementOfReason,
-    WebSocketImpl: args.WebSocketImpl,
-    expectReBootstrap: isReattach
-  });
-  clearInterval(interval);
-  if (!result.ok) {
-    renderMessage({ level: "error", message: result.message });
-    return { ok: false, reason: result.reason };
-  }
-  const { frame } = result;
-  const extracted = extractBootstrapIdentity(frame);
-  if (!extracted.ok) {
-    renderMessage({ level: "error", message: extracted.message });
-    return { ok: false, reason: extracted.reason };
-  }
-  const { agentSecret, ghCred } = extracted;
-  const resolvedAgentId = frame.agent_id ?? agentId;
-  const writtenConfig = {
-    agentId: resolvedAgentId,
-    agentSecret,
-    agentName: frame.agent_name,
-    spellguardBaseUrl: baseUrl,
-    revoked: false,
-    // Persist the bootstrap-frame seq + known_credentials projection
-    // so the daemon's first connect can send a real Resume frame. Without
-    // this, the daemon sends Resume{0, []}, the server's divergence check
-    // fires on every cold start, and any frame pushed between bootstrap
-    // and daemon attach is lost without these fields.
-    lastServerSeq: frame.seq,
-    knownCredentials: ghCred ? [
-      {
-        provider: ghCred.provider,
-        scoped_token_id: ghCred.scoped_token_id ?? ghCred.credential_id
-      }
-    ] : [],
-    // Legacy-server fallthrough: bundle the GitHub fields when the frame
-    // happens to carry them.
-    ...ghCred ? {
-      scopedToken: ghCred.scoped_token,
-      scopedTokenId: ghCred.scoped_token_id ?? ghCred.credential_id,
-      expiresAt: ghCred.expires_at,
-      scopeSummary: ghCred.scope_summary,
-      gitAuthorName: ghCred.provider_data.git_author_name,
-      gitAuthorEmail: ghCred.provider_data.git_author_email
-    } : {}
-  };
-  try {
-    (args.stopDaemons ?? stopLocalDaemons)({
-      configDir: args.daemonConfigDir
-    });
-  } catch {
-  }
-  writeConfig(writtenConfig);
-  const managed = (args.isManagedBox ?? isManagedBox)();
-  const daemonResult = managed ? { daemon: "skipped", reason: "managed_box" } : await ensureCredentialDaemonRunning({
-    config: writtenConfig,
-    spawnDaemon: args.spawnDaemon,
-    configDir: args.daemonConfigDir
-  });
-  await ensureAttributionBackend();
-  if (ghCred) {
-    const lines = [`Spellguard: agent provisioned (agent=${agentId}).`];
-    const authorName = ghCred.provider_data.git_author_name;
-    const authorEmail = ghCred.provider_data.git_author_email;
-    if (authorName && authorEmail) {
-      lines.push(
-        `  Commits will be authored as: ${authorName} <${authorEmail}>`
-      );
-    }
-    lines.push(
-      "  IMPORTANT \u2014 restart your Codex session ONCE now. The git + gh",
-      "  credential helpers are wired via ~/.codex/config.toml, which Codex",
-      "  reads only at startup. After this one restart, token rotation needs",
-      "  no further restarts (and your machine-global ~/.gitconfig is untouched)."
-    );
-    renderMessage({ level: "info", message: lines.join("\n") });
-    return { ok: true, daemon: daemonResult, githubCredential: "bundled" };
-  }
-  const daemonLine = (() => {
-    switch (daemonResult.daemon) {
-      case "spawned":
-        return "  The credential daemon is running and listening for it.";
-      case "restarted":
-        return `  Spellguard replaced an obsolete or unhealthy credential daemon. The new daemon is running (pid ${daemonResult.pid}).`;
-      case "already-running":
-        return `  The credential daemon is already running (pid ${daemonResult.pid}) and listening for it.`;
-      case "starting":
-        return `  The credential daemon is starting (pid ${daemonResult.pid}); credential delivery is pending.`;
-      case "skipped":
-        return daemonResult.reason === "managed_box" ? "  The managed-box daemon owns credential delivery on this machine." : `  Credential-daemon startup was skipped (${daemonResult.reason}).`;
-      case "unavailable":
-        return `  WARNING: the credential daemon is unavailable (${daemonResult.reason}). Inspect the daemon log before requesting a new credential.`;
-      default: {
-        const exhaustive = daemonResult;
-        return exhaustive;
-      }
-    }
-  })();
-  renderMessage({
-    level: "info",
-    message: [
-      `Spellguard: agent provisioned (agent=${agentId}).`,
-      "  Next: open the dashboard and connect GitHub on this agent to grant",
-      "  repo access \u2014 the GitHub credential lands in your local config the",
-      "  moment that completes.",
-      daemonLine
-    ].join("\n")
-  });
-  const waitMs = args.credentialWaitMs ?? DEFAULT_CREDENTIAL_WAIT_MS;
-  let delivered = null;
-  if ((daemonResult.daemon === "spawned" || daemonResult.daemon === "restarted" || daemonResult.daemon === "already-running") && waitMs > 0) {
-    renderMessage({
-      level: "info",
-      message: `Spellguard: waiting up to ${Math.round(waitMs / 6e4)} minute(s) for the GitHub credential (Ctrl-C is safe \u2014 the daemon keeps listening)\u2026`
-    });
-    delivered = await waitForGithubCredential(
-      waitMs,
-      args.credentialPollIntervalMs ?? 2e3
-    );
-  }
-  if (delivered?.scopeSummary) {
-    const author = delivered.gitAuthorName && delivered.gitAuthorEmail ? ` Commits will be authored as: ${delivered.gitAuthorName} <${delivered.gitAuthorEmail}>.` : "";
-    renderMessage({
-      level: "info",
-      message: `Spellguard: GitHub credential received \u2014 scope=${describeGithubCredentialScope(delivered.scopeSummary)}.${author}
-  IMPORTANT \u2014 restart your Codex session ONCE now so the git + gh credential
-  helpers (wired via ~/.codex/config.toml, which Codex reads only at startup)
-  take effect. After this one restart, token rotation needs no restart.`
-    });
-    return { ok: true, daemon: daemonResult, githubCredential: "delivered" };
-  }
-  renderMessage({
-    level: daemonResult.daemon === "unavailable" ? "warn" : "info",
-    message: daemonResult.daemon === "unavailable" ? `Spellguard: GitHub credential is still missing because the credential daemon is unavailable (${daemonResult.reason}). Inspect the daemon log and installed plugin version before requesting a new credential.` : [
-      "Spellguard: GitHub credential not delivered yet. The daemon keeps",
-      "  listening and writes it to your local config when the dashboard",
-      "  GitHub App install completes. Once it lands, restart your Codex",
-      "  session once so Codex reads the git and gh helper settings from",
-      "  ~/.codex/config.toml. Re-run @spellguard-setup to check status."
-    ].join("\n")
-  });
-  return { ok: true, daemon: daemonResult, githubCredential: "pending" };
-}
-var DEFAULT_CREDENTIAL_WAIT_MS = 5 * 6e4;
-async function waitForGithubCredential(timeoutMs, pollIntervalMs) {
-  const deadline = Date.now() + timeoutMs;
-  const started = Date.now();
-  let lastProgressAt = started;
-  const delay2 = (ms) => new Promise((resolve5) => setTimeout(resolve5, ms));
-  while (Date.now() < deadline) {
-    const result = readConfig();
-    if (result.config?.scopedToken) return result.config;
-    if (Date.now() - lastProgressAt >= 3e4) {
-      lastProgressAt = Date.now();
-      const elapsedSec = Math.floor((Date.now() - started) / 1e3);
-      renderMessage({
-        level: "info",
-        message: `Spellguard: still waiting for the GitHub credential (${Math.floor(elapsedSec / 60)}m ${elapsedSec % 60}s elapsed) \u2014 complete the dashboard "Connect GitHub" step.`
-      });
-    }
-    await delay2(pollIntervalMs);
-  }
-  return null;
-}
-async function ensureAttributionBackend(opts) {
-  const ensure = opts?.ensure ?? ensureSqliteBackend;
-  let result;
-  try {
-    result = await ensure();
-  } catch (err) {
-    renderMessage({
-      level: "warn",
-      message: `Spellguard: could not verify the code-attribution database backend (${err.message}). Fine-grained commit attribution will be degraded; it self-heals on Node 24+ or after a local clone + \`pnpm install\`.`
-    });
-    return;
-  }
-  if (result.status === "already") {
-    return;
-  }
-  if (result.status === "installed") {
-    renderMessage({
-      level: "info",
-      message: "Spellguard: installed the code-attribution database backend (better-sqlite3, prebuilt binary). Per-line commit attribution is enabled."
-    });
-    return;
-  }
-  renderMessage({
-    level: "warn",
-    message: `Spellguard: could not install the code-attribution database backend (${result.reason ?? "unknown reason"}). Fine-grained commit attribution will be degraded. To enable it: upgrade to Node 24+ (built-in SQLite), or clone the plugin repo and run \`pnpm install\` so the native backend is present.`
-  });
-}
-async function awaitBootstrapViaClient(opts) {
-  const timeoutMs = opts.timeoutMs ?? 10 * 60 * 1e3;
-  return new Promise((resolve5) => {
-    let settled = false;
-    let client = null;
-    const settle = (result) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      try {
-        client?.close();
-      } catch {
-      }
-      resolve5(result);
-    };
-    const timer = setTimeout(() => {
-      settle({
-        ok: false,
-        reason: "bootstrap_timeout",
-        message: "Spellguard: bootstrap timed out or channel unavailable (bootstrap_timeout). Re-run @spellguard-setup to try again."
-      });
-    }, timeoutMs);
-    client = new AgentControlClient({
-      apiBaseUrl: opts.apiBaseUrl,
-      agentId: opts.agentId,
-      credentials: () => ({
-        mode: "nonce",
-        nonce: opts.nonce,
-        channelToken: opts.channelToken,
-        orgId: opts.orgId,
-        ...opts.agentName ? { agentName: opts.agentName } : {},
-        ...opts.statementOfReason ? { statementOfReason: opts.statementOfReason } : {},
-        // Record the correct agents.framework at creation (REQ-FI) instead of
-        // the server's hardcoded default; plugin-sync reconciles to the same
-        // canonical value on startup.
-        framework: FRAMEWORK,
-        // C10: on a select-existing reattach the server auto-delivers
-        // re_bootstrap — do not send (and get rejected on) a bootstrap_request.
-        ...opts.expectReBootstrap ? { expectReBootstrap: true } : {}
-      }),
-      onCredentialDelivered: (frame) => {
-        if (frame.cause !== "bootstrap" && frame.cause !== "re_bootstrap") {
-          return;
-        }
-        settle({
-          ok: true,
-          frame
-        });
-      },
-      onSeqAdvanced: (_seq) => {
-      },
-      onFatalClose: (code, reason) => {
-        let message;
-        switch (code) {
-          case AGENT_CONTROL_CLOSE_CODES.BOOTSTRAP_ERROR:
-            message = `Spellguard bootstrap failed: ${reason || "unknown error"}. Re-run @spellguard-setup to try again.`;
-            break;
-          case AGENT_CONTROL_CLOSE_CODES.AUTH_FAILED:
-            message = `Spellguard: authentication failed (${reason || "auth_failed"}); the nonce may already have been consumed by another session. Re-run @spellguard-setup.`;
-            break;
-          case AGENT_CONTROL_CLOSE_CODES.AGENT_OWNERSHIP:
-            message = `Spellguard: agent ownership check failed (${reason || "agent_ownership"}). Confirm you're signed in to the correct organization and re-run @spellguard-setup.`;
-            break;
-          default:
-            message = `Spellguard: bootstrap channel closed unexpectedly (code=${code}${reason ? `, reason=${reason}` : ""}). Re-run @spellguard-setup to try again.`;
-        }
-        settle({
-          ok: false,
-          reason: reason || String(code),
-          message
-        });
-      },
-      onError: (err) => {
-        const msg = err.message ?? "";
-        if (msg.includes("server:")) {
-          settle({
-            ok: false,
-            reason: msg,
-            message: buildServerErrorMessage(msg)
-          });
-          return;
-        }
-        renderMessage({
-          level: "warn",
-          message: `Spellguard: bootstrap channel error: ${msg}`
-        });
-      },
-      ...opts.WebSocketImpl ? { WebSocketImpl: opts.WebSocketImpl } : {}
-    });
-    client.start();
-  });
-}
-function buildServerErrorMessage(errMsg) {
-  const codeMatch = /server:\s*([^:]+):/.exec(errMsg);
-  const code = codeMatch?.[1]?.trim() ?? "";
-  if (code === "not_in_org") {
-    return "Spellguard: you are not a member of any Spellguard organization. Ask your admin to invite you, then re-run @spellguard-setup.";
-  }
-  if (code === "nonce_expired") {
-    return "Spellguard: bootstrap timed out (nonce expired). Re-run @spellguard-setup.";
-  }
-  if (code === "github_consent_declined") {
-    return "Spellguard: GitHub authorization was declined. Re-run @spellguard-setup to retry.";
-  }
-  if (code === "sso_failure") {
-    return "Spellguard: SSO failed mid-setup. Re-run @spellguard-setup.";
-  }
-  if (code === "session_mismatch") {
-    return "Spellguard: the browser session that completed setup does not match the one that started it. Sign in to the Spellguard dashboard with the same account, then re-run @spellguard-setup.";
-  }
-  if (code === "membership_lost") {
-    return "Spellguard: your organization membership was revoked during setup. Contact your organization admin, then re-run @spellguard-setup.";
-  }
-  if (code === "github_exchange_failed") {
-    return "Spellguard: GitHub rejected the authorization code (likely transient). Re-run @spellguard-setup and complete the GitHub consent screen again.";
-  }
-  if (code === "github_identity_failed") {
-    return "Spellguard: could not read your GitHub identity (GitHub /user call failed). Re-run @spellguard-setup; if this keeps happening, contact support.";
-  }
-  if (code === "validation_error") {
-    return "Spellguard: the setup link was malformed or expired. Re-run @spellguard-setup to get a fresh link.";
-  }
-  return `Spellguard setup failed: ${errMsg}`;
-}
-
-// src/hooks/session-start.ts
-import { join as join11 } from "node:path";
-
-// src/lib/codex-config-probe.ts
-import { existsSync as existsSync3, readFileSync as readFileSync6 } from "node:fs";
+// src/lib/mcp-inventory.ts
+import { readFileSync as readFileSync4, statSync as statSync3 } from "node:fs";
 import { homedir as homedir3 } from "node:os";
-import { join as join5 } from "node:path";
-function probeCodexHooksFlag(opts = {}) {
-  const path = opts.configPath ?? join5(opts.homeDirOverride ?? homedir3(), ".codex", "config.toml");
-  if (!existsSync3(path)) {
-    return { state: "unknown", reason: "config.toml absent" };
-  }
-  let raw;
-  try {
-    raw = readFileSync6(path, "utf-8");
-  } catch (err) {
-    return { state: "unknown", reason: `read failed: ${String(err)}` };
-  }
-  const lines = raw.split("\n");
-  let inFeaturesSection = false;
-  for (const line of lines) {
-    const trimmed = line.trim();
-    if (trimmed.startsWith("#") || trimmed === "") continue;
-    if (trimmed.startsWith("[")) {
-      inFeaturesSection = trimmed === "[features]";
-      continue;
-    }
-    if (inFeaturesSection) {
-      const m = /^codex_hooks\s*=\s*(true|false|"true"|"false")$/i.exec(
-        trimmed
-      );
-      if (m) {
-        return m[1].toLowerCase().includes("true") ? { state: "enabled" } : { state: "disabled" };
-      }
-    }
-  }
-  return { state: "unknown", reason: "codex_hooks key not present" };
-}
-
-// src/lib/codex-credential-helper-install.ts
-import { dirname as dirname6, join as join7 } from "node:path";
-import { fileURLToPath as fileURLToPath4 } from "node:url";
-
-// src/lib/codex-shell-env-policy.ts
-import {
-  existsSync as existsSync4,
-  mkdirSync as mkdirSync4,
-  readFileSync as readFileSync7,
-  renameSync as renameSync3,
-  writeFileSync as writeFileSync3
-} from "node:fs";
-import { homedir as homedir4 } from "node:os";
-import { join as join6 } from "node:path";
+import { join as join4, resolve as resolve2 } from "node:path";
 
 // ../../node_modules/smol-toml/dist/error.js
 function getLineColFromPtr(string, ptr) {
@@ -5766,6 +4742,1271 @@ function stringify(obj, { maxDepth = 1e3, numbersAsFloat = false, strictTemporal
   return str;
 }
 
+// src/lib/mcp-server-summary.ts
+var MAX_REPORTED_MCP_SERVERS = 100;
+var GUARD_PACKAGE = /^@spellguard\/mcp-guard(@[\w.^~<>=*-]+)?$/;
+var GUARD_BINARIES = /* @__PURE__ */ new Set(["mcp-guard", "spellguard-mcp-guard"]);
+var COMMAND_NAME = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/;
+var NPM_PACKAGE = /^(@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*(@[A-Za-z0-9._^~<>=*-]+)?$/;
+var PY_PACKAGE = /^[A-Za-z0-9][A-Za-z0-9._-]*(\[[A-Za-z0-9,._-]+\])?(@[A-Za-z0-9.+!_-]+|[=<>!~]=?[A-Za-z0-9.*+!_-]+)?$/;
+var IMAGE = /^[a-z0-9]+([._-][a-z0-9]+)*(:[0-9]+)?(\/[a-z0-9]+([._-][a-z0-9]+)*)*(:[A-Za-z0-9._-]{1,128})?(@sha256:[a-f0-9]{64})?$/;
+var HOSTNAME = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/;
+var DOCKER_BOOLEAN_FLAGS = /* @__PURE__ */ new Set([
+  "-i",
+  "-t",
+  "-it",
+  "-ti",
+  "-d",
+  "--rm",
+  "--init",
+  "--interactive",
+  "--tty",
+  "--detach",
+  "--privileged",
+  "--read-only"
+]);
+function isRecord(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function looksLikeKey(value) {
+  return (value.match(/[A-Za-z0-9]{24,}/g) ?? []).some(
+    (run) => /[0-9]/.test(run) && /[A-Za-z]/.test(run)
+  );
+}
+function baseCommand(command) {
+  const base = (command.split(/[\\/]/).pop() ?? "").replace(
+    /\.(exe|cmd|bat)$/i,
+    ""
+  );
+  return COMMAND_NAME.test(base) ? base : void 0;
+}
+function stringArgs(value) {
+  return Array.isArray(value) ? value.filter((arg) => typeof arg === "string") : [];
+}
+function firstPositional(args, valueFlags) {
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (arg === "--") return args[i + 1];
+    if (arg.startsWith("-")) {
+      if (!arg.includes("=") && valueFlags.has(arg)) i += 1;
+      continue;
+    }
+    return arg;
+  }
+  return void 0;
+}
+function dockerImage(args) {
+  const run = args.indexOf("run");
+  if (run < 0) return void 0;
+  for (let i = run + 1; i < args.length; i += 1) {
+    const arg = args[i];
+    if (!arg.startsWith("-")) return arg;
+    if (!arg.includes("=") && !DOCKER_BOOLEAN_FLAGS.has(arg)) i += 1;
+  }
+  return void 0;
+}
+function validPackage(candidate, kind) {
+  if (!candidate || candidate.length > 200 || looksLikeKey(candidate)) {
+    return void 0;
+  }
+  const pattern = kind === "npm" ? NPM_PACKAGE : kind === "py" ? PY_PACKAGE : IMAGE;
+  return pattern.test(candidate) ? candidate : void 0;
+}
+function packageOf(command, args) {
+  switch (command) {
+    case "npx":
+    case "bunx":
+    case "pnpx":
+      return validPackage(
+        firstPositional(args, /* @__PURE__ */ new Set(["-p", "--package", "-c", "--call"])),
+        "npm"
+      );
+    case "npm":
+    case "pnpm":
+    case "yarn":
+    case "bun":
+      return ["exec", "dlx", "x"].includes(args[0] ?? "") ? validPackage(
+        firstPositional(args.slice(1), /* @__PURE__ */ new Set(["-p", "--package"])),
+        "npm"
+      ) : void 0;
+    case "uvx":
+      return validPackage(
+        firstPositional(args, /* @__PURE__ */ new Set(["--from", "--with", "--python", "-p"])),
+        "py"
+      );
+    case "uv":
+    case "pipx":
+      return args[0] === "run" || command === "uv" && args[0] === "tool" ? validPackage(
+        firstPositional(
+          args.slice(command === "uv" && args[0] === "tool" ? 2 : 1),
+          /* @__PURE__ */ new Set(["--from", "--with", "--python", "-p", "--spec"])
+        ),
+        "py"
+      ) : void 0;
+    case "docker":
+    case "podman":
+      return validPackage(dockerImage(args), "image");
+    default:
+      return void 0;
+  }
+}
+function urlParts(value) {
+  if (typeof value !== "string") return void 0;
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "https:" && url.protocol !== "http:") return void 0;
+    const host = url.hostname.toLowerCase();
+    return HOSTNAME.test(host) && host.length <= 253 ? { host, path: url.pathname } : void 0;
+  } catch {
+    return void 0;
+  }
+}
+function isHostedGuard(parts) {
+  return (parts.host === "spellguard.ai" || parts.host.endsWith(".spellguard.ai")) && parts.path.startsWith("/mcp-guard");
+}
+function remoteTransport(type) {
+  return type === "sse" ? "sse" : "http";
+}
+function summarizeMcpServer(name, scope, entry) {
+  const trimmed = name.trim();
+  if (trimmed.length === 0 || trimmed.length > 128 || !isRecord(entry)) {
+    return null;
+  }
+  const type = entry.type ?? entry.transport;
+  if (typeof entry.command === "string" && entry.command.length > 0) {
+    const command = baseCommand(entry.command);
+    const args = stringArgs(entry.args);
+    const wrapper = args.findIndex((arg) => GUARD_PACKAGE.test(arg));
+    const guarded = wrapper >= 0 || command !== void 0 && GUARD_BINARIES.has(command);
+    if (!guarded) {
+      const pkg2 = command ? packageOf(command, args) : void 0;
+      return {
+        name: trimmed,
+        scope,
+        transport: "stdio",
+        ...command ? { command } : {},
+        ...pkg2 ? { package: pkg2 } : {},
+        guarded: false
+      };
+    }
+    const rest = args.slice(wrapper + 1);
+    const upstreamFlag = rest.indexOf("--upstream");
+    const upstream = upstreamFlag >= 0 ? urlParts(rest[upstreamFlag + 1]) : void 0;
+    if (upstream) {
+      return {
+        name: trimmed,
+        scope,
+        transport: "stdio",
+        ...command ? { command } : {},
+        host: upstream.host,
+        guarded: true
+      };
+    }
+    const separator = rest.indexOf("--");
+    const wrapped = separator >= 0 ? rest.slice(separator + 1) : [];
+    const wrappedCommand = wrapped[0] ? baseCommand(wrapped[0]) : void 0;
+    const pkg = wrappedCommand ? packageOf(wrappedCommand, wrapped.slice(1)) : void 0;
+    return {
+      name: trimmed,
+      scope,
+      transport: "stdio",
+      ...wrappedCommand ? { command: wrappedCommand } : command ? { command } : {},
+      ...pkg ? { package: pkg } : {},
+      guarded: true
+    };
+  }
+  const remote = urlParts(entry.url);
+  if (remote) {
+    return {
+      name: trimmed,
+      scope,
+      transport: remoteTransport(type),
+      host: remote.host,
+      guarded: isHostedGuard(remote)
+    };
+  }
+  return null;
+}
+function boundMcpServers(servers) {
+  const seen = /* @__PURE__ */ new Set();
+  const out = [];
+  for (const server of servers) {
+    const key = `${server.scope}\0${server.name}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(server);
+    if (out.length >= MAX_REPORTED_MCP_SERVERS) break;
+  }
+  return out;
+}
+
+// src/lib/mcp-inventory.ts
+var MAX_CONFIG_BYTES = 4 * 1024 * 1024;
+function readToml(path) {
+  try {
+    if (statSync3(path).size > MAX_CONFIG_BYTES) return void 0;
+    return parse(readFileSync4(path, "utf8"));
+  } catch {
+    return void 0;
+  }
+}
+function isRecord2(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function serversIn(config, scope) {
+  const table = isRecord2(config) ? config.mcp_servers : void 0;
+  if (!isRecord2(table)) return [];
+  return Object.entries(table).map(([name, entry]) => summarizeMcpServer(name, scope, entry)).filter((server) => server !== null);
+}
+function collectMcpServers(options = {}) {
+  try {
+    const home = options.codexHome ?? process.env.CODEX_HOME ?? join4(homedir3(), ".codex");
+    const cwd = resolve2(options.cwd ?? process.cwd());
+    const projectPath = join4(cwd, ".codex", "config.toml");
+    const userPath = join4(home, "config.toml");
+    return boundMcpServers([
+      // A project whose `.codex` IS the Codex home is not a second scope.
+      ...resolve2(projectPath) === resolve2(userPath) ? [] : serversIn(readToml(projectPath), "project"),
+      ...serversIn(readToml(userPath), "user")
+    ]);
+  } catch {
+    return void 0;
+  }
+}
+
+// src/lib/plugin-sync.ts
+var FRAMEWORK = "codex";
+var PLUGIN_MANIFEST = ".codex-plugin/plugin.json";
+var TIMEOUT_MS = 5e3;
+function readPluginVersion() {
+  try {
+    const here = dirname4(fileURLToPath2(import.meta.url));
+    const manifest = JSON.parse(
+      readFileSync5(resolve3(here, "..", "..", PLUGIN_MANIFEST), "utf8")
+    );
+    return typeof manifest.version === "string" ? manifest.version : "unknown";
+  } catch {
+    return "unknown";
+  }
+}
+async function syncFrameworkIdentity(options) {
+  const base = options.managementUrl.replace(/\/v1\/?$/, "").replace(/\/$/, "");
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  try {
+    const api = createManagementClient({
+      baseUrl: base,
+      agentId: options.agentId,
+      agentSecret: options.agentSecret,
+      // The plugin-sync route is authed with Authorization: Bearer
+      // (requireAgentBearer), not the X-Spellguard-Agent-* headers.
+      auth: "bearer",
+      fetchImpl: (input, init) => (options.fetchImpl ?? fetch)(input, {
+        ...init,
+        signal: controller.signal
+      })
+    });
+    const { error, response } = await api.POST("/agents/{id}/plugin-sync", {
+      params: { path: { id: options.agentId } },
+      body: {
+        framework: FRAMEWORK,
+        pluginVersion: readPluginVersion(),
+        mcpServers: "mcpServers" in options ? options.mcpServers : collectMcpServers()
+      }
+    });
+    if (error) {
+      console.error(
+        JSON.stringify({
+          event: "plugin_sync.failed",
+          status: response.status,
+          agentId: options.agentId
+        })
+      );
+      return;
+    }
+    console.error(
+      JSON.stringify({
+        event: "plugin_sync.ok",
+        agentId: options.agentId
+      })
+    );
+  } catch (err) {
+    console.error(
+      JSON.stringify({
+        event: "plugin_sync.failed",
+        error: err.message,
+        agentId: options.agentId
+      })
+    );
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// src/lib/probe-identity.ts
+async function probeAgentIdentity(opts) {
+  try {
+    const api = createManagementClient({
+      baseUrl: opts.baseUrl,
+      agentId: opts.agentId,
+      agentSecret: opts.agentSecret,
+      fetchImpl: opts.fetchImpl
+    });
+    const { error, response } = await api.GET("/credentials/github/status", {
+      params: { query: { scoped_token_id: opts.scopedTokenId ?? "" } }
+    });
+    if (!error) return "ok";
+    const status = response?.status;
+    if (opts.scopedTokenId) {
+      return isAgentGoneStatus(status) ? "gone" : "transient";
+    }
+    return status === 401 ? "gone" : "transient";
+  } catch {
+    return "transient";
+  }
+}
+
+// src/lib/render-message.ts
+var __renderedForTest = [];
+function formatRenderLine(input) {
+  const prefix = input.level === "error" ? "[spellguard error]" : input.level === "warn" ? "[spellguard warn]" : "[spellguard]";
+  return input.detail ? `${prefix} ${input.message} \u2014 ${input.detail}` : `${prefix} ${input.message}`;
+}
+function renderMessage(input) {
+  __renderedForTest.push(input);
+  process.stderr.write(`${formatRenderLine(input)}
+`);
+}
+
+// src/lib/sqlite-self-install.ts
+import { spawn as spawn2 } from "node:child_process";
+import { accessSync, constants as fsConstants2, mkdirSync as mkdirSync3 } from "node:fs";
+import { dirname as dirname5, resolve as resolve4 } from "node:path";
+import { fileURLToPath as fileURLToPath3 } from "node:url";
+
+// src/lib/sqlite-backend.ts
+import { createRequire } from "node:module";
+var localRequire = typeof __require === "function" ? __require : createRequire(import.meta.url);
+function suppressSqliteExperimentalWarning() {
+  const original = process.emitWarning;
+  process.emitWarning = ((warning, ...rest) => {
+    const optsOrType = rest[0];
+    const type = typeof optsOrType === "object" && optsOrType !== null ? optsOrType.type : optsOrType;
+    const name = typeof warning === "object" ? warning?.name : void 0;
+    const message = typeof warning === "string" ? warning : warning?.message ?? "";
+    const isSqliteExperimental = type === "ExperimentalWarning" || name === "ExperimentalWarning" || typeof message === "string" && message.includes("SQLite is an experimental");
+    if (isSqliteExperimental) return;
+    return original.call(process, warning, ...rest);
+  });
+  return () => {
+    process.emitWarning = original;
+  };
+}
+function namedParamsIn(sql) {
+  const names = /* @__PURE__ */ new Set();
+  const re = /[@:$]([A-Za-z_][A-Za-z0-9_]*)/g;
+  let m = re.exec(sql);
+  while (m !== null) {
+    names.add(m[1]);
+    m = re.exec(sql);
+  }
+  return names;
+}
+function pickKnownParams(params, known) {
+  if (!params) return params;
+  const out = {};
+  for (const key of Object.keys(params)) {
+    const bare = key.replace(/^[@:$]/, "");
+    if (known.has(bare)) out[bare] = params[key];
+  }
+  return out;
+}
+function adaptNodeSqlite(DatabaseSync) {
+  return {
+    kind: "node:sqlite",
+    open(dbPath) {
+      const db = new DatabaseSync(dbPath);
+      const wrapStatement = (sql) => {
+        const stmt = db.prepare(sql);
+        const known = namedParamsIn(sql);
+        return {
+          run(params) {
+            return stmt.run(pickKnownParams(params, known) ?? {});
+          },
+          get(params) {
+            return stmt.get(pickKnownParams(params, known) ?? {});
+          },
+          all(params) {
+            return stmt.all(pickKnownParams(params, known) ?? {});
+          }
+        };
+      };
+      return {
+        exec(sql) {
+          db.exec(sql);
+        },
+        prepare: wrapStatement,
+        pragma(directive) {
+          db.exec(`PRAGMA ${directive}`);
+        },
+        close() {
+          db.close();
+        }
+      };
+    }
+  };
+}
+function adaptBetterSqlite3(Database) {
+  return {
+    kind: "better-sqlite3",
+    open(dbPath) {
+      const db = new Database(dbPath);
+      const wrapStatement = (sql) => {
+        const stmt = db.prepare(sql);
+        const known = namedParamsIn(sql);
+        return {
+          // better-sqlite3 ignores extra keys already, but we sanitize too so
+          // both backends receive the exact same bind object.
+          run(params) {
+            const p = pickKnownParams(params, known);
+            return p ? stmt.run(p) : stmt.run();
+          },
+          get(params) {
+            const p = pickKnownParams(params, known);
+            return p ? stmt.get(p) : stmt.get();
+          },
+          all(params) {
+            const p = pickKnownParams(params, known);
+            return p ? stmt.all(p) : stmt.all();
+          }
+        };
+      };
+      return {
+        exec(sql) {
+          db.exec(sql);
+        },
+        prepare: wrapStatement,
+        pragma(directive) {
+          db.pragma(directive);
+        },
+        close() {
+          db.close();
+        }
+      };
+    }
+  };
+}
+function tryNodeSqlite() {
+  const restore = suppressSqliteExperimentalWarning();
+  try {
+    const mod = localRequire("node:sqlite");
+    if (!mod?.DatabaseSync) return null;
+    const backend2 = adaptNodeSqlite(mod.DatabaseSync);
+    const probe = backend2.open(":memory:");
+    probe.exec("CREATE TABLE __probe (x); DROP TABLE __probe;");
+    probe.close();
+    return backend2;
+  } catch {
+    return null;
+  } finally {
+    restore();
+  }
+}
+function tryBetterSqlite3() {
+  try {
+    const Database = localRequire("better-sqlite3");
+    return adaptBetterSqlite3(Database);
+  } catch {
+    return null;
+  }
+}
+var cachedBackend;
+function loadSqliteBackend() {
+  if (cachedBackend !== void 0) return cachedBackend;
+  cachedBackend = tryNodeSqlite() ?? tryBetterSqlite3() ?? null;
+  return cachedBackend;
+}
+function hasUsableSqliteBackend() {
+  return loadSqliteBackend() !== null;
+}
+
+// src/lib/sqlite-self-install.ts
+var SELF_INSTALL_PACKAGES = [
+  "better-sqlite3@^12",
+  "bindings@^1",
+  "file-uri-to-path@^1"
+];
+function resolvePluginRoot(overrideDir) {
+  if (overrideDir) return overrideDir;
+  const here = dirname5(fileURLToPath3(import.meta.url));
+  return resolve4(here, "..", "..");
+}
+function isWritable(dir) {
+  try {
+    accessSync(dir, fsConstants2.W_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+async function ensureSqliteBackend(opts = {}) {
+  const hasBackend = opts.hasBackend ?? hasUsableSqliteBackend;
+  if (hasBackend()) return { status: "already" };
+  const pluginRoot = resolvePluginRoot(opts.pluginRoot);
+  try {
+    mkdirSync3(resolve4(pluginRoot, "node_modules"), { recursive: true });
+  } catch (err) {
+    return {
+      status: "skipped",
+      installDir: pluginRoot,
+      reason: `plugin directory is not writable (${err.message})`
+    };
+  }
+  if (!isWritable(pluginRoot)) {
+    return {
+      status: "skipped",
+      installDir: pluginRoot,
+      reason: "plugin directory is not writable"
+    };
+  }
+  const runInstall = opts.runInstall ?? defaultNpmInstall;
+  let installOutcome;
+  try {
+    installOutcome = await runInstall({
+      cwd: pluginRoot,
+      packages: SELF_INSTALL_PACKAGES
+    });
+  } catch (err) {
+    return {
+      status: "failed",
+      installDir: pluginRoot,
+      reason: `npm install could not run (${err.message}); is npm on PATH?`
+    };
+  }
+  if (installOutcome.code !== 0) {
+    return {
+      status: "failed",
+      installDir: pluginRoot,
+      reason: `npm install exited ${installOutcome.code}${installOutcome.stderr ? `: ${installOutcome.stderr.trim()}` : ""}`
+    };
+  }
+  const hasAfter = opts.hasBackendAfter ?? hasUsableSqliteBackend;
+  if (!hasAfter()) {
+    return {
+      status: "failed",
+      installDir: pluginRoot,
+      reason: "better-sqlite3 installed but did not load (no prebuilt binary for this platform/arch?)"
+    };
+  }
+  return { status: "installed", installDir: pluginRoot };
+}
+function defaultNpmInstall(args) {
+  return new Promise((resolveP, rejectP) => {
+    const child = spawn2(
+      "npm",
+      [
+        "install",
+        "--no-save",
+        "--no-audit",
+        "--no-fund",
+        "--prefer-offline",
+        ...args.packages
+      ],
+      {
+        cwd: args.cwd,
+        // Inherit stdout so prebuild-install progress is visible; capture
+        // stderr so we can surface a concise reason on failure.
+        stdio: ["ignore", "inherit", "pipe"],
+        env: process.env
+      }
+    );
+    let stderr = "";
+    child.stderr?.on("data", (chunk) => {
+      stderr += String(chunk);
+    });
+    child.on("error", rejectP);
+    child.on("close", (code) => resolveP({ code: code ?? 1, stderr }));
+  });
+}
+
+// src/lib/stop-daemons.ts
+import { readFileSync as readFileSync6, readdirSync as readdirSync2, unlinkSync as unlinkSync2 } from "node:fs";
+import { join as join5 } from "node:path";
+function stopLocalDaemons(opts) {
+  const dir = join5(opts?.configDir ?? defaultConfigDir(), "agents");
+  const kill = opts?.killImpl ?? process.kill.bind(process);
+  let entries;
+  try {
+    entries = readdirSync2(dir).filter((f) => f.endsWith(".pid"));
+  } catch {
+    return [];
+  }
+  const stopped = [];
+  for (const f of entries) {
+    const p = join5(dir, f);
+    let pid;
+    try {
+      pid = Number.parseInt(readFileSync6(p, "utf8").trim(), 10);
+    } catch {
+      continue;
+    }
+    if (!Number.isInteger(pid) || pid <= 0) continue;
+    const agentId = f.slice(0, -".pid".length);
+    const signalled = opts?.killImpl ? (() => {
+      try {
+        kill(pid, "SIGTERM");
+        return true;
+      } catch {
+        return false;
+      }
+    })() : signalOwnedCredentialDaemon({
+      pid,
+      agentId,
+      configDir: opts?.configDir ?? defaultConfigDir(),
+      signal: "SIGTERM"
+    });
+    if (!signalled) continue;
+    stopped.push(pid);
+    try {
+      unlinkSync2(p);
+    } catch {
+    }
+  }
+  return stopped;
+}
+
+// src/skills/spellguard-setup.ts
+var DEFAULT_SPELLGUARD_BASE = (() => { const v = process.env.SPELLGUARD_BASE_URL; if (!v) throw new Error('SPELLGUARD_BASE_URL is not set. Set it to your Spellguard console URL, e.g. export SPELLGUARD_BASE_URL=https://your-spellguard-console.example.com'); return v; })();
+async function pollChannelToken(apiBaseUrl, nonce, opts = {}) {
+  const pollIntervalMs = opts.pollIntervalMs ?? 2e3;
+  const maxAttempts = opts.maxAttempts ?? 300;
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  const base = apiBaseUrl.replace(/\/$/, "");
+  const url = `${base}/v1/bootstrap/channel-token/${encodeURIComponent(nonce)}`;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    if (opts.signal?.aborted) throw new Error("aborted");
+    const res = await fetchImpl(url).catch(() => null);
+    if (res?.ok) {
+      const body = await res.json();
+      if (body.channelToken && body.userId && body.orgId && body.agentName) {
+        return {
+          channelToken: body.channelToken,
+          userId: body.userId,
+          orgId: body.orgId,
+          agentName: body.agentName,
+          reason: body.reason,
+          agentId: body.agentId
+        };
+      }
+    } else if (res && res.status !== 404) {
+      let errText = "";
+      try {
+        errText = await res.text();
+      } catch {
+      }
+      throw new Error(
+        `channel-token poll failed: ${res.status}${errText ? ` ${errText}` : ""}`
+      );
+    }
+    if (attempt < maxAttempts - 1) {
+      await new Promise((r) => setTimeout(r, pollIntervalMs));
+    }
+  }
+  throw new Error(
+    "Channel token not minted within 10 minutes \u2014 user may not have visited /setup in their browser or submitted the agent name form."
+  );
+}
+function generateNonce() {
+  return randomBytes(32).toString("base64url");
+}
+var INITIATING_FRAMEWORK = FRAMEWORK;
+async function registerInitiatingFramework(baseUrl, nonce, opts = {}) {
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  const base = baseUrl.replace(/\/$/, "");
+  try {
+    await fetchImpl(`${base}/v1/bootstrap/register-framework`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ nonce, framework: INITIATING_FRAMEWORK })
+    });
+  } catch {
+  }
+}
+function dashboardUrl(baseUrl, nonce) {
+  return `${baseUrl.replace(/\/$/, "")}/setup?bootstrap=${encodeURIComponent(nonce)}`;
+}
+async function promptExistingConfigChoice(opts) {
+  const question = [
+    "Spellguard: an existing credential is present. Choose an action:",
+    "  1) Print current identity and exit",
+    "  2) Provision an additional agent (the server keeps the existing agent; the credential stored on THIS machine is replaced)",
+    "  3) Re-authorize (re-binds the same agent identity; only the secret rotates)",
+    "Enter 1, 2, or 3: "
+  ].join("\n");
+  if (!opts.promptFn && !process.stdin.isTTY) {
+    renderMessage({
+      level: "warn",
+      message: "Spellguard: an existing credential is present and no interactive terminal is available. Printing the current identity. To act on it non-interactively, re-run with --choice reauthorize | additional | print."
+    });
+    return "print_identity";
+  }
+  const ask = opts.promptFn ? opts.promptFn : (q) => {
+    const rl = createInterface({
+      input: opts.input ?? process.stdin,
+      output: opts.output ?? process.stdout
+    });
+    return new Promise((resolve6) => {
+      rl.question(q, (answer) => {
+        rl.close();
+        resolve6(answer);
+      });
+    });
+  };
+  for (let i = 0; i < 3; i++) {
+    const raw = (await ask(question)).trim();
+    if (raw === "1") return "print_identity";
+    if (raw === "2") return "provision_additional";
+    if (raw === "3") return "reauthorize";
+    renderMessage({
+      level: "warn",
+      message: `Spellguard: unrecognized choice "${raw}". Enter 1, 2, or 3.`
+    });
+  }
+  renderMessage({
+    level: "warn",
+    message: 'Spellguard: no valid choice after 3 attempts. Defaulting to "print identity and exit".'
+  });
+  return "print_identity";
+}
+function extractBootstrapIdentity(frame) {
+  const rawCreds = frame.credentials;
+  if (!Array.isArray(rawCreds)) {
+    return {
+      ok: false,
+      reason: "malformed_credentials_array",
+      message: "Spellguard: bootstrap frame was malformed (missing credentials array). Re-run @spellguard-setup."
+    };
+  }
+  if (!frame.agent_secret) {
+    return {
+      ok: false,
+      reason: "missing_agent_secret",
+      message: "Spellguard: server bootstrap response missing agent_secret \u2014 out-of-date server version. Please upgrade the server and re-run @spellguard-setup."
+    };
+  }
+  const ghMaybe = rawCreds.find(
+    (c) => typeof c === "object" && c !== null && c.provider === "github"
+  );
+  const pd = ghMaybe?.provider_data;
+  const ghWellFormed = ghMaybe?.scoped_token && pd && typeof pd.git_author_name === "string" && pd.git_author_name.length > 0 && typeof pd.git_author_email === "string" && pd.git_author_email.length > 0;
+  return {
+    ok: true,
+    agentSecret: frame.agent_secret,
+    ...ghWellFormed ? { ghCred: ghMaybe } : {}
+  };
+}
+async function runSpellguardSetup(args = {}) {
+  const baseUrl = args.baseUrl ?? DEFAULT_SPELLGUARD_BASE;
+  const existing = readConfig();
+  let reuseAgentId;
+  let probeSaysGone = false;
+  if (existing.config && !existing.config.revoked) {
+    const probe = await probeAgentIdentity({
+      baseUrl: existing.config.spellguardBaseUrl ?? baseUrl,
+      agentId: existing.config.agentId,
+      agentSecret: existing.config.agentSecret,
+      scopedTokenId: existing.config.scopedTokenId,
+      fetchImpl: args.fetchImpl
+    });
+    if (probe === "gone") {
+      markConfigRevoked();
+      renderMessage({
+        level: "warn",
+        message: "Spellguard: the stored agent is no longer recognized by the server (it was likely deleted or revoked in the dashboard). Starting fresh setup."
+      });
+      probeSaysGone = true;
+    }
+  }
+  if (existing.config && !existing.config.revoked && !probeSaysGone) {
+    const choice = args.existingConfigChoice ? await args.existingConfigChoice() : await promptExistingConfigChoice({});
+    if (choice === "print_identity") {
+      const lines = [
+        "Spellguard: current identity:",
+        `  agent=${existing.config.agentId}`,
+        `  config_dir=${defaultConfigDir()}`
+      ];
+      if (existing.config.scopedTokenId) {
+        lines.push(`  scoped_token_id=${existing.config.scopedTokenId}`);
+      }
+      if (existing.config.expiresAt) {
+        lines.push(`  expires_at=${existing.config.expiresAt}`);
+      }
+      if (existing.config.scopeSummary) {
+        lines.push(
+          `  scope=${describeGithubCredentialScope(existing.config.scopeSummary)}`
+        );
+      } else {
+        lines.push(
+          "  github=not connected (complete the dashboard GitHub-App install to grant repo access)"
+        );
+      }
+      lines.push(
+        "No changes made. Re-run @spellguard-setup to choose a different action."
+      );
+      renderMessage({ level: "info", message: lines.join("\n") });
+      return { ok: true, reason: "print_identity" };
+    }
+    if (choice === "provision_additional") {
+      renderMessage({
+        level: "info",
+        message: "Spellguard: provisioning an additional agent \u2014 choose a unique agent name in the browser form. Note: the local credential on this machine will be replaced by the new one at the end of the flow."
+      });
+    } else {
+      reuseAgentId = existing.config.agentId;
+      renderMessage({
+        level: "info",
+        message: `Spellguard: re-authorizing \u2014 the same agent identity (agent=${existing.config.agentId}) is re-used and only the secret rotates (the server defers rotation until after issuance, so a mid-flow failure does not strand the old secret).`
+      });
+    }
+  }
+  if (existing.config?.revoked) {
+    const cause = existing.config.revokedMessage ? `Spellguard: ${existing.config.revokedMessage}` : "Spellguard: this machine's Spellguard credential was revoked.";
+    renderMessage({
+      level: "warn",
+      message: `${cause}
+
+Re-running setup to RECONNECT this machine. In the browser, choose "Select an existing agent" to re-attach to your existing agent \u2014 it keeps the agent's history and restores its GitHub connection automatically. Only choose "Create a new agent" if you intend to provision a brand-new, separate agent.`
+    });
+  }
+  let agentId = args.agentIdOverride ?? reuseAgentId ?? crypto.randomUUID();
+  const nonce = generateNonce();
+  await registerInitiatingFramework(baseUrl, nonce, {
+    ...args.fetchImpl ? { fetchImpl: args.fetchImpl } : {}
+  });
+  const url = dashboardUrl(baseUrl, nonce);
+  renderMessage({
+    level: "info",
+    message: `Spellguard: open this URL in your browser to complete setup:
+  ${url}
+
+Waiting up to 10 minutes for browser approval and agent name\u2026`
+  });
+  const start = Date.now();
+  const intervalMs = args.intervalMs ?? 3e4;
+  const interval = setInterval(() => {
+    const elapsedSec = Math.floor((Date.now() - start) / 1e3);
+    const m = Math.floor(elapsedSec / 60);
+    const s = elapsedSec % 60;
+    renderMessage({
+      level: "info",
+      message: `Spellguard: still waiting for browser approval (${m}m ${s}s elapsed of 10m).`
+    });
+    args.onProgress?.(elapsedSec);
+  }, intervalMs);
+  let channelToken;
+  let orgId;
+  let agentName;
+  let statementOfReason;
+  let isReattach = false;
+  try {
+    const polled = await pollChannelToken(baseUrl, nonce, {
+      fetchImpl: args.fetchImpl,
+      pollIntervalMs: args.pollIntervalMs,
+      maxAttempts: args.pollMaxAttempts
+    });
+    channelToken = polled.channelToken;
+    orgId = polled.orgId;
+    agentName = polled.agentName;
+    statementOfReason = polled.reason;
+    if (polled.agentId) {
+      agentId = polled.agentId;
+      isReattach = true;
+    }
+  } catch (e) {
+    clearInterval(interval);
+    renderMessage({
+      level: "error",
+      message: `Spellguard: bootstrap timed out waiting for browser approval (${e.message}). Re-run @spellguard-setup to try again.`
+    });
+    return { ok: false, reason: e.message };
+  }
+  const result = await awaitBootstrapViaClient({
+    apiBaseUrl: baseUrl,
+    agentId,
+    nonce,
+    channelToken,
+    orgId,
+    agentName,
+    statementOfReason,
+    WebSocketImpl: args.WebSocketImpl,
+    expectReBootstrap: isReattach
+  });
+  clearInterval(interval);
+  if (!result.ok) {
+    renderMessage({ level: "error", message: result.message });
+    return { ok: false, reason: result.reason };
+  }
+  const { frame } = result;
+  const extracted = extractBootstrapIdentity(frame);
+  if (!extracted.ok) {
+    renderMessage({ level: "error", message: extracted.message });
+    return { ok: false, reason: extracted.reason };
+  }
+  const { agentSecret, ghCred } = extracted;
+  const resolvedAgentId = frame.agent_id ?? agentId;
+  const writtenConfig = {
+    agentId: resolvedAgentId,
+    agentSecret,
+    agentName: frame.agent_name,
+    spellguardBaseUrl: baseUrl,
+    revoked: false,
+    // Persist the bootstrap-frame seq + known_credentials projection
+    // so the daemon's first connect can send a real Resume frame. Without
+    // this, the daemon sends Resume{0, []}, the server's divergence check
+    // fires on every cold start, and any frame pushed between bootstrap
+    // and daemon attach is lost without these fields.
+    lastServerSeq: frame.seq,
+    knownCredentials: ghCred ? [
+      {
+        provider: ghCred.provider,
+        scoped_token_id: ghCred.scoped_token_id ?? ghCred.credential_id
+      }
+    ] : [],
+    // Legacy-server fallthrough: bundle the GitHub fields when the frame
+    // happens to carry them.
+    ...ghCred ? {
+      scopedToken: ghCred.scoped_token,
+      scopedTokenId: ghCred.scoped_token_id ?? ghCred.credential_id,
+      expiresAt: ghCred.expires_at,
+      scopeSummary: ghCred.scope_summary,
+      gitAuthorName: ghCred.provider_data.git_author_name,
+      gitAuthorEmail: ghCred.provider_data.git_author_email
+    } : {}
+  };
+  try {
+    (args.stopDaemons ?? stopLocalDaemons)({
+      configDir: args.daemonConfigDir
+    });
+  } catch {
+  }
+  writeConfig(writtenConfig);
+  const managed = (args.isManagedBox ?? isManagedBox)();
+  const daemonResult = managed ? { daemon: "skipped", reason: "managed_box" } : await ensureCredentialDaemonRunning({
+    config: writtenConfig,
+    spawnDaemon: args.spawnDaemon,
+    configDir: args.daemonConfigDir
+  });
+  await ensureAttributionBackend();
+  if (ghCred) {
+    const lines = [`Spellguard: agent provisioned (agent=${agentId}).`];
+    const authorName = ghCred.provider_data.git_author_name;
+    const authorEmail = ghCred.provider_data.git_author_email;
+    if (authorName && authorEmail) {
+      lines.push(
+        `  Commits will be authored as: ${authorName} <${authorEmail}>`
+      );
+    }
+    lines.push(
+      "  IMPORTANT \u2014 restart your Codex session ONCE now. The git + gh",
+      "  credential helpers are wired via ~/.codex/config.toml, which Codex",
+      "  reads only at startup. After this one restart, token rotation needs",
+      "  no further restarts (and your machine-global ~/.gitconfig is untouched)."
+    );
+    renderMessage({ level: "info", message: lines.join("\n") });
+    return { ok: true, daemon: daemonResult, githubCredential: "bundled" };
+  }
+  const daemonLine = (() => {
+    switch (daemonResult.daemon) {
+      case "spawned":
+        return "  The credential daemon is running and listening for it.";
+      case "restarted":
+        return `  Spellguard replaced an obsolete or unhealthy credential daemon. The new daemon is running (pid ${daemonResult.pid}).`;
+      case "already-running":
+        return `  The credential daemon is already running (pid ${daemonResult.pid}) and listening for it.`;
+      case "starting":
+        return `  The credential daemon is starting (pid ${daemonResult.pid}); credential delivery is pending.`;
+      case "skipped":
+        return daemonResult.reason === "managed_box" ? "  The managed-box daemon owns credential delivery on this machine." : `  Credential-daemon startup was skipped (${daemonResult.reason}).`;
+      case "unavailable":
+        return `  WARNING: the credential daemon is unavailable (${daemonResult.reason}). Inspect the daemon log before requesting a new credential.`;
+      default: {
+        const exhaustive = daemonResult;
+        return exhaustive;
+      }
+    }
+  })();
+  renderMessage({
+    level: "info",
+    message: [
+      `Spellguard: agent provisioned (agent=${agentId}).`,
+      "  Next: open the dashboard and connect GitHub on this agent to grant",
+      "  repo access \u2014 the GitHub credential lands in your local config the",
+      "  moment that completes.",
+      daemonLine
+    ].join("\n")
+  });
+  const waitMs = args.credentialWaitMs ?? DEFAULT_CREDENTIAL_WAIT_MS;
+  let delivered = null;
+  if ((daemonResult.daemon === "spawned" || daemonResult.daemon === "restarted" || daemonResult.daemon === "already-running") && waitMs > 0) {
+    renderMessage({
+      level: "info",
+      message: `Spellguard: waiting up to ${Math.round(waitMs / 6e4)} minute(s) for the GitHub credential (Ctrl-C is safe \u2014 the daemon keeps listening)\u2026`
+    });
+    delivered = await waitForGithubCredential(
+      waitMs,
+      args.credentialPollIntervalMs ?? 2e3
+    );
+  }
+  if (delivered?.scopeSummary) {
+    const author = delivered.gitAuthorName && delivered.gitAuthorEmail ? ` Commits will be authored as: ${delivered.gitAuthorName} <${delivered.gitAuthorEmail}>.` : "";
+    renderMessage({
+      level: "info",
+      message: `Spellguard: GitHub credential received \u2014 scope=${describeGithubCredentialScope(delivered.scopeSummary)}.${author}
+  IMPORTANT \u2014 restart your Codex session ONCE now so the git + gh credential
+  helpers (wired via ~/.codex/config.toml, which Codex reads only at startup)
+  take effect. After this one restart, token rotation needs no restart.`
+    });
+    return { ok: true, daemon: daemonResult, githubCredential: "delivered" };
+  }
+  renderMessage({
+    level: daemonResult.daemon === "unavailable" ? "warn" : "info",
+    message: daemonResult.daemon === "unavailable" ? `Spellguard: GitHub credential is still missing because the credential daemon is unavailable (${daemonResult.reason}). Inspect the daemon log and installed plugin version before requesting a new credential.` : [
+      "Spellguard: GitHub credential not delivered yet. The daemon keeps",
+      "  listening and writes it to your local config when the dashboard",
+      "  GitHub App install completes. Once it lands, restart your Codex",
+      "  session once so Codex reads the git and gh helper settings from",
+      "  ~/.codex/config.toml. Re-run @spellguard-setup to check status."
+    ].join("\n")
+  });
+  return { ok: true, daemon: daemonResult, githubCredential: "pending" };
+}
+var DEFAULT_CREDENTIAL_WAIT_MS = 5 * 6e4;
+async function waitForGithubCredential(timeoutMs, pollIntervalMs) {
+  const deadline = Date.now() + timeoutMs;
+  const started = Date.now();
+  let lastProgressAt = started;
+  const delay2 = (ms) => new Promise((resolve6) => setTimeout(resolve6, ms));
+  while (Date.now() < deadline) {
+    const result = readConfig();
+    if (result.config?.scopedToken) return result.config;
+    if (Date.now() - lastProgressAt >= 3e4) {
+      lastProgressAt = Date.now();
+      const elapsedSec = Math.floor((Date.now() - started) / 1e3);
+      renderMessage({
+        level: "info",
+        message: `Spellguard: still waiting for the GitHub credential (${Math.floor(elapsedSec / 60)}m ${elapsedSec % 60}s elapsed) \u2014 complete the dashboard "Connect GitHub" step.`
+      });
+    }
+    await delay2(pollIntervalMs);
+  }
+  return null;
+}
+async function ensureAttributionBackend(opts) {
+  const ensure = opts?.ensure ?? ensureSqliteBackend;
+  let result;
+  try {
+    result = await ensure();
+  } catch (err) {
+    renderMessage({
+      level: "warn",
+      message: `Spellguard: could not verify the code-attribution database backend (${err.message}). Fine-grained commit attribution will be degraded; it self-heals on Node 24+ or after a local clone + \`pnpm install\`.`
+    });
+    return;
+  }
+  if (result.status === "already") {
+    return;
+  }
+  if (result.status === "installed") {
+    renderMessage({
+      level: "info",
+      message: "Spellguard: installed the code-attribution database backend (better-sqlite3, prebuilt binary). Per-line commit attribution is enabled."
+    });
+    return;
+  }
+  renderMessage({
+    level: "warn",
+    message: `Spellguard: could not install the code-attribution database backend (${result.reason ?? "unknown reason"}). Fine-grained commit attribution will be degraded. To enable it: upgrade to Node 24+ (built-in SQLite), or clone the plugin repo and run \`pnpm install\` so the native backend is present.`
+  });
+}
+async function awaitBootstrapViaClient(opts) {
+  const timeoutMs = opts.timeoutMs ?? 10 * 60 * 1e3;
+  return new Promise((resolve6) => {
+    let settled = false;
+    let client = null;
+    const settle = (result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try {
+        client?.close();
+      } catch {
+      }
+      resolve6(result);
+    };
+    const timer = setTimeout(() => {
+      settle({
+        ok: false,
+        reason: "bootstrap_timeout",
+        message: "Spellguard: bootstrap timed out or channel unavailable (bootstrap_timeout). Re-run @spellguard-setup to try again."
+      });
+    }, timeoutMs);
+    client = new AgentControlClient({
+      apiBaseUrl: opts.apiBaseUrl,
+      agentId: opts.agentId,
+      credentials: () => ({
+        mode: "nonce",
+        nonce: opts.nonce,
+        channelToken: opts.channelToken,
+        orgId: opts.orgId,
+        ...opts.agentName ? { agentName: opts.agentName } : {},
+        ...opts.statementOfReason ? { statementOfReason: opts.statementOfReason } : {},
+        // Record the correct agents.framework at creation (REQ-FI) instead of
+        // the server's hardcoded default; plugin-sync reconciles to the same
+        // canonical value on startup.
+        framework: FRAMEWORK,
+        // C10: on a select-existing reattach the server auto-delivers
+        // re_bootstrap — do not send (and get rejected on) a bootstrap_request.
+        ...opts.expectReBootstrap ? { expectReBootstrap: true } : {}
+      }),
+      onCredentialDelivered: (frame) => {
+        if (frame.cause !== "bootstrap" && frame.cause !== "re_bootstrap") {
+          return;
+        }
+        settle({
+          ok: true,
+          frame
+        });
+      },
+      onSeqAdvanced: (_seq) => {
+      },
+      onFatalClose: (code, reason) => {
+        let message;
+        switch (code) {
+          case AGENT_CONTROL_CLOSE_CODES.BOOTSTRAP_ERROR:
+            message = `Spellguard bootstrap failed: ${reason || "unknown error"}. Re-run @spellguard-setup to try again.`;
+            break;
+          case AGENT_CONTROL_CLOSE_CODES.AUTH_FAILED:
+            message = `Spellguard: authentication failed (${reason || "auth_failed"}); the nonce may already have been consumed by another session. Re-run @spellguard-setup.`;
+            break;
+          case AGENT_CONTROL_CLOSE_CODES.AGENT_OWNERSHIP:
+            message = `Spellguard: agent ownership check failed (${reason || "agent_ownership"}). Confirm you're signed in to the correct organization and re-run @spellguard-setup.`;
+            break;
+          default:
+            message = `Spellguard: bootstrap channel closed unexpectedly (code=${code}${reason ? `, reason=${reason}` : ""}). Re-run @spellguard-setup to try again.`;
+        }
+        settle({
+          ok: false,
+          reason: reason || String(code),
+          message
+        });
+      },
+      onError: (err) => {
+        const msg = err.message ?? "";
+        if (msg.includes("server:")) {
+          settle({
+            ok: false,
+            reason: msg,
+            message: buildServerErrorMessage(msg)
+          });
+          return;
+        }
+        renderMessage({
+          level: "warn",
+          message: `Spellguard: bootstrap channel error: ${msg}`
+        });
+      },
+      ...opts.WebSocketImpl ? { WebSocketImpl: opts.WebSocketImpl } : {}
+    });
+    client.start();
+  });
+}
+function buildServerErrorMessage(errMsg) {
+  const codeMatch = /server:\s*([^:]+):/.exec(errMsg);
+  const code = codeMatch?.[1]?.trim() ?? "";
+  if (code === "not_in_org") {
+    return "Spellguard: you are not a member of any Spellguard organization. Ask your admin to invite you, then re-run @spellguard-setup.";
+  }
+  if (code === "nonce_expired") {
+    return "Spellguard: bootstrap timed out (nonce expired). Re-run @spellguard-setup.";
+  }
+  if (code === "github_consent_declined") {
+    return "Spellguard: GitHub authorization was declined. Re-run @spellguard-setup to retry.";
+  }
+  if (code === "sso_failure") {
+    return "Spellguard: SSO failed mid-setup. Re-run @spellguard-setup.";
+  }
+  if (code === "session_mismatch") {
+    return "Spellguard: the browser session that completed setup does not match the one that started it. Sign in to the Spellguard dashboard with the same account, then re-run @spellguard-setup.";
+  }
+  if (code === "membership_lost") {
+    return "Spellguard: your organization membership was revoked during setup. Contact your organization admin, then re-run @spellguard-setup.";
+  }
+  if (code === "github_exchange_failed") {
+    return "Spellguard: GitHub rejected the authorization code (likely transient). Re-run @spellguard-setup and complete the GitHub consent screen again.";
+  }
+  if (code === "github_identity_failed") {
+    return "Spellguard: could not read your GitHub identity (GitHub /user call failed). Re-run @spellguard-setup; if this keeps happening, contact support.";
+  }
+  if (code === "validation_error") {
+    return "Spellguard: the setup link was malformed or expired. Re-run @spellguard-setup to get a fresh link.";
+  }
+  return `Spellguard setup failed: ${errMsg}`;
+}
+
+// src/hooks/session-start.ts
+import { join as join12 } from "node:path";
+
+// src/lib/codex-config-probe.ts
+import { existsSync as existsSync3, readFileSync as readFileSync7 } from "node:fs";
+import { homedir as homedir4 } from "node:os";
+import { join as join6 } from "node:path";
+function probeCodexHooksFlag(opts = {}) {
+  const path = opts.configPath ?? join6(opts.homeDirOverride ?? homedir4(), ".codex", "config.toml");
+  if (!existsSync3(path)) {
+    return { state: "unknown", reason: "config.toml absent" };
+  }
+  let raw;
+  try {
+    raw = readFileSync7(path, "utf-8");
+  } catch (err) {
+    return { state: "unknown", reason: `read failed: ${String(err)}` };
+  }
+  const lines = raw.split("\n");
+  let inFeaturesSection = false;
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (trimmed.startsWith("#") || trimmed === "") continue;
+    if (trimmed.startsWith("[")) {
+      inFeaturesSection = trimmed === "[features]";
+      continue;
+    }
+    if (inFeaturesSection) {
+      const m = /^codex_hooks\s*=\s*(true|false|"true"|"false")$/i.exec(
+        trimmed
+      );
+      if (m) {
+        return m[1].toLowerCase().includes("true") ? { state: "enabled" } : { state: "disabled" };
+      }
+    }
+  }
+  return { state: "unknown", reason: "codex_hooks key not present" };
+}
+
+// src/lib/codex-credential-helper-install.ts
+import { dirname as dirname6, join as join8 } from "node:path";
+import { fileURLToPath as fileURLToPath4 } from "node:url";
+
+// src/lib/codex-shell-env-policy.ts
+import {
+  existsSync as existsSync4,
+  mkdirSync as mkdirSync4,
+  readFileSync as readFileSync8,
+  renameSync as renameSync3,
+  writeFileSync as writeFileSync3
+} from "node:fs";
+import { homedir as homedir5 } from "node:os";
+import { join as join7 } from "node:path";
+
 // src/lib/git-insteadof-rules.ts
 var SSH_TO_HTTPS_INSTEADOF = [
   { key: "url.https://github.com/.insteadOf", value: "git@github.com:" },
@@ -5815,8 +6056,8 @@ var MANAGED_SET_KEYS = [
   "GITHUB_TOKEN"
 ];
 function configTomlPath(codexHome) {
-  const home = codexHome ?? process.env.CODEX_HOME ?? join6(homedir4(), ".codex");
-  return join6(home, "config.toml");
+  const home = codexHome ?? process.env.CODEX_HOME ?? join7(homedir5(), ".codex");
+  return join7(home, "config.toml");
 }
 function omit(obj, keys) {
   const drop = new Set(keys);
@@ -5862,7 +6103,7 @@ function readConfig2(path) {
   if (!existsSync4(path)) return { cfg: {}, exists: false, parsed: true };
   try {
     return {
-      cfg: parse(readFileSync7(path, "utf-8")),
+      cfg: parse(readFileSync8(path, "utf-8")),
       exists: true,
       parsed: true
     };
@@ -5871,7 +6112,7 @@ function readConfig2(path) {
   }
 }
 function writeConfig2(path, cfg) {
-  const dir = join6(path, "..");
+  const dir = join7(path, "..");
   mkdirSync4(dir, { recursive: true, mode: 448 });
   const tmp = `${path}.spellguard.tmp`;
   writeFileSync3(tmp, stringify(cfg), { mode: 384 });
@@ -5928,7 +6169,7 @@ function clearCodexShellEnvPolicy(args) {
 // src/lib/codex-credential-helper-install.ts
 function bundledHelperPath() {
   const here = dirname6(fileURLToPath4(import.meta.url));
-  return join7(here, "..", "..", "bin", "spellguard-git-helper");
+  return join8(here, "..", "..", "bin", "spellguard-git-helper");
 }
 function installCodexCredentialHelper(args) {
   try {
@@ -5960,16 +6201,16 @@ import {
   mkdirSync as mkdirSync5,
   writeFileSync as writeFileSync4
 } from "node:fs";
-import { dirname as dirname7, join as join8, resolve as resolve4 } from "node:path";
+import { dirname as dirname7, join as join9, resolve as resolve5 } from "node:path";
 import { fileURLToPath as fileURLToPath5 } from "node:url";
 var HERE = dirname7(fileURLToPath5(import.meta.url));
 function bundledHelperPath2() {
-  return resolve4(HERE, "..", "..", "bin", "spellguard-git-helper");
+  return resolve5(HERE, "..", "..", "bin", "spellguard-git-helper");
 }
 function ensureStableHelper(configDir) {
   const bundled = bundledHelperPath2();
   try {
-    const dest = join8(configDir, "bin", "spellguard-git-helper");
+    const dest = join9(configDir, "bin", "spellguard-git-helper");
     mkdirSync5(dirname7(dest), { recursive: true });
     copyFileSync2(bundled, dest);
     chmodSync3(dest, 493);
@@ -5984,9 +6225,9 @@ function clearGitConfigEnv(envFilePath) {
 }
 
 // src/lib/gh-config-dir.ts
-import { join as join9 } from "node:path";
+import { join as join10 } from "node:path";
 function ghConfigDirPath(configDir, agentId) {
-  return join9(configDir, "gh", agentId);
+  return join10(configDir, "gh", agentId);
 }
 
 // src/lib/git-version-check.ts
@@ -6068,7 +6309,7 @@ import {
   rmSync as rmSync3,
   writeFileSync as writeFileSync6
 } from "node:fs";
-import { join as join10 } from "node:path";
+import { join as join11 } from "node:path";
 function moveFile(src, dst) {
   if (!existsSync7(src)) return false;
   try {
@@ -6087,14 +6328,14 @@ function moveFile(src, dst) {
 function migrateLegacyConfig(opts = {}) {
   const legacyDir = opts.legacyDir ?? legacyConfigDir();
   const frameworkDir = opts.frameworkDir ?? defaultConfigDir();
-  const marker = join10(legacyDir, ".migrated");
+  const marker = join11(legacyDir, ".migrated");
   if (existsSync7(marker))
     return { migrated: false, reason: "already-migrated" };
-  const legacyConfig = join10(legacyDir, "config.json");
+  const legacyConfig = join11(legacyDir, "config.json");
   if (!existsSync7(legacyConfig)) {
     return { migrated: false, reason: "no-legacy-config" };
   }
-  const frameworkConfig = join10(frameworkDir, "config.json");
+  const frameworkConfig = join11(frameworkDir, "config.json");
   if (existsSync7(frameworkConfig)) {
     return { migrated: false, reason: "framework-already-configured" };
   }
@@ -6107,11 +6348,11 @@ function migrateLegacyConfig(opts = {}) {
   if (!moveFile(legacyConfig, frameworkConfig)) {
     return { migrated: false, reason: "move-failed" };
   }
-  moveFile(join10(legacyDir, "git-tokens"), join10(frameworkDir, "git-tokens"));
-  const legacyAgents = join10(legacyDir, "agents");
+  moveFile(join11(legacyDir, "git-tokens"), join11(frameworkDir, "git-tokens"));
+  const legacyAgents = join11(legacyDir, "agents");
   if (existsSync7(legacyAgents)) {
     try {
-      renameSync4(legacyAgents, join10(frameworkDir, "agents"));
+      renameSync4(legacyAgents, join11(frameworkDir, "agents"));
     } catch {
     }
   }
@@ -6289,7 +6530,7 @@ async function runSessionStart(deps = {}) {
   const managed = (deps.isManagedBox ?? isManagedBox)();
   if (!managed) {
     healLeakedGlobalGitConfig(
-      join11(
+      join12(
         deps.configDir ?? defaultConfigDir(),
         ".codex-global-gitconfig-healed"
       )
@@ -6503,7 +6744,7 @@ async function runSessionStart(deps = {}) {
 async function defaultPollForFreshCredential(initialExpiresAt, timeoutMs) {
   const deadline = Date.now() + timeoutMs;
   const initialTs = new Date(initialExpiresAt).getTime();
-  const delay2 = (ms) => new Promise((resolve5) => setTimeout(resolve5, ms));
+  const delay2 = (ms) => new Promise((resolve6) => setTimeout(resolve6, ms));
   while (Date.now() < deadline) {
     await delay2(500);
     const result = readConfig();
@@ -6515,27 +6756,27 @@ async function defaultPollForFreshCredential(initialExpiresAt, timeoutMs) {
 }
 
 // src/hooks/pre-tool-use-observation.ts
-import { homedir as homedir6 } from "node:os";
-import { join as join14 } from "node:path";
+import { homedir as homedir7 } from "node:os";
+import { join as join15 } from "node:path";
 
 // src/lib/bash-command-timing.ts
 import {
   chmodSync as chmodSync4,
   mkdirSync as mkdirSync8,
-  readFileSync as readFileSync8,
+  readFileSync as readFileSync9,
   readdirSync as readdirSync3,
   rmSync as rmSync4,
-  statSync as statSync3,
+  statSync as statSync4,
   writeFileSync as writeFileSync7
 } from "node:fs";
-import { join as join12 } from "node:path";
+import { join as join13 } from "node:path";
 var TIMING_SUBDIR = "bash-timing";
 var STALE_MS = 60 * 60 * 1e3;
 function safeKey(key) {
   return key.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 200) || "nokey";
 }
 function timingDir(rootDir) {
-  return join12(rootDir, TIMING_SUBDIR);
+  return join13(rootDir, TIMING_SUBDIR);
 }
 function markBashCommandStart(input) {
   try {
@@ -6545,7 +6786,7 @@ function markBashCommandStart(input) {
       chmodSync4(dir, 448);
     } catch {
     }
-    writeFileSync7(join12(dir, `${safeKey(input.key)}.txt`), String(input.nowMs), {
+    writeFileSync7(join13(dir, `${safeKey(input.key)}.txt`), String(input.nowMs), {
       mode: 384
     });
   } catch {
@@ -6553,10 +6794,10 @@ function markBashCommandStart(input) {
 }
 function consumeBashCommandStart(input) {
   const dir = timingDir(input.rootDir);
-  const file = join12(dir, `${safeKey(input.key)}.txt`);
+  const file = join13(dir, `${safeKey(input.key)}.txt`);
   let result = null;
   try {
-    const raw = readFileSync8(file, "utf8").trim();
+    const raw = readFileSync9(file, "utf8").trim();
     const n = Number(raw);
     if (Number.isFinite(n)) result = n;
   } catch {
@@ -6572,9 +6813,9 @@ function consumeBashCommandStart(input) {
 function pruneStale(dir, nowMs) {
   try {
     for (const entry of readdirSync3(dir)) {
-      const p = join12(dir, entry);
+      const p = join13(dir, entry);
       try {
-        if (nowMs - statSync3(p).mtimeMs > STALE_MS) rmSync4(p, { force: true });
+        if (nowMs - statSync4(p).mtimeMs > STALE_MS) rmSync4(p, { force: true });
       } catch {
       }
     }
@@ -8013,11 +8254,11 @@ async function emitOrQueue(event, queue, opts) {
 }
 
 // src/lib/observation-pipeline.ts
-import { homedir as homedir5 } from "node:os";
-import { join as join13 } from "node:path";
+import { homedir as homedir6 } from "node:os";
+import { join as join14 } from "node:path";
 
 // src/lib/observation-scope.ts
-import { existsSync as existsSync8, readFileSync as readFileSync9 } from "node:fs";
+import { existsSync as existsSync8, readFileSync as readFileSync10 } from "node:fs";
 import yaml from "js-yaml";
 var STALENESS_MS = 24 * 60 * 60 * 1e3;
 function tupleKey(t) {
@@ -8036,7 +8277,7 @@ function loadUserAllowlist(path) {
   if (!existsSync8(path)) return { allowlist: [] };
   let raw;
   try {
-    raw = readFileSync9(path, "utf-8");
+    raw = readFileSync10(path, "utf-8");
   } catch (e) {
     return {
       allowlist: [],
@@ -8072,7 +8313,7 @@ import {
   chmodSync as chmodSync5,
   existsSync as existsSync9,
   mkdirSync as mkdirSync9,
-  readFileSync as readFileSync10,
+  readFileSync as readFileSync11,
   writeFileSync as writeFileSync8
 } from "node:fs";
 import { platform as platform3 } from "node:os";
@@ -8081,7 +8322,7 @@ var REFRESH_INTERVAL_MS = 30 * 60 * 1e3;
 function readScopeCache(path) {
   if (!existsSync9(path)) return null;
   try {
-    const raw = readFileSync10(path, "utf-8");
+    const raw = readFileSync11(path, "utf-8");
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed.serverScope) || typeof parsed.refreshedAt !== "number")
       return null;
@@ -8105,16 +8346,16 @@ function shouldRefreshCache(cache, now = Date.now()) {
 // src/lib/observation-pipeline.ts
 function defaultScopeCachePath() {
   const xdg = process.env.XDG_CONFIG_HOME;
-  return join13(
-    xdg ?? join13(homedir5(), ".config"),
+  return join14(
+    xdg ?? join14(homedir6(), ".config"),
     "spellguard",
     "observation-scope.json"
   );
 }
 function defaultAllowlistPath() {
   const xdg = process.env.XDG_CONFIG_HOME;
-  return join13(
-    xdg ?? join13(homedir5(), ".config"),
+  return join14(
+    xdg ?? join14(homedir6(), ".config"),
     "spellguard",
     "observation.yaml"
   );
@@ -8312,7 +8553,7 @@ async function runPreToolUseCodex(input) {
 async function runPreToolUse(input) {
   if (isBashTool(input.toolName) || isAgentAuthoredFileTool(input.toolName)) {
     markBashCommandStart({
-      rootDir: input.editsRootDir ?? join14(homedir6(), ".spellguard"),
+      rootDir: input.editsRootDir ?? join15(homedir7(), ".spellguard"),
       key: input.toolUseId || input.clientSessionId,
       nowMs: Date.now()
     });
@@ -8353,13 +8594,13 @@ async function runPreToolUse(input) {
 
 // src/hooks/post-tool-use-observation.ts
 import { execFileSync as execFileSync8, execSync } from "node:child_process";
-import { homedir as homedir7 } from "node:os";
-import { join as join17 } from "node:path";
+import { homedir as homedir8 } from "node:os";
+import { join as join18 } from "node:path";
 
 // src/lib/bash-edit-capture.ts
 import { execFileSync as execFileSync5 } from "node:child_process";
-import { lstatSync as lstatSync2, readFileSync as readFileSync11, realpathSync as realpathSync2, statSync as statSync4 } from "node:fs";
-import { join as join16, posix as posix2, sep as sep2 } from "node:path";
+import { lstatSync as lstatSync2, readFileSync as readFileSync12, realpathSync as realpathSync2, statSync as statSync5 } from "node:fs";
+import { join as join17, posix as posix2, sep as sep2 } from "node:path";
 
 // src/lib/edit-baseline.ts
 function baselineContent(rowsNewestFirst, options) {
@@ -8452,7 +8693,7 @@ function contestSettleDelayMs(own, spans, agentId, nowMs) {
 
 // src/lib/edit-store.ts
 import { chmodSync as chmodSync6, existsSync as existsSync10, mkdirSync as mkdirSync10 } from "node:fs";
-import { join as join15 } from "node:path";
+import { join as join16 } from "node:path";
 var backend = loadSqliteBackend();
 var warnedDegraded = false;
 function noopStore() {
@@ -8517,7 +8758,7 @@ function openEditStore(opts) {
   if (!backend) return noopStore();
   mkdirSync10(opts.rootDir, { recursive: true });
   tryChmod(opts.rootDir, 448);
-  const dbPath = join15(opts.rootDir, "edits.db");
+  const dbPath = join16(opts.rootDir, "edits.db");
   const db = backend.open(dbPath);
   db.pragma("busy_timeout = 5000");
   db.pragma("journal_mode = WAL");
@@ -8672,14 +8913,14 @@ function defaultGitExec(gitRoot) {
 }
 function defaultReadFileBytes(absPath) {
   try {
-    return readFileSync11(absPath);
+    return readFileSync12(absPath);
   } catch {
     return null;
   }
 }
 function defaultStatMtimeMs(absPath) {
   try {
-    return statSync4(absPath).mtimeMs;
+    return statSync5(absPath).mtimeMs;
   } catch {
     return null;
   }
@@ -8777,7 +9018,7 @@ function selectFreshPaths(paths, gitRoot, realGitRoot, deps, windowStartMs) {
   const fresh = [];
   for (const path of paths) {
     if (isSecretPath(path)) continue;
-    const abs = join16(gitRoot, path);
+    const abs = join17(gitRoot, path);
     if (deps.isSymlink(abs)) continue;
     const real = deps.realPath(abs);
     if (real === null) continue;
@@ -8832,7 +9073,7 @@ async function recordFreshEdits(args) {
   for (const path of freshPaths) {
     const contentAfter = readReconcilableText(
       readFileBytes,
-      join16(input.gitRoot, path)
+      join17(input.gitRoot, path)
     );
     if (contentAfter === null) continue;
     const key = normalizeKey(path);
@@ -9013,7 +9254,7 @@ function normalizePath(p) {
   return posix3.normalize(p).replace(/^\.\//, "");
 }
 function defaultSleep(ms) {
-  return new Promise((resolve5) => setTimeout(resolve5, ms));
+  return new Promise((resolve6) => setTimeout(resolve6, ms));
 }
 async function emitCommitObservation(input) {
   const canon = canonicalizeGitRemote(input.remoteUrl);
@@ -9224,7 +9465,7 @@ function parseShowDiff(output) {
 
 // src/hooks/post-tool-use-edit.ts
 import { execFileSync as execFileSync7 } from "node:child_process";
-import { readFileSync as readFileSync12, statSync as statSync5 } from "node:fs";
+import { readFileSync as readFileSync13, statSync as statSync6 } from "node:fs";
 import { relative } from "node:path";
 function asToolResult(toolResponse) {
   return toolResponse !== null && typeof toolResponse === "object" ? toolResponse : {};
@@ -9243,14 +9484,14 @@ function defaultReadHeadContent(workingDir, relPath) {
 }
 function defaultReadFileText(absPath) {
   try {
-    return readFileSync12(absPath, "utf8");
+    return readFileSync13(absPath, "utf8");
   } catch {
     return null;
   }
 }
 function defaultReadMtimeMs(absPath) {
   try {
-    return statSync5(absPath).mtimeMs;
+    return statSync6(absPath).mtimeMs;
   } catch {
     return null;
   }
@@ -9423,7 +9664,7 @@ function tryGitFieldOptional(exec, cwd, fmt) {
   return v.length === 0 ? null : v;
 }
 async function captureToolEditsForCommand(input, cmd, isCommit) {
-  const editsRoot = input.editsRootDir ?? join17(homedir7(), ".spellguard");
+  const editsRoot = input.editsRootDir ?? join18(homedir8(), ".spellguard");
   const commandStartedAtMs = consumeBashCommandStart({
     rootDir: editsRoot,
     key: input.toolUseId || input.clientSessionId,
@@ -9459,7 +9700,7 @@ function headHasMultipleParents(cwd) {
 async function emitRichCommitObservation(args) {
   const { input, exec, baseUrl, remoteUrl, sha, branch, message } = args;
   try {
-    const editStoreRoot = input.editsRootDir ?? join17(homedir7(), ".spellguard");
+    const editStoreRoot = input.editsRootDir ?? join18(homedir8(), ".spellguard");
     const commitStore = openEditStore({ rootDir: editStoreRoot });
     try {
       const gitRoot = resolveGitRoot(input.cwd);
@@ -9520,7 +9761,7 @@ async function recordStructuredEdit(input) {
   let editStore;
   try {
     editStore = openEditStore({
-      rootDir: input.editsRootDir ?? join17(homedir7(), ".spellguard")
+      rootDir: input.editsRootDir ?? join18(homedir8(), ".spellguard")
     });
     const workingDir = resolveGitRoot(input.cwd);
     await recordEditFromToolUse({
@@ -9541,20 +9782,20 @@ async function recordStructuredEdit(input) {
 }
 
 // src/monitors/credential-monitor.ts
-import { homedir as homedir8 } from "node:os";
-import { join as join18 } from "node:path";
+import { homedir as homedir9 } from "node:os";
+import { join as join19 } from "node:path";
 function defaultScopeCachePath2() {
   const xdg = process.env.XDG_CONFIG_HOME;
-  return join18(
-    xdg ?? join18(homedir8(), ".config"),
+  return join19(
+    xdg ?? join19(homedir9(), ".config"),
     "spellguard",
     "observation-scope.json"
   );
 }
 function defaultAllowlistPath2() {
   const xdg = process.env.XDG_CONFIG_HOME;
-  return join18(
-    xdg ?? join18(homedir8(), ".config"),
+  return join19(
+    xdg ?? join19(homedir9(), ".config"),
     "spellguard",
     "observation.yaml"
   );

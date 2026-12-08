@@ -2,6 +2,11 @@ name: Bug report
 description: Report a defect in Spellguard
 labels: [bug]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        Asking a question rather than reporting a bug? Use [Q&A in Discussions](https://github.com/Spellguard/spellguard/discussions/categories/q-a). Found a vulnerability? [Report it privately](https://github.com/Spellguard/spellguard/security/advisories/new) instead.
+
   - type: textarea
     id: summary
     attributes:
