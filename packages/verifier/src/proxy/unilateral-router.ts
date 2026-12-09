@@ -38,6 +38,7 @@ import {
 } from '@spellguard/amp';
 
 // Local imports
+import { scopeRecipient } from '../discovery/recipient-scope';
 import { resolveAgentCard } from '../discovery/resolver';
 import { getAgentPolicies } from '../management/policy-cache';
 import {
@@ -386,16 +387,31 @@ async function routeUnilateralImpl(
     };
   }
 
-  // Step 2: Fetch A2A agent card via A2A discovery
-  const agentCard = await resolveAgentCard(request.a2aAgentUrl);
-  if (!agentCard) {
-    // Even failed discovery attempts should be logged
-    console.log(
-      `[UnilateralRouter] Could not discover A2A agent: ${request.a2aAgentUrl}`,
-    );
+  // Step 1b: A target given as a name rather than a URL is scoped to the
+  // sender's organization like a bilateral recipient (#2323): a bare name is
+  // an agent in the sender's organization, `org/agent` one in `org`.
+  let target = request.a2aAgentUrl;
+  if (!/^https?:\/\//.test(target)) {
+    const scope = await scopeRecipient(target, request.sender);
+    if (!scope.ok) {
+      return {
+        success: false,
+        correlationId,
+        error: scope.error,
+        commitments: { outbound: {} },
+      };
+    }
+    target = scope.agentId;
   }
 
-  const a2aAgentUrl = agentCard?.url || request.a2aAgentUrl;
+  // Step 2: Fetch A2A agent card via A2A discovery
+  const agentCard = await resolveAgentCard(target);
+  if (!agentCard) {
+    // Even failed discovery attempts should be logged
+    console.log(`[UnilateralRouter] Could not discover A2A agent: ${target}`);
+  }
+
+  const a2aAgentUrl = agentCard?.url || target;
 
   // Step 2b: Visibility check — block before running any policy engines
   // Resolve the A2A URL to a registered agent ID for policy cache lookup.

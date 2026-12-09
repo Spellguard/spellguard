@@ -38,19 +38,41 @@ var humanApprovalDecisions = map[string]string{
 	"hitl.rejected": "reject",
 }
 
+// personEventPrefix starts the event types of a person's decision, which no
+// Management statement uses.
+const personEventPrefix = "hitl."
+
 // humanDisposition is the disposition SPEC.md gives a person's decision.
 func humanDisposition(decision string) map[string]any {
 	return map[string]any{"approver": "human", "decision": decision, "human_disposed": true}
 }
 
 // capsuleSigner says who states a capsule, and so whose key must sign it:
-// Management for a person's decision (approver human), a Verifier for every
-// other.
+// Management for a record Management wrote (verifier_id management-worker in
+// its audit record), a Verifier for every other. A person's decision is always
+// Management's (SPEC.md, "Management capsules").
 func capsuleSigner(capsule map[string]any) string {
-	if disposition, ok := capsule["disposition"].(map[string]any); ok && disposition["approver"] == "human" {
+	if record, ok := capsule[auditRecordMember].(map[string]any); ok && record["verifier_id"] == managementVerifierID {
 		return "management"
 	}
 	return "verifier"
+}
+
+// statesPersonsDecision says whether a capsule states a person's decision
+// (approver human).
+func statesPersonsDecision(capsule map[string]any) bool {
+	disposition, ok := capsule["disposition"].(map[string]any)
+	return ok && disposition["approver"] == "human"
+}
+
+// managementStatementMember is the metadata member whose SHA-256 a Management
+// capsule's message_hash commits to: the approval statement for a person's
+// decision, the statement for every other record Management wrote.
+func managementStatementMember(capsule map[string]any) string {
+	if statesPersonsDecision(capsule) {
+		return "approval_statement"
+	}
+	return "statement"
 }
 
 // capsuleMembers are a Spellguard capsule's members, sorted.
@@ -227,8 +249,12 @@ func capsuleProfileProblem(capsule map[string]any) string {
 	if !ok {
 		return auditRecordMember + ".policy_checks is not a list of policy checks"
 	}
-	if capsuleSigner(capsule) == "management" {
-		eventType := record["event_type"].(string)
+	management := capsuleSigner(capsule) == "management"
+	eventType := record["event_type"].(string)
+	if statesPersonsDecision(capsule) {
+		if !management {
+			return fmt.Sprintf("a person's decision is recorded by %s, not %q", managementVerifierID, record["verifier_id"].(string))
+		}
 		decision, known := humanApprovalDecisions[eventType]
 		if !known {
 			return fmt.Sprintf("a person's decision is stated only for event_type hitl.accepted or hitl.rejected, not %q", eventType)
@@ -239,10 +265,13 @@ func capsuleProfileProblem(capsule map[string]any) string {
 		if len(checks) != 0 || !deepEqual(capsule["constraints"], []any{}) {
 			return "a person's decision has no policy checks and no constraints"
 		}
-		if verifierID := record["verifier_id"].(string); verifierID != managementVerifierID {
-			return fmt.Sprintf("a person's decision is recorded by %s, not %q", managementVerifierID, verifierID)
-		}
 		return ""
+	}
+	// Every other capsule, a Verifier's or a Management statement, takes its
+	// disposition and constraints from the record. A person's decision event
+	// is never a Management statement.
+	if management && strings.HasPrefix(eventType, personEventPrefix) {
+		return fmt.Sprintf("event_type %q is a person's decision, which Management states only with approver human", eventType)
 	}
 	responseLevel := record["response_level"].(string)
 	if !deepEqual(capsule["disposition"], capsuleDisposition(responseLevel)) {
@@ -297,9 +326,10 @@ type capsuleOutcome struct {
 	diff      []FieldDiff
 }
 
-// approvalStatement is the approval statement a human approval record holds
-// in its metadata, if any.
-func approvalStatement(record map[string]json.RawMessage) (string, bool) {
+// metadataStatement is the statement text a record Management wrote holds in
+// metadata.<member>, if any: the approval statement of a person's decision,
+// or the statement of any other.
+func metadataStatement(record map[string]json.RawMessage, member string) (string, bool) {
 	var metadata any
 	if json.Unmarshal(record["metadata"], &metadata) != nil {
 		return "", false
@@ -313,7 +343,7 @@ func approvalStatement(record map[string]json.RawMessage) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	text, ok := fields["approval_statement"].(string)
+	text, ok := fields[member].(string)
 	return text, ok
 }
 
@@ -341,8 +371,10 @@ func checkRecordCapsule(record map[string]json.RawMessage, line ExportedRecord, 
 	if signed.code != "" {
 		return invalid(CodeCapsuleSignatureInvalid, fmt.Sprintf("The capsule's Producer Envelope does not verify: %s (%s).", signed.code, signed.detail))
 	}
-	// A person's decision is Management's to state, and every other capsule a
-	// Verifier's: each is checked only against its own signer's keys.
+	// A record Management wrote (verifier_id management-worker) is
+	// Management's to state, and every other capsule a Verifier's: each is
+	// checked only against its own signer's keys. A Verifier key never vouches
+	// for a record that claims to be Management's.
 	signer := capsuleSigner(capsule)
 	keyID := KeyID(signed.publicKey)
 	var key *trustedKey
@@ -350,7 +382,7 @@ func checkRecordCapsule(record map[string]json.RawMessage, line ExportedRecord, 
 	if signer == "management" {
 		key = keys.management
 		label = "Management's audit key"
-		unknown = fmt.Sprintf("The capsule states a person's decision, and its envelope is signed with key %s, which the export does not hold as Management's trusted audit key, so its values were not compared.", keyID)
+		unknown = fmt.Sprintf("The capsule states a record Management wrote, and its envelope is signed with key %s, which the export does not hold as Management's trusted audit key, so its values were not compared.", keyID)
 		statedBy = "Management"
 	} else if k, ok := keys.verifier[keyID]; ok {
 		key = &k
@@ -360,15 +392,17 @@ func checkRecordCapsule(record map[string]json.RawMessage, line ExportedRecord, 
 	}
 	diff := compareCapsule(record, capsule)
 	if signer == "management" {
-		// The record names the person in its approval statement, and the
+		// The record holds its statement (for a person's decision, the
+		// approval statement naming the person) in its metadata, and the
 		// capsule commits to it through message_hash: the statement must
 		// still hash to it.
 		// Management always writes the statement: one that is gone no
-		// longer names the person the capsule committed to.
+		// longer states what the capsule committed to.
+		member := managementStatementMember(capsule)
 		stated, _ := capsule[auditRecordMember].(map[string]any)["message_hash"].(string)
 		now := json.RawMessage("null")
 		matches := false
-		if text, ok := approvalStatement(record); ok {
+		if text, ok := metadataStatement(record, member); ok {
 			sum := sha256.Sum256([]byte(text))
 			digest := hex.EncodeToString(sum[:])
 			now, _ = json.Marshal("sha256 " + digest)
@@ -376,7 +410,7 @@ func checkRecordCapsule(record map[string]json.RawMessage, line ExportedRecord, 
 		}
 		if !matches {
 			was, _ := json.Marshal("sha256 " + stated)
-			diff = append(diff, FieldDiff{Field: "metadata.approval_statement", Now: now, Was: was})
+			diff = append(diff, FieldDiff{Field: "metadata." + member, Now: now, Was: was})
 		}
 	}
 	if len(diff) > 0 {

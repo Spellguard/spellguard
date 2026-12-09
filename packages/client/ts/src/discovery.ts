@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import {
+  formatRecipientAddress,
+  parseRecipientAddress,
+} from '@spellguard/amp/recipient-address';
 import type { AgentCard } from '@spellguard/ctls';
-import { getConfig } from './attestation';
+import { getConfig, getOrCreateChannel } from './attestation';
 import type { ResolvedAgent } from './types';
 
 /**
@@ -139,16 +143,33 @@ export async function resolveAgentCard(
 }
 
 /**
- * Discover an agent by name.
+ * This agent's channel token, so the Verifier can scope a lookup to this
+ * agent's organization. `null` when no channel can be established; the lookup
+ * then goes anonymous, and only an `org/agent` address resolves.
+ */
+async function lookupChannelToken(): Promise<string | null> {
+  try {
+    return (await getOrCreateChannel()).getChannelToken();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Discover an agent by its address: `agent` for one in this agent's
+ * organization, `org/agent` for one in another (#2323).
  * Tries in order:
  * 1. Local port overrides (registered programmatically for testing)
- * 2. Verifier agent resolution (Verifier checks its registry + management server)
+ * 2. Verifier agent resolution (Verifier scopes the address to this agent's
+ *    organization, then checks its registry + management server)
  */
 async function discoverAgentByName(agentName: string): Promise<string | null> {
-  const normalized = agentName.toLowerCase().replace(/[^a-z0-9-]/g, '-');
+  const address = parseRecipientAddress(agentName);
+  if (!address) return null;
+  const canonical = formatRecipientAddress(address);
 
-  // 1. Check runtime port overrides (for testing)
-  const port = LOCAL_PORTS[normalized];
+  // 1. Check runtime port overrides (for testing); bare names only
+  const port = address.scope === 'own' ? LOCAL_PORTS[address.agent] : undefined;
   if (port) {
     const url = `http://localhost:${port}/.well-known/agent.json`;
     try {
@@ -164,13 +185,17 @@ async function discoverAgentByName(agentName: string): Promise<string | null> {
   }
 
   // 2. Ask the Verifier to resolve the agent (Verifier checks its own registry +
-  //    queries management for the agent's endpoint URL)
+  //    queries management for the agent's endpoint URL). The whole address is
+  //    one path segment: its `/` travels encoded.
   const config = getConfig();
   if (config?.verifierUrl) {
     try {
-      const verifierResolveUrl = `${config.verifierUrl}/agents/resolve/${encodeURIComponent(normalized)}`;
+      const headers: Record<string, string> = { Accept: 'application/json' };
+      const token = await lookupChannelToken();
+      if (token) headers['X-Spellguard-Channel-Token'] = token;
+      const verifierResolveUrl = `${config.verifierUrl}/agents/resolve/${encodeURIComponent(canonical)}`;
       const response = await fetch(verifierResolveUrl, {
-        headers: { Accept: 'application/json' },
+        headers,
         signal: AbortSignal.timeout(5000),
       });
 
@@ -178,7 +203,7 @@ async function discoverAgentByName(agentName: string): Promise<string | null> {
         const card = (await response.json()) as AgentCard;
         if (card.url) {
           console.log(
-            `[Discovery] Verifier resolved ${normalized} to ${card.url}`,
+            `[Discovery] Verifier resolved ${canonical} to ${card.url}`,
           );
           // Return the agent card URL (the Verifier already gave us the full card,
           // but we return the URL so the standard flow fetches + validates it)
@@ -187,7 +212,7 @@ async function discoverAgentByName(agentName: string): Promise<string | null> {
       }
     } catch (error) {
       console.warn(
-        `[Discovery] Verifier resolution failed for ${normalized}: ${error}`,
+        `[Discovery] Verifier resolution failed for ${canonical}: ${error}`,
       );
     }
   }

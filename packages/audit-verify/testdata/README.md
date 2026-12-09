@@ -20,11 +20,13 @@ listed strictly after `key-marker`, at most `max-keys` entries, and GET
 responses with `x-amz-version-id`, `x-amz-object-lock-mode` and
 `x-amz-object-lock-retain-until-date`.
 
-Scenarios whose names start with `evidence_`, `capsule_`, `cll_` or
-`human_approval_` carry Agent Action Capsules and CLL checkpoints (SPEC.md,
-"Agent Action Capsules", "Human approval capsules" and "CLL checkpoints"); the
-`human_approval_` ones make record 6 a person's decision, signed with
-Management's audit key. The generator makes them with the Evidence Layer's
+Scenarios whose names start with `evidence_`, `capsule_`, `cll_`,
+`human_approval_` or `management_statement_` carry Agent Action Capsules and
+CLL checkpoints (SPEC.md, "Agent Action Capsules", "Management capsules",
+"Human approval capsules", "Management statements" and "CLL checkpoints"). The
+`human_approval_` ones make record 6 a person's decision, and the
+`management_statement_` ones make record 4 a Management statement, both signed
+with Management's audit key. The generator makes them with the Evidence Layer's
 reference libraries (`@action-state-group/agent-action-capsule` and
 `@action-state-group/cll`), so they are what a conforming producer writes.
 

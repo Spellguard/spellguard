@@ -15,6 +15,7 @@ import {
   type CapsuleCheck,
   capsuleSigner,
   checkCapsule,
+  managementStatementMember,
 } from './capsule';
 import {
   type CllCheckpoint,
@@ -1810,8 +1811,15 @@ export function describeCapsuleDiff(diff: FieldDiff[]): string {
     .join('; ');
 }
 
-/** The approval statement a human approval record holds, if any. */
-function approvalStatement(record: Record<string, unknown>): string | null {
+/**
+ * The statement text a record Management wrote holds in `metadata.<member>`,
+ * if any: the approval statement of a person's decision, or the statement of
+ * any other.
+ */
+function metadataStatement(
+  record: Record<string, unknown>,
+  member: string,
+): string | null {
   let metadata = record.metadata;
   if (typeof metadata === 'string') {
     try {
@@ -1820,8 +1828,8 @@ function approvalStatement(record: Record<string, unknown>): string | null {
       return null;
     }
   }
-  if (!isObject(metadata)) return null;
-  const text = metadata.approval_statement;
+  if (!isObject(metadata) || !Object.hasOwn(metadata, member)) return null;
+  const text = metadata[member];
   return typeof text === 'string' ? text : null;
 }
 
@@ -1844,8 +1852,10 @@ async function checkRecordCapsule(
       message: checked.message,
     };
   }
-  // A person's decision is Management's to state, and every other capsule a
-  // Verifier's: each is checked only against its own signer's keys.
+  // A record Management wrote (verifier_id management-worker) is Management's
+  // to state, and every other capsule a Verifier's: each is checked only
+  // against its own signer's keys. A Verifier key never vouches for a record
+  // that claims to be Management's.
   const signer = capsuleSigner(checked.capsule);
   const id = await keyId(checked.publicKey);
   const key =
@@ -1859,17 +1869,19 @@ async function checkRecordCapsule(
       code: 'capsule_key_unknown',
       message:
         signer === 'management'
-          ? `The capsule states a person's decision, and its envelope is signed with key ${id}, which the export does not hold as Management's trusted audit key, so its values were not compared.`
+          ? `The capsule states a record Management wrote, and its envelope is signed with key ${id}, which the export does not hold as Management's trusted audit key, so its values were not compared.`
           : `The capsule's envelope is signed with key ${id}, which the export does not hold as a trusted Verifier key, so its values were not compared.`,
     };
   }
   const diff = compareCapsule(record, checked.capsule);
   if (signer === 'management') {
-    // The record names the person in its approval statement, and the capsule
-    // commits to it through message_hash: the statement must still hash to it.
+    // The record holds its statement (for a person's decision, the approval
+    // statement naming the person) in its metadata, and the capsule commits
+    // to it through message_hash: the statement must still hash to it.
     // Management always writes the statement: one that is gone no longer
-    // names the person the capsule committed to.
-    const text = approvalStatement(record);
+    // states what the capsule committed to.
+    const member = managementStatementMember(checked.capsule);
+    const text = metadataStatement(record, member);
     const digest = text === null ? null : await sha256Hex(text);
     const stated = (
       checked.capsule[AUDIT_RECORD_MEMBER] as Record<string, unknown>
@@ -1880,7 +1892,7 @@ async function checkRecordCapsule(
       digest !== stated.toLowerCase()
     ) {
       diff.push({
-        field: 'metadata.approval_statement',
+        field: `metadata.${member}`,
         now: digest === null ? null : `sha256 ${digest}`,
         was: `sha256 ${String(stated)}`,
       });

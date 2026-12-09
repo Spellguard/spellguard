@@ -7,6 +7,95 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 once it reaches `1.0.0`. Pre-`1.0.0` releases may contain breaking changes
 in any minor version bump — see the release notes for details.
 
+## [Unreleased]
+
+## [0.4.5] - 2026-12-09
+
+Agents now address another organization's agent as `org/agent`; a bare name
+reaches only your own organization. `@spellguard/client` 0.1.2 and
+`@spellguard/amp` 0.1.1 carry the SDK side. Spellguard CLI 0.4.82, 0.4.83 and
+0.4.84 shipped since 0.4.4.
+
+### Security
+
+- **A bare agent name reaches only the sender's own organization (#2323).**
+  Agent ids are unique across organizations, and the Verifier delivered a
+  message to whichever organization held the name it was addressed to. A
+  prompt that named an agent your organization did not have could reach
+  another organization's agent of that name. A recipient is now `agent`, an
+  agent in the sender's organization, or `org/agent`, one in the
+  organization with slug `org`. The Verifier checks the address before it
+  resolves or contacts the recipient, on sends and on
+  `GET /agents/resolve/:name` (send the `/` as `%2F`), and answers an agent
+  outside the address's scope as it answers one that does not exist. An
+  anonymous lookup resolves only `org/agent`. `@spellguard/amp` gains
+  `parseRecipientAddress` and `formatRecipientAddress`. In
+  `@spellguard/client`, `generateText` keeps a detected `org/agent` address
+  only when the prompt writes it out, and discovery sends the agent's
+  channel token. **To message another organization's agent, address it as
+  `org/agent`.** `@spellguard/client` 0.1.1 and earlier look an agent up
+  without a token, so the Verifier now resolves no bare name for them, and
+  they spell `org/agent` as `org-agent`: upgrade to `@spellguard/client`
+  0.1.2, which needs `@spellguard/amp` 0.1.1.
+
+- **`@spellguard/claude-code-plugin`, `@spellguard/codex-plugin`: the git
+  credential helper answers only for GitHub (#2290).** The session wiring
+  registered the helper for every host, and the helper never read the
+  request's host. So any HTTPS server that answered git with 401 could receive
+  the agent's GitHub token. Now the helper prints nothing unless the request
+  is `https` for `github.com` or `gist.github.com`. The session wiring
+  registers it only for those two URLs, and still clears any helper inherited
+  from your own git configuration. A port, a trailing dot or a non-ASCII
+  character in the host is refused, the same rule the managed CLI helper
+  applies. So a remote written as `https://github.com:443/...` or
+  `https://github.com./...` no longer gets a credential: write it as
+  `https://github.com/...`. Claude Code plugin 0.6.35, Codex plugin 0.5.32.
+
+- **Spellguard CLI 0.4.83: the managed git credential helper refuses a
+  non-ASCII host (#2296).** Lowercasing folded `İ` (U+0130) to a plain `i`,
+  so the helper took `gİthub.com`, a different domain, for `github.com`. It
+  now refuses any host with a non-ASCII byte and trims only ASCII whitespace.
+  The CLI's managed shell and git configuration register the helper only for
+  `https://github.com` and `https://gist.github.com`, as the plugins do (#2290).
+  A box bootstrapped earlier keeps its every-host registration until it is
+  bootstrapped again; the helper it names checks the host.
+
+- **The audit checkers take a capsule's signer from its record (#2302).** A
+  record's `verifier_id` now decides whose key must sign its capsule:
+  Management's audit key for `management-worker`, a Verifier key otherwise. The
+  Go checker in the CLI before 0.4.83 found a capsule that claimed
+  `management-worker` valid when any trusted Verifier key had signed it; both
+  checkers now report it `unverified`. A capsule whose approver is `human` is a
+  person's decision only in Management's record. Spellguard refuses to register
+  a Verifier with the id `management-worker`, in any case.
+
+### Added
+
+- **Management statements in the audit log (#2302).** Spellguard's control
+  plane states facts it records about an agent's work, such as an agent's
+  report of a commit, as audit records of its own, each with a capsule signed
+  by Management's audit key. The capsule commits to the statement in the
+  record's `metadata.statement` through `message_hash`, so a changed or removed
+  statement is `capsule_field_mismatch`. `packages/audit-verify/SPEC.md` gains
+  "Management capsules" and "Management statements", and both checkers verify
+  them. A checker from an earlier release reads such a capsule as a
+  `capsule_key_unknown` warning and still passes the export. Shared scenarios
+  pin the key-time rule: a statement from its key's upload second on is
+  signed and verifies, and one before it is `capsule_predates_key` (#2322).
+- **`@spellguard/amp` 0.1.1: `parseRecipientAddress` and
+  `formatRecipientAddress`**, and `parse_recipient_address` and
+  `format_recipient_address` in the Python package, so an SDK and the Verifier
+  read an address the same way (#2323).
+
+### Changed
+
+- **Spellguard CLI 0.4.82, 0.4.83, 0.4.84.** 0.4.82 points its support
+  remediations at the console's Contact Support, which routes by plan, instead
+  of a fixed address. 0.4.83 carries the helper and checker fixes above. 0.4.84
+  carries the API client and Hermes bundle regenerated for this release's
+  Python client and for merge verdicts on the commit lists; its behavior is
+  otherwise unchanged from 0.4.83.
+
 ## [0.4.4] - 2026-12-08
 
 `@spellguard/client` 0.1.1 fixes `reportDependencies`, which no agent could

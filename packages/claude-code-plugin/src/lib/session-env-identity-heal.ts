@@ -23,8 +23,9 @@ function healOneCapture(file: string, name: string, email: string): void {
     return;
   }
   // Match by KEY, not by a fixed slot index: the author slot index is NOT fixed
-  // (it shifts when the SSH->HTTPS `insteadOf` rewrite is on — author at 9/10 —
-  // vs off — author at 7/8). We find each `GIT_CONFIG_KEY_<n>=user.name` line,
+  // (it shifts with the number of SSH->HTTPS `insteadOf` rewrite slots, and the
+  // credential-helper slots before them changed in #2290). We find each
+  // `GIT_CONFIG_KEY_<n>=user.name` line,
   // immediately followed by its `GIT_CONFIG_VALUE_<n>=` line (the writer always
   // emits them as a consecutive key→value pair), and rewrite the value. The
   // `\2` backreference ties the VALUE index to its KEY index so we never touch

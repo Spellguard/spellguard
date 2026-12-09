@@ -111,6 +111,12 @@ export interface ResolvedPolicyConfig {
   resolvedAt: number;
   expiresAt: number;
   organizationId?: string;
+  /**
+   * The slug of the agent's organization, which an `<org>/<agent>` address
+   * names (#2323). Absent from a management deploy that predates it, and
+   * then no qualified address to this agent can be verified.
+   */
+  organizationSlug?: string;
   visibility?: VisibilityData;
   agentStatus?: 'active' | 'flagged' | 'quarantined';
   identityContext?: NormalizedIdentityClaims[];

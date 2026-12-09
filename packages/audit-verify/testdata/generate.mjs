@@ -1584,7 +1584,7 @@ const humanStatement = (login = 'rhea-reviewer') =>
 const HUMAN_STATEMENT = humanStatement();
 
 /** The audit row's values for the approval, as the capsule states them. */
-const humanValues = () => ({
+const humanValues = (verifierId = 'management-worker') => ({
   id: recordId(HUMAN),
   agent_id: 'human-approval',
   direction: 'inbound',
@@ -1599,14 +1599,21 @@ const humanValues = () => ({
   policy_checks: [],
   archive_ref: null,
   archive_sha256: null,
-  verifier_id: 'management-worker',
+  verifier_id: verifierId,
 });
 
 /** The approval's record text; `statement` is what its metadata holds. */
-const humanRecordText = (statement = HUMAN_STATEMENT) => {
+const humanRecordText = (
+  statement = HUMAN_STATEMENT,
+  verifierId = undefined,
+) => {
   // The record keeps Postgres' own timestamp text; the capsule's is the same
   // instant in RFC 3339.
-  const { archive_sha256: _a, timestamp: _t, ...values } = humanValues();
+  const {
+    archive_sha256: _a,
+    timestamp: _t,
+    ...values
+  } = humanValues(verifierId);
   return recordText(HUMAN, {
     ...values,
     verifier_signature: '',
@@ -1619,8 +1626,9 @@ const humanRecordText = (statement = HUMAN_STATEMENT) => {
 async function makeHumanCapsule({
   decision = 'accept',
   identity = MANAGEMENT_KEY.identity,
+  verifierId = undefined,
 } = {}) {
-  const values = humanValues();
+  const values = humanValues(verifierId);
   const sealed = await sealCapsule({
     spec_version: 'draft-mih-scitt-agent-action-capsule-05',
     format_version: '4',
@@ -1653,6 +1661,10 @@ const humanByVerifierKey = await makeHumanCapsule({
   identity: createEd25519Identity(KEY.privateKey),
 });
 const humanWrongDecision = await makeHumanCapsule({ decision: 'reject' });
+const humanAsVerifier = await makeHumanCapsule({
+  identity: createEd25519Identity(KEY.privateKey),
+  verifierId: 'verifier-test',
+});
 
 /** Record 6 becomes a person's approval, stated by Management. */
 const humanApproval = (sc) => {
@@ -1729,6 +1741,20 @@ add('human_approval_verifier_key', (sc) => {
   });
 });
 
+// A person's decision is Management's to state. A Verifier's record cannot
+// carry one, even one its own trusted key signed.
+add('human_approval_verifier_id_wrong', (sc) => {
+  humanApproval(sc);
+  sc.texts[HUMAN] = humanRecordText(HUMAN_STATEMENT, 'verifier-test');
+  sc.capsules[HUMAN] = humanAsVerifier;
+  expect(sc, {
+    ok: false,
+    codes: ['capsule_invalid'],
+    counts: { ok: 9, tampered: 1 },
+    capsules: { valid: 8, none: 3, invalid: 1 },
+  });
+});
+
 // An export that does not name Management's key cannot vouch for it.
 add('human_approval_key_absent', (sc) => {
   humanApproval(sc);
@@ -1749,6 +1775,313 @@ add('human_approval_disposition_wrong', (sc) => {
     counts: { ok: 9, tampered: 1 },
     capsules: { valid: 8, none: 3, invalid: 1 },
   });
+});
+
+// ── Management statements (SPEC.md, "Management statements") ────────────────
+
+/** Record 4 is a Management statement in the management_statement scenarios. */
+const STATEMENT = 4;
+const STATEMENT_AGENT = uuid(0x2001);
+const STATEMENT_SHA = sha('commit 4').slice(0, 40);
+/** A statement as Management writes it: one line, its own kind and format. */
+const statementText = (subjectSha = STATEMENT_SHA) =>
+  JSON.stringify({
+    kind: 'test-fact',
+    format: 1,
+    repository: {
+      forge: 'github',
+      host: 'github.com',
+      id: 123456,
+      name: 'acme/api',
+    },
+    pull_request: { id: 9001, number: 42 },
+    subject_sha: subjectSha,
+    count: 3,
+    salt: sha('salt 4'),
+  });
+const STATEMENT_TEXT = statementText();
+/** A failed rule, as a statement that blocks states it. */
+const BLOCKING_CHECK = {
+  policy_id: 'test-rule',
+  decision: 'deny',
+  response_level: 'block',
+  severity: 'high',
+};
+
+/** The statement row's values, as its capsule states them. */
+const statementValues = (changes = {}) => ({
+  id: recordId(STATEMENT),
+  agent_id: STATEMENT_AGENT,
+  direction: 'inbound',
+  sender_id: STATEMENT_AGENT,
+  recipient_id: ORG,
+  timestamp: iso(recordAt(STATEMENT)),
+  message_hash: sha(STATEMENT_TEXT),
+  attestation_level: 'unilateral',
+  correlation_id: STATEMENT_SHA,
+  event_type: 'test.stated',
+  response_level: 'allow',
+  policy_checks: [],
+  archive_ref: null,
+  archive_sha256: null,
+  verifier_id: 'management-worker',
+  ...changes,
+});
+
+/**
+ * The statement's record text: the row holds its checks the way Spellguard
+ * stores them, and `metadata` what the scenario gives.
+ */
+const statementRecordText = (
+  changes = {},
+  metadata = { statement: STATEMENT_TEXT },
+) => {
+  const {
+    archive_sha256: _a,
+    timestamp: _t,
+    policy_checks,
+    ...values
+  } = statementValues(changes);
+  return recordText(STATEMENT, {
+    ...values,
+    policy_checks: policy_checks.map((c) => ({
+      policyId: c.policy_id,
+      decision: c.decision,
+      responseLevel: c.response_level,
+      severity: c.severity,
+    })),
+    verifier_signature: '',
+    severity: null,
+    metadata,
+  });
+};
+
+/**
+ * The statement stated as a capsule, by a Verifier's rules, signed by
+ * `identity`. `members` alter the capsule's own members before sealing.
+ */
+async function makeStatementCapsule({
+  changes = {},
+  members = {},
+  identity = MANAGEMENT_KEY.identity,
+} = {}) {
+  const values = statementValues(changes);
+  const sealed = await sealCapsule({
+    spec_version: 'draft-mih-scitt-agent-action-capsule-05',
+    format_version: '4',
+    canonicalization_id: 'jcs',
+    action_id: values.id,
+    action_type: 'decide',
+    operator: ORG,
+    developer: values.agent_id,
+    timestamp: values.timestamp,
+    disposition: disposition(values.response_level),
+    assurance: {
+      attestation_mode: 'self_attested',
+      effect_mode: 'not_applicable',
+      ledger_mode: 'standalone',
+    },
+    constraints: constraints(values.policy_checks),
+    [AUDIT_RECORD_MEMBER]: { format: 1, ...values },
+    ...members,
+  });
+  return {
+    text: JSON.stringify(sealed),
+    id: sealed.capsule_id,
+    envelope: Buffer.from(signCapsuleId(sealed.capsule_id, identity)).toString(
+      'hex',
+    ),
+  };
+}
+
+const STATEMENT_CAPSULE = await makeStatementCapsule();
+const BLOCKED_CHANGES = {
+  response_level: 'block',
+  policy_checks: [BLOCKING_CHECK],
+};
+const blockedStatement = await makeStatementCapsule({
+  changes: BLOCKED_CHANGES,
+});
+const statementByVerifierKey = await makeStatementCapsule({
+  identity: createEd25519Identity(KEY.privateKey),
+});
+const statementByOtherKey = await makeStatementCapsule({
+  identity: createEd25519Identity(OTHER_KEY.privateKey),
+});
+const statementWrongDisposition = await makeStatementCapsule({
+  members: { disposition: disposition('block') },
+});
+const PERSON_EVENT = { event_type: 'hitl.accepted' };
+const statementPersonEvent = await makeStatementCapsule({
+  changes: PERSON_EVENT,
+});
+const statementAsPerson = await makeStatementCapsule({
+  members: {
+    disposition: {
+      approver: 'human',
+      decision: 'accept',
+      human_disposed: true,
+    },
+    constraints: [],
+  },
+});
+/** r9's Verifier capsule, its envelope signed with Management's key. */
+const verifierByManagementKey = await (async () => {
+  const capsule = CAPSULES[9];
+  return {
+    ...capsule,
+    envelope: Buffer.from(
+      signCapsuleId(capsule.id, MANAGEMENT_KEY.identity),
+    ).toString('hex'),
+  };
+})();
+
+/** Record 4 becomes a Management statement, stated by Management. */
+const managementStatement = (sc) => {
+  evidence(sc);
+  sc.texts[STATEMENT] = statementRecordText();
+  sc.capsules[STATEMENT] = STATEMENT_CAPSULE;
+  sc.managementKey = {
+    key: MANAGEMENT_KEY,
+    inManifest: true,
+    uploadedAt: KEY_UPLOADED,
+  };
+  expect(sc, { capsules: { valid: 9, none: 3 } });
+};
+const statementUnverified = (sc) => {
+  expect(sc, {
+    codes: ['capsule_key_unknown'],
+    capsules: { valid: 8, none: 3, unverified: 1 },
+  });
+};
+const statementInvalid = (sc, code) => {
+  expect(sc, {
+    ok: false,
+    codes: [code],
+    counts: { ok: 9, tampered: 1 },
+    capsules: { valid: 8, none: 3, invalid: 1 },
+  });
+};
+
+add('management_statement_pass', (sc) => {
+  managementStatement(sc);
+});
+
+// A statement that blocks: its disposition and constraints follow from its
+// response level and rule results, as a Verifier's do.
+add('management_statement_blocked', (sc) => {
+  managementStatement(sc);
+  sc.texts[STATEMENT] = statementRecordText(BLOCKED_CHANGES);
+  sc.capsules[STATEMENT] = blockedStatement;
+});
+
+// The statement says something else than the capsule committed to: changed
+// before its checkpoint, so only the capsule shows it.
+add('management_statement_changed', (sc) => {
+  managementStatement(sc);
+  const changed = statementText(sha('another commit').slice(0, 40));
+  sc.texts[STATEMENT] = statementRecordText({}, { statement: changed });
+  statementInvalid(sc, 'capsule_field_mismatch');
+  sc.expected.capsuleDiffs = {
+    [recordId(STATEMENT)]: [
+      {
+        field: 'metadata.statement',
+        now: `sha256 ${sha(changed)}`,
+        was: `sha256 ${sha(STATEMENT_TEXT)}`,
+      },
+    ],
+  };
+});
+
+// The statement is gone: the record no longer states what was committed to.
+add('management_statement_removed', (sc) => {
+  managementStatement(sc);
+  sc.texts[STATEMENT] = statementRecordText({}, {});
+  statementInvalid(sc, 'capsule_field_mismatch');
+  sc.expected.capsuleDiffs = {
+    [recordId(STATEMENT)]: [
+      {
+        field: 'metadata.statement',
+        now: null,
+        was: `sha256 ${sha(STATEMENT_TEXT)}`,
+      },
+    ],
+  };
+});
+
+// A capsule that claims to be Management's (verifier_id management-worker),
+// signed with a trusted Verifier key: never valid.
+add('management_statement_verifier_key', (sc) => {
+  managementStatement(sc);
+  sc.capsules[STATEMENT] = statementByVerifierKey;
+  statementUnverified(sc);
+});
+
+// The same claim, signed with a key the export does not hold at all.
+add('management_statement_other_key', (sc) => {
+  managementStatement(sc);
+  sc.capsules[STATEMENT] = statementByOtherKey;
+  statementUnverified(sc);
+});
+
+// An export that does not name Management's key cannot vouch for it.
+add('management_statement_key_absent', (sc) => {
+  managementStatement(sc);
+  sc.managementKey.inManifest = false;
+  statementUnverified(sc);
+});
+
+// Management's key vouches for a statement from the key's upload time on.
+// S3 records that time to the second; the checkers compare it with the
+// capsule's time to the millisecond. A statement signed at the very instant
+// of the upload verifies, which is what Management relies on when it signs
+// from the upload time it read back from S3 (#2317).
+add('management_statement_at_key_upload', (sc) => {
+  managementStatement(sc);
+  sc.managementKey.uploadedAt = recordAt(STATEMENT);
+});
+
+// One millisecond earlier than the key's upload, the key cannot vouch for it.
+// S3 gives whole seconds, so in practice this is a statement at :59.999 and a
+// key at :00.000; here the key moves instead of the statement, which pins the
+// same millisecond comparison.
+add('management_statement_ms_before_key_upload', (sc) => {
+  managementStatement(sc);
+  sc.managementKey.uploadedAt = recordAt(STATEMENT) + 1;
+  expect(sc, {
+    codes: ['capsule_predates_key'],
+    capsules: { valid: 8, none: 3, unverified: 1 },
+  });
+});
+
+// The disposition must be the one the response level gives.
+add('management_statement_disposition_wrong', (sc) => {
+  managementStatement(sc);
+  sc.capsules[STATEMENT] = statementWrongDisposition;
+  statementInvalid(sc, 'capsule_invalid');
+});
+
+// A person's decision event is never a Management statement.
+add('management_statement_person_event', (sc) => {
+  managementStatement(sc);
+  sc.texts[STATEMENT] = statementRecordText(PERSON_EVENT);
+  sc.capsules[STATEMENT] = statementPersonEvent;
+  statementInvalid(sc, 'capsule_invalid');
+});
+
+// A statement is not a person's decision: an approver of human needs a
+// hitl.accepted or hitl.rejected event.
+add('management_statement_as_person', (sc) => {
+  managementStatement(sc);
+  sc.capsules[STATEMENT] = statementAsPerson;
+  statementInvalid(sc, 'capsule_invalid');
+});
+
+// Management's key never vouches for a Verifier's capsule.
+add('capsule_management_key', (sc) => {
+  managementStatement(sc);
+  sc.capsules[9] = verifierByManagementKey;
+  statementUnverified(sc);
 });
 
 // One checkpoint per run: seq 1 ends its segment, and one run added seq 2

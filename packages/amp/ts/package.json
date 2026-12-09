@@ -1,6 +1,6 @@
 {
   "name": "@spellguard/amp",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Auditable Messaging Protocol - Commitment generation, routing, and pluggable logging backends",
   "type": "module",
   "main": "./dist/index.js",
@@ -37,6 +37,10 @@
     "./agent-conduct": {
       "types": "./dist/agent-conduct.d.ts",
       "import": "./dist/agent-conduct.js"
+    },
+    "./recipient-address": {
+      "types": "./dist/recipient-address.d.ts",
+      "import": "./dist/recipient-address.js"
     },
     "./policy-outcomes": {
       "types": "./dist/policy-outcomes.d.ts",

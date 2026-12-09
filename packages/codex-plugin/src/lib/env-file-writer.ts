@@ -90,7 +90,8 @@ export function writeGitConfigEnv(spec: EnvFileSpec): void {
   const helper = spec.helperPath ?? bundledHelperPath();
   // Use GIT_CONFIG_COUNT/KEY/VALUE so we override credential.helper without
   // touching the developer's persistent ~/.gitconfig.
-  // Ordering: clear inherited helpers (empty value) then add ours.
+  // Ordering: clear inherited helpers (empty value), then add ours for the
+  // GitHub URLs only.
   const hasAuthor =
     typeof spec.gitAuthorName === 'string' &&
     spec.gitAuthorName.length > 0 &&
@@ -100,40 +101,48 @@ export function writeGitConfigEnv(spec: EnvFileSpec): void {
   // Without `export`, the assignment is shell-local when sourced and doesn't
   // propagate to child processes (git, gh, etc.) — which is the whole point.
   //
-  // Why the URL-specific override (credential.https://github.com.helper):
-  // Hosts often have `gh auth setup-git` registered as the URL-specific
-  // helper for github.com, which beats the generic `credential.helper` we
-  // set below. We need to clear+replace the URL-specific entry too,
-  // otherwise gh's helper provides the host user's PAT instead of the
-  // Spellguard scoped token, and pushes to the test org 403 on auth.
+  // Slot 0 clears every inherited helper, the generic `credential.helper` and
+  // any URL-specific one alike, so no helper from the developer's config
+  // answers for any host inside the session. Our helper is then registered
+  // ONLY for https://github.com and https://gist.github.com, never as the
+  // generic `credential.helper`: a generic registration made git ask it for
+  // every HTTPS host that answers 401, and before the helper checked `host=`
+  // that handed the agent's GitHub token to any such host (#2290). The helper
+  // refuses other hosts too, so each layer holds if the other is broken.
+  //
+  // Why the URL-specific clears (slots 1 and 3): hosts often have `gh auth
+  // setup-git` registered as the URL-specific helper for github.com, and if it
+  // runs, gh's helper provides the host user's PAT instead of the Spellguard
+  // scoped token and pushes to the test org 403 on auth. Git applies every
+  // matching helper entry in config order and an empty value resets the list,
+  // so slot 0 already drops gh's entry; the clear just before each of our
+  // entries keeps that true for its URL however the slots above it change.
   // Phase C: `credential.https://github.com.useHttpPath=true` makes git pass
   // the repo `path=` (owner/repo) to the host-scoped helper on every get, so
   // the helper can route by the repo-owner segment to the right per-org token
-  // (decision D13). Slot 6 is a single key/value (no clear+set needed — it's a
+  // (decision D13). Slot 5 is a single key/value (no clear+set needed — it's a
   // boolean we want set, not an inherited helper we're overriding).
   //
-  // After the fixed slots 0-6 we APPEND, in order: the SSH->HTTPS `insteadOf`
+  // After the fixed slots 0-5 we APPEND, in order: the SSH->HTTPS `insteadOf`
   // rewrite slots (when enabled — see git-insteadof-rules.ts), then the author
   // identity slots (when present). Indices and GIT_CONFIG_COUNT are computed
   // from a running counter so the appended sections shift cleanly.
   const sshRewrite = spec.sshRewrite ?? isSshRewriteEnabled();
   const lines = [
     'export GIT_CONFIG_KEY_0=credential.helper',
-    "export GIT_CONFIG_VALUE_0=''", // disables any inherited generic helper
-    'export GIT_CONFIG_KEY_1=credential.helper',
-    `export GIT_CONFIG_VALUE_1=${bashQuote(helper)}`,
+    "export GIT_CONFIG_VALUE_0=''", // disables every inherited helper
+    'export GIT_CONFIG_KEY_1=credential.https://github.com.helper',
+    "export GIT_CONFIG_VALUE_1=''", // disables gh / other URL-specific helpers
     'export GIT_CONFIG_KEY_2=credential.https://github.com.helper',
-    "export GIT_CONFIG_VALUE_2=''", // disables gh / other URL-specific helpers
-    'export GIT_CONFIG_KEY_3=credential.https://github.com.helper',
-    `export GIT_CONFIG_VALUE_3=${bashQuote(helper)}`,
+    `export GIT_CONFIG_VALUE_2=${bashQuote(helper)}`,
+    'export GIT_CONFIG_KEY_3=credential.https://gist.github.com.helper',
+    "export GIT_CONFIG_VALUE_3=''",
     'export GIT_CONFIG_KEY_4=credential.https://gist.github.com.helper',
-    "export GIT_CONFIG_VALUE_4=''",
-    'export GIT_CONFIG_KEY_5=credential.https://gist.github.com.helper',
-    `export GIT_CONFIG_VALUE_5=${bashQuote(helper)}`,
-    'export GIT_CONFIG_KEY_6=credential.https://github.com.useHttpPath',
-    'export GIT_CONFIG_VALUE_6=true',
+    `export GIT_CONFIG_VALUE_4=${bashQuote(helper)}`,
+    'export GIT_CONFIG_KEY_5=credential.https://github.com.useHttpPath',
+    'export GIT_CONFIG_VALUE_5=true',
   ];
-  let idx = 7;
+  let idx = 6;
   if (sshRewrite) {
     // Transparently rewrite SSH github.com remotes to HTTPS for this session so
     // git uses the Spellguard helper. Rules 1/2 (host-level) always; rules 3/4

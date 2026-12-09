@@ -1,0 +1,94 @@
+{
+  "description": "A2A recipient addresses (#2323): what parseRecipientAddress (TS, @spellguard/amp) and parse_recipient_address (Python, spellguard_amp) return for each input. tests/unit/amp/recipient-address.test.ts and tests/test_python_recipient_address.py both read this table, so the two parsers cannot drift. `canonical` is the formatted address; null means the input does not parse.",
+  "cases": [
+    {
+      "input": "researcher",
+      "scope": "own",
+      "agent": "researcher",
+      "canonical": "researcher"
+    },
+    {
+      "input": "  Research Bot  ",
+      "scope": "own",
+      "agent": "research-bot",
+      "canonical": "research-bot"
+    },
+    {
+      "input": "Agent B",
+      "scope": "own",
+      "agent": "agent-b",
+      "canonical": "agent-b"
+    },
+    {
+      "input": "@data-fetcher",
+      "scope": "own",
+      "agent": "data-fetcher",
+      "canonical": "data-fetcher"
+    },
+    {
+      "input": "3f1c9a2e-8b7d-4c6e-9f0a-1b2c3d4e5f60",
+      "scope": "own",
+      "agent": "3f1c9a2e-8b7d-4c6e-9f0a-1b2c3d4e5f60",
+      "canonical": "3f1c9a2e-8b7d-4c6e-9f0a-1b2c3d4e5f60"
+    },
+    {
+      "input": "larkspur/upkeep",
+      "scope": "org",
+      "org": "larkspur",
+      "agent": "upkeep",
+      "canonical": "larkspur/upkeep"
+    },
+    {
+      "input": "Demo-Larkspur-Data/Larkspur-Upkeep",
+      "scope": "org",
+      "org": "demo-larkspur-data",
+      "agent": "larkspur-upkeep",
+      "canonical": "demo-larkspur-data/larkspur-upkeep"
+    },
+    {
+      "input": "@acme/report generator",
+      "scope": "org",
+      "org": "acme",
+      "agent": "report-generator",
+      "canonical": "acme/report-generator"
+    },
+    {
+      "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "scope": "own",
+      "agent": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "canonical": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "input": "",
+      "canonical": null
+    },
+    {
+      "input": "   ",
+      "canonical": null
+    },
+    {
+      "input": "/upkeep",
+      "canonical": null
+    },
+    {
+      "input": "larkspur/",
+      "canonical": null
+    },
+    {
+      "input": "a/b/c",
+      "canonical": null
+    },
+    {
+      "input": "---",
+      "canonical": null
+    },
+    {
+      "input": "acme/---",
+      "canonical": null
+    },
+    {
+      "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "canonical": null
+    }
+  ]
+}

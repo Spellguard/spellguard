@@ -105,6 +105,14 @@ from spellguard_amp.logging import (
     verify_commitment_exists,
 )
 
+from spellguard_amp.recipient_address import (
+    RECIPIENT_ADDRESS_SEPARATOR,
+    RecipientAddress,
+    format_recipient_address,
+    normalize_address_segment,
+    parse_recipient_address,
+)
+
 __all__ = [
     # Types
     "SecureMessage",
@@ -121,6 +129,12 @@ __all__ = [
     "UnilateralSendResult",
     "Obligation",
     "OBLIGATION_VALUES",
+    # A2A recipient addresses (#2323)
+    "RECIPIENT_ADDRESS_SEPARATOR",
+    "RecipientAddress",
+    "format_recipient_address",
+    "normalize_address_segment",
+    "parse_recipient_address",
     # Client-side
     "encrypt_for_verifier",
     "decrypt_from_verifier",

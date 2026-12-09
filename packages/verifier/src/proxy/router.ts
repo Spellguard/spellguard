@@ -38,6 +38,7 @@ import {
 } from '@spellguard/amp';
 
 // Local imports
+import { scopeRecipient } from '../discovery/recipient-scope';
 import {
   resolveAgentCard,
   resolveRecipientEncryption,
@@ -774,6 +775,7 @@ function contentPassDocuments(
  *
  * Flow:
  * 1. Verify sender is authenticated
+ * 1b. Scope the recipient address to the sender's organization (#2323)
  * 2. Resolve recipient endpoint
  * 3. Decrypt payload and run outbound policy checks
  * 4. Generate commitment (hash, not plaintext)
@@ -810,6 +812,29 @@ async function routeMessageImpl(
   if (!senderResult.valid) {
     return { success: false, error: senderResult.error };
   }
+
+  // Step 1b: Scope the recipient address to the sender's organization
+  // (#2323) before anything resolves or contacts the recipient: a bare name
+  // is an agent in the sender's organization, `org/agent` one in `org`. From
+  // here on `message.recipient` is the agent id the address names, which the
+  // channel, the audit events and the delivery's signature all carry.
+  const scope = await scopeRecipient(message.recipient, message.sender);
+  if (!scope.ok) {
+    if (scope.reason === 'unavailable') {
+      const commitment = generateCommitment(message);
+      commitment.correlationId = generateCorrelationId();
+      reportBilateralEvent(
+        commitment,
+        'block',
+        [],
+        'outbound',
+        undefined,
+        'visibility-denied',
+      );
+    }
+    return { success: false, error: scope.error };
+  }
+  message.recipient = scope.agentId;
 
   // Step 2: Resolve recipient
   const recipientResult = await resolveRecipient(message.recipient);

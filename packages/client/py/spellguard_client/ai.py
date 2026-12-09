@@ -255,15 +255,23 @@ async def resolve_and_collect_agent_responses(
     referenced no other agents (so the caller runs the plain LLM).
     Raises on policy / rate-limit errors.
     """
+    from spellguard_amp import parse_recipient_address
+
     from .attestation import get_config
     from .discovery import discover_agents
-    from .intent import detect_agent_references, might_contain_agent_reference
+    from .intent import (
+        detect_agent_references,
+        finalize_agent_references,
+        might_contain_agent_reference,
+    )
 
     if not might_contain_agent_reference(prompt):
         return []
 
     _detect = detect_fn or detect_agent_references
-    agent_refs = await _detect(prompt)
+    # Every detector's answer goes through the same gate (#2323): canonical
+    # addresses only, and no `org/agent` the prompt does not write out.
+    agent_refs = finalize_agent_references(prompt, await _detect(prompt))
     config = get_config()
     # Exclude SELF and the immediate inbound SENDER from auto-route targets so
     # a receiver never routes BACK to whoever just messaged it — that would be
@@ -273,15 +281,21 @@ async def resolve_and_collect_agent_responses(
     # sends and /chat (no inbound), so the sender clause is a no-op there.
     # Deeper cycles (A->B->C->A) are backstopped by the Verifier's
     # MAX_MESSAGE_HOPS.
-    self_id = config.agent_id if config else None
+    # Compared by the address's agent part: agent ids are unique across
+    # organizations, so `org/<self_id>` is this agent or no agent at all.
+    self_id = config.agent_id.lower() if config and config.agent_id else None
     sender_id = get_current_sender_id()
     sender_lower = sender_id.lower() if sender_id else None
-    filtered_refs = [
-        ref
-        for ref in agent_refs
-        if ref != self_id
-        and (sender_lower is None or ref.lower() != sender_lower)
-    ]
+
+    def _routable(ref: str) -> bool:
+        address = parse_recipient_address(ref)
+        return (
+            address is not None
+            and address.agent != self_id
+            and (sender_lower is None or address.agent != sender_lower)
+        )
+
+    filtered_refs = [ref for ref in agent_refs if _routable(ref)]
 
     if not filtered_refs:
         return []

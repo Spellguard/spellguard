@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **A bare agent name reaches only your own organization (#2323).**
+  `generate_text` sent a prompt to whichever organization's agent held a
+  name it detected, so "send this to the report-generator" could reach
+  another organization. A name is now `agent` for an agent in your
+  organization, or `org/agent` for one in the organization with slug `org`.
+  Detection keeps an `org/agent` address only when the prompt writes it out,
+  and never reads part of one as a bare name. Discovery sends the address
+  whole, with the agent's channel token, which the Verifier needs to resolve
+  a bare name. The Verifier enforces the same rule whatever an SDK sends.
+
 - **`report_dependencies` works with the agent's own secret and the URL agents
   configure (#2232).** Management accepted only a person's session or an API
   key on the dependency report, so the agent secret the SDK sends was refused

@@ -5,18 +5,47 @@
 #            falling back to the wildcard '*' entry, then to the legacy
 #            config.json scopedToken.
 #   erase/store -> no-op (daemon owns lifecycle).
+# It answers only an https request for github.com or gist.github.com, and
+# prints nothing at all for any other host (#2290).
 set -eu
 OP="${1:-get}"
 
+# Mirrors readRequest in the Go helper (internal/gitcredential/helper.go): a
+# blank line ends the request, one trailing CR per line is dropped, a later
+# line for the same key replaces an earlier one, and a last line with no
+# newline still counts.
+_CR="$(printf '\r')"
+REQ_PROTOCOL=""
+REQ_HOST=""
 REQ_PATH=""
-while IFS= read -r _line; do
+while IFS= read -r _line || [ -n "$_line" ]; do
+  _line="${_line%"$_CR"}"
   [ -z "$_line" ] && break
   case "$_line" in
+    protocol=*) REQ_PROTOCOL="${_line#protocol=}" ;;
+    host=*) REQ_HOST="${_line#host=}" ;;
     path=*) REQ_PATH="${_line#path=}" ;;
   esac
 done
 
 [ "$OP" = "get" ] || exit 0
+
+# GitHub hosts only, the same rule as supportedHost in the Go helper: protocol
+# exactly "https"; host, after trimming surrounding ASCII whitespace and
+# lowering ASCII letters, exactly "github.com" or "gist.github.com". A port, a
+# trailing dot or any non-ASCII byte refuses. This check comes before any token
+# file is read and before any notice is printed, so another host learns
+# nothing, not even whether this machine runs Spellguard. The session wiring
+# also registers this helper only for the GitHub URLs; this check keeps the
+# token safe if the helper is ever registered for every host again.
+[ "$REQ_PROTOCOL" = "https" ] || exit 0
+REQ_HOST="$(printf '%s' "$REQ_HOST" \
+  | LC_ALL=C sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' \
+  | LC_ALL=C tr 'A-Z' 'a-z')"
+case "$REQ_HOST" in
+  github.com | gist.github.com) ;;
+  *) exit 0 ;;
+esac
 
 # Per-framework config dir (B1 isolation): the daemon writes git-tokens +
 # config.json under <root>/<framework> so Claude Code and Codex don't collide.

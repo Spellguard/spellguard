@@ -1,0 +1,98 @@
+{
+  "format": 1,
+  "exported_at": "2026-11-10T05:12:04.000Z",
+  "bucket": "spellguard-audit-checkpoints-test",
+  "region": "us-west-2",
+  "generation": "00000000-0000-4000-8000-0000000000a0",
+  "stream": "00000000-0000-4000-8000-0000000000b0",
+  "prefix": "audit-checkpoints/00000000-0000-4000-8000-0000000000a0/00000000-0000-4000-8000-0000000000b0/",
+  "urls_expire_at": "2026-11-17T05:12:04.000Z",
+  "listing": [
+    "https://spellguard-audit-checkpoints-test.s3.us-west-2.amazonaws.com/?versions=&prefix=audit-checkpoints%2F00000000-0000-4000-8000-0000000000a0%2F00000000-0000-4000-8000-0000000000b0%2F&max-keys=1000&X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAEXAMPLEKEY%2F20261110%2Fus-west-2%2Fs3%2Faws4_request&X-Amz-Date=20261110T221700Z&X-Amz-Expires=604800&X-Amz-SignedHeaders=host&X-Amz-Signature=830f9fa5929e72fff821f4490853bdd97dec92edfd9e981b0e939359db339557"
+  ],
+  "checkpoints": [
+    {
+      "seq": 1,
+      "kind": "records",
+      "written_at": "2026-11-10T00:17:00.000Z",
+      "leaf_count": 6,
+      "sha256": "3e8ab461c709082809cefc8fe51a3e47a09f92655c8de7d57450c06792e86176",
+      "url": "https://spellguard-audit-checkpoints-test.s3.us-west-2.amazonaws.com/audit-checkpoints/00000000-0000-4000-8000-0000000000a0/00000000-0000-4000-8000-0000000000b0/000000000001.json?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAEXAMPLEKEY%2F20261110%2Fus-west-2%2Fs3%2Faws4_request&X-Amz-Date=20261110T221700Z&X-Amz-Expires=604800&X-Amz-SignedHeaders=host&X-Amz-Signature=be2ff10779daaad26077dd7e4a0c0b8f745298b32a629e9e7daa1f3ba1a68f86"
+    },
+    {
+      "seq": 2,
+      "kind": "records",
+      "written_at": "2026-11-10T01:17:00.000Z",
+      "leaf_count": 4,
+      "sha256": "161259f4145b5e7f0b23b55bc666315cb0b2db5abfd3c7ad945d9932941127db",
+      "url": "https://spellguard-audit-checkpoints-test.s3.us-west-2.amazonaws.com/audit-checkpoints/00000000-0000-4000-8000-0000000000a0/00000000-0000-4000-8000-0000000000b0/000000000002.json?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAEXAMPLEKEY%2F20261110%2Fus-west-2%2Fs3%2Faws4_request&X-Amz-Date=20261110T221700Z&X-Amz-Expires=604800&X-Amz-SignedHeaders=host&X-Amz-Signature=2baa51e573ba7292939b4849794d69f2911e0a9538792e9792c6394f8bbb85e5"
+    },
+    {
+      "seq": 3,
+      "kind": "disposal",
+      "written_at": "2026-11-10T02:17:00.000Z",
+      "leaf_count": 2,
+      "sha256": "d2663e5f76c392836ef787108ce794eb8967491d5db31241ae43840c88be5ae3",
+      "url": "https://spellguard-audit-checkpoints-test.s3.us-west-2.amazonaws.com/audit-checkpoints/00000000-0000-4000-8000-0000000000a0/00000000-0000-4000-8000-0000000000b0/000000000003.json?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAEXAMPLEKEY%2F20261110%2Fus-west-2%2Fs3%2Faws4_request&X-Amz-Date=20261110T221700Z&X-Amz-Expires=604800&X-Amz-SignedHeaders=host&X-Amz-Signature=d0cfbe3693948ffd0d8aa381ff6ae471074a208fbd584ba76c553e0183cf8c82"
+    },
+    {
+      "seq": 4,
+      "kind": "heartbeat",
+      "written_at": "2026-11-10T03:17:00.000Z",
+      "leaf_count": 0,
+      "sha256": "7bfa2f19d731b6c38101168886607072aa69ed32b4eea3699fcf30ffa1f3da92",
+      "url": "https://spellguard-audit-checkpoints-test.s3.us-west-2.amazonaws.com/audit-checkpoints/00000000-0000-4000-8000-0000000000a0/00000000-0000-4000-8000-0000000000b0/000000000004.json?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAEXAMPLEKEY%2F20261110%2Fus-west-2%2Fs3%2Faws4_request&X-Amz-Date=20261110T221700Z&X-Amz-Expires=604800&X-Amz-SignedHeaders=host&X-Amz-Signature=39865b8abb5e9f20855d3f232acc7ece1c30d68c741ea2b7315ea58d26158e52"
+    },
+    {
+      "seq": 5,
+      "kind": "records",
+      "written_at": "2026-11-10T04:17:00.000Z",
+      "leaf_count": 2,
+      "sha256": "5a9634d4b2d9e1dbdd5b06a926a1df54c121ba42e8536dd0a60048ee91512608",
+      "url": "https://spellguard-audit-checkpoints-test.s3.us-west-2.amazonaws.com/audit-checkpoints/00000000-0000-4000-8000-0000000000a0/00000000-0000-4000-8000-0000000000b0/000000000005.json?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAEXAMPLEKEY%2F20261110%2Fus-west-2%2Fs3%2Faws4_request&X-Amz-Date=20261110T221700Z&X-Amz-Expires=604800&X-Amz-SignedHeaders=host&X-Amz-Signature=dc0668043c42b2fa840c7c39b6d9ef71a7c10ddb36ab0ad6b558edb19a2013dd"
+    }
+  ],
+  "records": {
+    "from_seq": 1,
+    "to_seq": 5,
+    "pending": true
+  },
+  "keys": {
+    "listing": "https://spellguard-audit-checkpoints-test.s3.us-west-2.amazonaws.com/?versions=&prefix=audit-checkpoints%2Fkeys%2F&max-keys=1000&X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAEXAMPLEKEY%2F20261110%2Fus-west-2%2Fs3%2Faws4_request&X-Amz-Date=20261110T221700Z&X-Amz-Expires=604800&X-Amz-SignedHeaders=host&X-Amz-Signature=a130ee191851b0cf5dcb5665e46ae22788cf6b98a79565eaab1cba5ec72f9386",
+    "objects": [
+      {
+        "key_id": "0d9073359ae9f4da",
+        "url": "https://spellguard-audit-checkpoints-test.s3.us-west-2.amazonaws.com/audit-checkpoints/keys/0d9073359ae9f4da.json?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAEXAMPLEKEY%2F20261110%2Fus-west-2%2Fs3%2Faws4_request&X-Amz-Date=20261110T221700Z&X-Amz-Expires=604800&X-Amz-SignedHeaders=host&X-Amz-Signature=094f09052346e899eed1f5f979aec2f539b3626317130a28a9ad55a9d5b38152"
+      }
+    ]
+  },
+  "cll": {
+    "log_id": "spellguard.audit/00000000-0000-4000-8000-0000000000a0/00000000-0000-4000-8000-0000000000b0/",
+    "prefix": "audit-checkpoints/cll/00000000-0000-4000-8000-0000000000a0/00000000-0000-4000-8000-0000000000b0/",
+    "listing": [
+      "https://spellguard-audit-checkpoints-test.s3.us-west-2.amazonaws.com/?versions=&prefix=audit-checkpoints%2Fcll%2F00000000-0000-4000-8000-0000000000a0%2F00000000-0000-4000-8000-0000000000b0%2F&max-keys=1000&X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAEXAMPLEKEY%2F20261110%2Fus-west-2%2Fs3%2Faws4_request&X-Amz-Date=20261110T221700Z&X-Amz-Expires=604800&X-Amz-SignedHeaders=host&X-Amz-Signature=198cbf4217eb098e4889da1fc31f6eac44bfd0e27619f6e81b2e186976364021"
+    ],
+    "checkpoints": [
+      {
+        "seq": 1,
+        "url": "https://spellguard-audit-checkpoints-test.s3.us-west-2.amazonaws.com/audit-checkpoints/cll/00000000-0000-4000-8000-0000000000a0/00000000-0000-4000-8000-0000000000b0/000000000001.cbor?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAEXAMPLEKEY%2F20261110%2Fus-west-2%2Fs3%2Faws4_request&X-Amz-Date=20261110T221700Z&X-Amz-Expires=604800&X-Amz-SignedHeaders=host&X-Amz-Signature=4a03f11aa28ec232233cf6d7c3458d351a85a2efb1e35a50ed30b1fa053ba0dd"
+      },
+      {
+        "seq": 2,
+        "url": "https://spellguard-audit-checkpoints-test.s3.us-west-2.amazonaws.com/audit-checkpoints/cll/00000000-0000-4000-8000-0000000000a0/00000000-0000-4000-8000-0000000000b0/000000000002.cbor?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAEXAMPLEKEY%2F20261110%2Fus-west-2%2Fs3%2Faws4_request&X-Amz-Date=20261110T221700Z&X-Amz-Expires=604800&X-Amz-SignedHeaders=host&X-Amz-Signature=516f7ab3b39f721ea4e18fcf95535bf6bbfdc6a295de2046e4746f74d70ccbf6"
+      },
+      {
+        "seq": 5,
+        "url": "https://spellguard-audit-checkpoints-test.s3.us-west-2.amazonaws.com/audit-checkpoints/cll/00000000-0000-4000-8000-0000000000a0/00000000-0000-4000-8000-0000000000b0/000000000005.cbor?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAEXAMPLEKEY%2F20261110%2Fus-west-2%2Fs3%2Faws4_request&X-Amz-Date=20261110T221700Z&X-Amz-Expires=604800&X-Amz-SignedHeaders=host&X-Amz-Signature=0a6ca9471c1daabf847f033002db1f839185ccca5d06a1f811c664b3bbab7d8d"
+      }
+    ],
+    "checkpoint_key": {
+      "key_id": "bc279bb09b010031",
+      "url": "https://spellguard-audit-checkpoints-test.s3.us-west-2.amazonaws.com/audit-checkpoints/keys/bc279bb09b010031.json?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAEXAMPLEKEY%2F20261110%2Fus-west-2%2Fs3%2Faws4_request&X-Amz-Date=20261110T221700Z&X-Amz-Expires=604800&X-Amz-SignedHeaders=host&X-Amz-Signature=63098a5cf6996618a43afa4dc1841dc7a06ee1e502220d7b6595bd765e623e3f"
+    }
+  },
+  "management_key": {
+    "key_id": "8ae77eeb7ab74fb1",
+    "url": "https://spellguard-audit-checkpoints-test.s3.us-west-2.amazonaws.com/audit-checkpoints/keys/8ae77eeb7ab74fb1.json?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAEXAMPLEKEY%2F20261110%2Fus-west-2%2Fs3%2Faws4_request&X-Amz-Date=20261110T221700Z&X-Amz-Expires=604800&X-Amz-SignedHeaders=host&X-Amz-Signature=86ba820a32d336f6b963fc2196d1f9ad718ac996744d30b3794696266918f7ce"
+  }
+}
