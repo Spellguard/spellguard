@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **`report_dependencies` works with the agent's own secret and the URL agents
+  configure (#2232).** Management accepted only a person's session or an API
+  key on the dependency report, so the agent secret the SDK sends was refused
+  with 401 and no agent's packages ever arrived. A management URL ending in
+  `/v1`, as agents configure it, also posted to `/v1/v1/…` and got 404.
+  Management now accepts an agent's secret for that agent's own report, and the
+  SDK posts to one `/v1` whether the URL ends in it or not.
+
 - **The management token is renewed before a registration presents an
   expired one.** Discovery gives the agent a management token that expires an
   hour later, and every registration with the Verifier presents it. The
