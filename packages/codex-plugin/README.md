@@ -142,7 +142,7 @@ export SPELLGUARD_BASE_URL=https://your-spellguard-console.example.com
 
 | Hook | Action |
 |---|---|
-| `SessionStart` | Validates the local credential, injects the git + `gh` credential helpers via the Codex-scoped `~/.codex/config.toml` `[shell_environment_policy]` block (takes effect on the next Codex start), spawns the persistent agent-control daemon. |
+| `SessionStart` | Validates the local credential, injects the git + `gh` credential helpers via the Codex-scoped `~/.codex/config.toml` `[shell_environment_policy]` block (takes effect on the next Codex start), spawns the persistent agent-control daemon. The git helper is registered only for `https://github.com` and `https://gist.github.com`, and answers nothing for any other host. |
 | `PreToolUse` (Bash, `apply_patch`) | On every `git push` / branch-create / `gh pr create`: probes the credential's revocation state and emits a Codex `permissionDecision: 'deny'` if revoked. Also stamps Bash and `apply_patch` start times for attribution capture, and emits a scope-filtered observation to the Spellguard backend for git operations. Blocks a push it cannot attribute to a repository in bounded time, and any shell command longer than 128 KiB, which it does not read. |
 | `PostToolUse` (Bash, `apply_patch`) | Captures Bash- and `apply_patch`-authored file changes for line attribution. On `git commit`, captures the new SHA + branch + message and emits a commit observation. |
 

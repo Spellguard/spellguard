@@ -230,19 +230,38 @@ def register_local_agent(agent_name: str, port: int) -> None:
 # ===================================================================
 
 
+async def _lookup_channel_token() -> str | None:
+    """This agent's channel token, so the Verifier can scope a lookup to this
+    agent's organization. ``None`` when no channel can be established; the
+    lookup then goes anonymous, and only an ``org/agent`` address resolves."""
+    from .attestation import get_or_create_channel
+
+    try:
+        channel = await get_or_create_channel()
+        token = getattr(channel, "channel_token", None)
+        return token if isinstance(token, str) and token else None
+    except Exception:
+        return None
+
+
 async def _discover_agent_by_name(agent_name: str) -> str | None:
-    """Discover an agent by name.
+    """Discover an agent by its address: ``agent`` for one in this agent's
+    organization, ``org/agent`` for one in another (#2323).
 
     Tries in order:
     1. Local port overrides (registered programmatically for testing)
-    2. Verifier agent resolution (Verifier checks its registry + management server)
+    2. Verifier agent resolution (Verifier scopes the address to this agent's
+       organization, then checks its registry + management server)
     """
-    import re
+    from spellguard_amp import format_recipient_address, parse_recipient_address
 
-    normalized = re.sub(r"[^a-z0-9-]", "-", agent_name.lower())
+    address = parse_recipient_address(agent_name)
+    if address is None:
+        return None
+    normalized = format_recipient_address(address)
 
-    # 1. Check known local ports
-    port = LOCAL_PORTS.get(normalized)
+    # 1. Check known local ports; bare names only
+    port = LOCAL_PORTS.get(address.agent) if address.scope == "own" else None
     if port:
         url = f"http://localhost:{port}/.well-known/agent.json"
         try:
@@ -259,13 +278,19 @@ async def _discover_agent_by_name(agent_name: str) -> str | None:
     config = get_config()
     if config and config.verifier_url:
         try:
+            # The whole address is one path segment: its `/` travels encoded.
             verifier_resolve_url = (
-                f"{config.verifier_url}/agents/resolve/{quote(normalized)}"
+                f"{config.verifier_url}/agents/resolve/"
+                f"{quote(normalized, safe='')}"
             )
+            headers = {"Accept": "application/json"}
+            token = await _lookup_channel_token()
+            if token:
+                headers["X-Spellguard-Channel-Token"] = token
             async with httpx.AsyncClient() as client:
                 response = await client.get(
                     verifier_resolve_url,
-                    headers={"Accept": "application/json"},
+                    headers=headers,
                     timeout=5.0,
                 )
 

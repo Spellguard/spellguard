@@ -3193,22 +3193,20 @@ function writeGitConfigEnv(spec) {
   const lines = [
     "export GIT_CONFIG_KEY_0=credential.helper",
     "export GIT_CONFIG_VALUE_0=''",
-    // disables any inherited generic helper
-    "export GIT_CONFIG_KEY_1=credential.helper",
-    `export GIT_CONFIG_VALUE_1=${bashQuote(helper)}`,
-    "export GIT_CONFIG_KEY_2=credential.https://github.com.helper",
-    "export GIT_CONFIG_VALUE_2=''",
+    // disables every inherited helper
+    "export GIT_CONFIG_KEY_1=credential.https://github.com.helper",
+    "export GIT_CONFIG_VALUE_1=''",
     // disables gh / other URL-specific helpers
-    "export GIT_CONFIG_KEY_3=credential.https://github.com.helper",
-    `export GIT_CONFIG_VALUE_3=${bashQuote(helper)}`,
+    "export GIT_CONFIG_KEY_2=credential.https://github.com.helper",
+    `export GIT_CONFIG_VALUE_2=${bashQuote(helper)}`,
+    "export GIT_CONFIG_KEY_3=credential.https://gist.github.com.helper",
+    "export GIT_CONFIG_VALUE_3=''",
     "export GIT_CONFIG_KEY_4=credential.https://gist.github.com.helper",
-    "export GIT_CONFIG_VALUE_4=''",
-    "export GIT_CONFIG_KEY_5=credential.https://gist.github.com.helper",
-    `export GIT_CONFIG_VALUE_5=${bashQuote(helper)}`,
-    "export GIT_CONFIG_KEY_6=credential.https://github.com.useHttpPath",
-    "export GIT_CONFIG_VALUE_6=true"
+    `export GIT_CONFIG_VALUE_4=${bashQuote(helper)}`,
+    "export GIT_CONFIG_KEY_5=credential.https://github.com.useHttpPath",
+    "export GIT_CONFIG_VALUE_5=true"
   ];
-  let idx = 7;
+  let idx = 6;
   if (sshRewrite) {
     for (const rule of sshRewriteEntries(spec.sshRewriteRepo)) {
       lines.push(

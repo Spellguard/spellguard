@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { parseRecipientAddress } from '@spellguard/amp';
 import { getAgent } from '@spellguard/ctls';
 import { signRequest } from '../management/request-signer';
 import type { AgentCard } from '../types';
@@ -95,8 +96,13 @@ export async function resolveAgentCard(
  * 3. Direct A2A probe at the resolved URL
  */
 async function discoverAgentUrl(agentName: string): Promise<string | null> {
-  // Normalize agent name
-  const normalized = agentName.toLowerCase().replace(/[^a-z0-9-]/g, '-');
+  // Agent ids only. An `org/agent` address is scoped to its organization by
+  // the caller first (scopeRecipient, #2323), which hands over the agent id.
+  // Normalizing a whole address would turn the separator into a hyphen and
+  // reach the bare name `org-agent` instead.
+  const parsed = parseRecipientAddress(agentName);
+  if (!parsed || parsed.scope !== 'own') return null;
+  const normalized = parsed.agent;
 
   // 1. Check the Verifier's own agent registry (agents registered via attestation)
   const registeredAgent = getAgent(normalized);

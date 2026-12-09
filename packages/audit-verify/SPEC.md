@@ -215,9 +215,9 @@ A capsule states the same decision as the signed record, in a shared format; it
 adds no claim of its own. It is not part of the checkpointed record. A record
 may have no capsule: records written before capsules were turned on, records
 whose organization the Verifier did not know, and records Spellguard's control
-plane writes, except a person's decision
-([Human approval capsules](#human-approval-capsules)). A missing capsule proves
-nothing either way.
+plane writes, except a person's decision and a Management statement
+([Management capsules](#management-capsules)). A missing capsule proves nothing
+either way.
 
 ### The capsule
 
@@ -278,33 +278,103 @@ values the Verifier signs.
 The export carries the capsule's exact text and the envelope's bytes beside the
 record (`capsule` and `capsule_envelope`, below).
 
+### Management capsules
+
+Spellguard's control plane (Management) writes some audit records itself. Each
+has `verifier_id` `management-worker`, `attestation_level` `unilateral` and an
+empty `verifier_signature`. Management states two kinds of them as capsules: a
+person's decision ([Human approval capsules](#human-approval-capsules)) and a
+fact Management records about an agent's work
+([Management statements](#management-statements)).
+
+Management signs their Producer Envelopes with **Management's audit key**, an
+Ed25519 key published once at `audit-checkpoints/keys/<key id>.json`, like a
+Verifier key and with the same fields, except that `kind` is
+`management-audit-key`.
+
+The `verifier_id` in a capsule's `ai.spellguard.audit_record` decides whose
+key must sign it: Management's audit key when it is `management-worker`, a
+Verifier key otherwise. A Verifier key never vouches for a capsule that claims
+to be Management's, and Management's key never vouches for a Verifier's.
+Spellguard refuses to register a Verifier with the id `management-worker`, in
+any case.
+
+A Management capsule commits to a **statement** the record holds as text in
+its `metadata`: the record's `message_hash` is the SHA-256 of the statement's
+UTF-8 bytes, and the capsule states `message_hash`. The statement is in
+`metadata.approval_statement` for a person's decision and in
+`metadata.statement` for every other Management capsule. The capsule draft
+keeps identifiers out of capsules, even as digests a guess could match, so the
+capsule commits to what the statement says without holding it: whoever holds
+the record can show what was stated, and no one can change it unnoticed.
+
 ### Human approval capsules
 
-Spellguard's control plane (Management) records each decision a person makes
-on an agent's work, such as approving or rejecting a pull request, as an audit
-record of its own, and states it as a capsule. Its `event_type` is
-`hitl.accepted` or `hitl.rejected`, its `verifier_id` is `management-worker`,
-and its `policy_checks` is `[]`. Such a capsule differs from a Verifier's in
-three ways:
+Management records each decision a person makes on an agent's work, such as
+approving or rejecting a pull request, as an audit record of its own, and
+states it as a capsule. Its `event_type` is `hitl.accepted` or
+`hitl.rejected`, its `verifier_id` is `management-worker`, and its
+`policy_checks` is `[]`. Such a capsule differs from a Verifier's in two ways:
 
 - `disposition` follows from `event_type`, not `response_level`:
   `{"approver": "human", "decision": "accept", "human_disposed": true}` for
   `hitl.accepted`, and the same with `"reject"` for `hitl.rejected`.
 - `constraints` is `[]`: a person's decision runs no policy.
-- Management signs its Producer Envelope with **Management's audit key**, an
-  Ed25519 key published once at `audit-checkpoints/keys/<key id>.json`, like a
-  Verifier key and with the same fields, except that `kind` is
-  `management-audit-key`. A Verifier key never vouches for a person's decision,
-  and Management's key never vouches for a Verifier's.
 
-The record names the person; the capsule does not. The capsule draft keeps
-identifiers out of capsules, even as digests a guess could match, so the
-record's `metadata.approval_statement` holds a one-line JSON **approval
-statement** (who decided, how, on what, and when, with a random 32-byte salt),
-and the record's `message_hash` is the SHA-256 of that statement's UTF-8 bytes.
-The capsule states `message_hash`, so it commits to the person without naming
-them: whoever holds the record can show who decided, and no one can swap the
-person out unnoticed.
+A capsule whose `approver` is `human` is a person's decision only when its
+`verifier_id` is `management-worker`.
+
+The record names the person; the capsule does not. The record's
+`metadata.approval_statement` holds a one-line JSON **approval statement**
+(who decided, how, on what, and when, with a random 32-byte salt), so the
+capsule commits to the person without naming them.
+
+### Management statements
+
+Management states each fact it records about an agent's work once, in an
+audit record of its own, when the fact becomes known: an agent's report of a
+commit, the result of a merge check, and so on. Nothing restates an earlier
+statement; records about the same commit share its SHA as their
+`correlation_id`.
+
+- `event_type` names the fact, such as `commit.reported`. It never starts with
+  `hitl.`: a person's decision is a human approval capsule.
+- `disposition` and `constraints` follow from `response_level` and
+  `policy_checks` exactly as in a Verifier's capsule
+  ([The capsule](#the-capsule)). `approver` is never `human`.
+- `metadata.statement` holds the statement: one line of JSON, an object with
+  its own `kind` (lowercase words joined by hyphens, such as `commit`) and
+  `format` (a positive integer), and the members that kind and format define.
+
+An audit checker needs only the statement's exact text, so a new kind of
+statement, or a new format of one, needs no change to an audit checker.
+
+An event type does not say who stated a record. A Verifier can send a record
+with any event type under its own id, and that record carries a valid Verifier
+capsule. Who stated a record is its `verifier_id`: a reader of Management
+statements keeps only records whose `verifier_id` is `management-worker`.
+
+Every kind names a repository and a pull request the same way:
+
+- `repository` is
+  `{"forge":"github","host":"github.com","id":<id>,"name":"<path>"}`. `forge`
+  is the code host's kind, `host` the instance's hostname, `id` the forge's
+  numeric repository id or `"not_recorded"`, and `name` the repository's path
+  (`owner/name`) in lowercase. A numeric id is unique only on its host.
+- `pull_request` is `{"id":<id>,"number":<number>}`: the forge's numeric id of
+  the pull request (or `"not_recorded"`) and its number in the repository.
+
+A statement holds no code, diff text, prompt, commit message, pull request
+title or file contents. A value the reporting agent controls, such as a branch
+name, a session id or a file path, appears only as a **salted digest**: the
+lowercase hex HMAC-SHA-256, keyed with the 32 bytes of the statement's `salt`
+(64 hex characters), over the UTF-8 bytes of a label naming the value, a
+newline, and the value. Whoever holds the value can show it matches; no one
+can test a guess without the statement's salt.
+
+Audit checkers released before Management statements read such a capsule as
+a Verifier's, do not find Management's key among the Verifier keys, and report
+`capsule_key_unknown`, a warning.
 
 ## CLL checkpoints
 
@@ -418,7 +488,7 @@ An export is a directory with two files.
   one for the CLL checkpoint key. Absent when the stream has no CLL checkpoints yet. It needs
   `keys`: the CLL checkpoint key is read through the keys listing.
 - `management_key` holds a presigned `GetObject` URL for Management's audit
-  key, which signs [human approval capsules](#human-approval-capsules). Absent
+  key, which signs [Management capsules](#management-capsules). Absent
   before Management has published it. It needs `keys`: the key is read through
   the keys listing, and `keys.objects` never lists it.
 
@@ -686,9 +756,9 @@ state** is the first that applies:
 |---|---|---|---|
 | No `capsule` in the export | `none` | unchanged | |
 | `capsule` is not a JSON object, or its Class 1 verification is not `ok` (which includes a `capsule_id` that does not recompute) | `invalid` | tampered | `capsule_invalid` (**fails**) |
-| It does not hold exactly the members of [The capsule](#the-capsule) with their fixed values, or its `disposition` or `constraints` are not the ones its `ai.spellguard.audit_record` gives (for a `disposition` whose `approver` is `human`, by the rules of [Human approval capsules](#human-approval-capsules), which also require `event_type` `hitl.accepted` or `hitl.rejected` and `verifier_id` `management-worker`) | `invalid` | tampered | `capsule_invalid` (**fails**) |
+| It does not hold exactly the members of [The capsule](#the-capsule) with their fixed values, or its `disposition` or `constraints` are not the ones its `ai.spellguard.audit_record` gives (for a `disposition` whose `approver` is `human`, by the rules of [Human approval capsules](#human-approval-capsules), which also require `event_type` `hitl.accepted` or `hitl.rejected` and `verifier_id` `management-worker`; for a Management statement, by the rules of [Management statements](#management-statements), which also refuse an `event_type` that starts with `hitl.`) | `invalid` | tampered | `capsule_invalid` (**fails**) |
 | No `capsule_envelope`, or the envelope is not a valid Producer Envelope over the `capsule_id` | `invalid` | tampered | `capsule_signature_invalid` (**fails**) |
-| The envelope's key is not the public key of a trusted key of the capsule's signer: Management's audit key when the `disposition`'s `approver` is `human`, a Verifier key otherwise | `unverified` | unchanged | `capsule_key_unknown` (warning) |
+| The envelope's key is not the public key of a trusted key of the capsule's signer: Management's audit key when its `ai.spellguard.audit_record`'s `verifier_id` is `management-worker`, a Verifier key otherwise | `unverified` | unchanged | `capsule_key_unknown` (warning) |
 | A value differs from the record's (below) | `invalid` | tampered | `capsule_field_mismatch` (**fails**) |
 | The capsule's `timestamp` is before the key's upload time | `unverified` | unchanged | `capsule_predates_key` (warning) |
 | Otherwise | `valid` | unchanged | |
@@ -697,11 +767,12 @@ The values compared: `action_id` with the record's `id`, `operator` with
 `organization_id`, `developer` with `agent_id`, `timestamp` with `timestamp`
 (as instants, to the millisecond), and each field of
 `ai.spellguard.audit_record` with the record's, by the rules of the signed
-record's table (`archive_sha256` is not compared). For a human approval
-capsule, the SHA-256 of the record's `metadata.approval_statement` is also
-compared with the capsule's `message_hash`, and a missing statement differs;
-the field is named `metadata.approval_statement`, with the values
-`sha256 <hex>` (or `null` when the statement is missing). Name each differing
+record's table (`archive_sha256` is not compared). For a Management capsule,
+the SHA-256 of the record's statement (`metadata.approval_statement` for a
+person's decision, `metadata.statement` for every other) is also compared
+with the capsule's `message_hash`, and a missing statement differs; the field
+is named `metadata.approval_statement` or `metadata.statement`, with the
+values `sha256 <hex>` (or `null` when the statement is missing). Name each differing
 field with both values, the record's first, as for `signed_field_mismatch`;
 the `ai.spellguard.audit_record` fields are named as they are in the record. A
 capsule whose key is unknown is not compared.
@@ -736,10 +807,11 @@ checkpoint's MMR size and root), and every finding. Verification passes when
 no finding **fails**.
 
 A record whose capsule is `valid` was stated as that capsule by the Verifier
-whose key signed its envelope, or, for a person's decision, by Management, and
-is unchanged since: a capsule verifier holding only the capsule, its envelope
-and that key reaches the same conclusion. For a person's decision, the record's
-approval statement is also the one the capsule committed to.
+whose key signed its envelope, or, for a record Management wrote, by
+Management, and is unchanged since: a capsule verifier holding only the
+capsule, its envelope and that key reaches the same conclusion. For a record
+Management wrote, the record's statement is also the one the capsule committed
+to.
 
 A record whose signature is `valid` was reported by that Verifier with the
 signed values; the claim is "signed by the Verifier and unchanged since". An

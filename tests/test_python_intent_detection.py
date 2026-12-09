@@ -142,3 +142,66 @@ class TestPythonDetectFallbackToPatterns:
             assert "agent-c" in result
         finally:
             self._reset()
+
+
+class TestPythonOrganizationQualifiedAddresses:
+    """#2323: a bare name reaches only an agent in this agent's organization;
+    an ``org/agent`` address is kept only when the prompt writes it out."""
+
+    def _reset(self):
+        _intent_mod._intent_detect_fn = None
+
+    @pytest.mark.asyncio
+    async def test_detects_org_agent_after_a_verb_or_an_at(self):
+        assert await detect_agent_references(
+            "ask demo-larkspur-data/larkspur-upkeep to triage it"
+        ) == ["demo-larkspur-data/larkspur-upkeep"]
+        assert await detect_agent_references(
+            "ping @acme/report-generator please"
+        ) == ["acme/report-generator"]
+
+    @pytest.mark.asyncio
+    async def test_never_reads_part_of_an_org_agent_address_as_a_bare_name(self):
+        result = await detect_agent_references(
+            "ask @acme/report-agent and use the acme/data-agent"
+        )
+        assert result == ["acme/report-agent"]
+
+    @pytest.mark.asyncio
+    async def test_does_not_read_a_path_or_and_or_as_an_address(self):
+        assert (
+            await detect_agent_references("check src/index and/or docs/readme")
+            == []
+        )
+
+    @pytest.mark.asyncio
+    async def test_drops_an_organization_the_prompt_never_wrote(self):
+        async def model(_prompt: str) -> list[str]:
+            return ["globex/report-generator"]
+
+        set_intent_detect_fn(model)
+        try:
+            # Dropped, so detection falls through to the patterns, which find
+            # only the bare name the prompt wrote.
+            assert await detect_agent_references(
+                "send this to report-generator"
+            ) == ["report-generator"]
+        finally:
+            self._reset()
+
+    @pytest.mark.asyncio
+    async def test_keeps_an_organization_the_prompt_wrote_in_canonical_form(self):
+        async def model(_prompt: str) -> list[str]:
+            return ["Globex/Report-Generator", "report-generator", "a/b/c"]
+
+        set_intent_detect_fn(model)
+        try:
+            assert await detect_agent_references(
+                "send this to globex/report-generator and to the report-generator"
+            ) == ["globex/report-generator", "report-generator"]
+        finally:
+            self._reset()
+
+    def test_might_contain_sees_an_org_agent_address(self):
+        assert might_contain_agent_reference("ping @acme/reporter") is True
+        assert might_contain_agent_reference("ask acme/reporter about it") is True

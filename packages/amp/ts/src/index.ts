@@ -261,3 +261,13 @@ export {
   ocrUnitsAllowed,
 } from './document-limits';
 export type { DocumentLimits } from './document-limits';
+
+// A2A recipient addresses: `agent` in the sender's org, `org/agent` across
+// orgs (#2323). Shared by the Verifier and the client SDKs.
+export {
+  RECIPIENT_ADDRESS_SEPARATOR,
+  formatRecipientAddress,
+  normalizeAddressSegment,
+  parseRecipientAddress,
+} from './recipient-address';
+export type { RecipientAddress } from './recipient-address';

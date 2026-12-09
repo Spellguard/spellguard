@@ -147,6 +147,10 @@ export default defineConfig({
         __dirname,
         'packages/amp/ts/src/agent-conduct.ts',
       ),
+      '@spellguard/amp/recipient-address': resolve(
+        __dirname,
+        'packages/amp/ts/src/recipient-address.ts',
+      ),
       '@spellguard/amp': resolve(__dirname, 'packages/amp/ts/src/index.ts'),
       '@spellguard/ctls': resolve(__dirname, 'packages/ctls/ts/src'),
       '@spellguard/policy-sdk/testing': resolve(

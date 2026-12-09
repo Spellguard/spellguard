@@ -51,15 +51,27 @@ function getPollIntervalMs(): number {
   return DEFAULT_POLL_INTERVAL_MS;
 }
 
-async function fetchPolicies(
+/**
+ * What management says about an agent's policies. `getAgentPolicies` folds
+ * the last two into one null, which a router reads as "block, and let the
+ * sender try again". Recipient scoping (#2323) has to tell them apart: an
+ * agent management does not know is not found for good, while management
+ * failing to answer, or refusing to, is a transient fail-closed block.
+ */
+export type AgentPolicyLookup =
+  | { status: 'found'; config: ResolvedPolicyConfig }
+  | { status: 'not_found' }
+  | { status: 'unavailable' };
+
+async function fetchPolicyLookup(
   agentId: string,
   signal?: AbortSignal,
-): Promise<ResolvedPolicyConfig | null> {
+): Promise<AgentPolicyLookup> {
   const managementUrl = process.env.MANAGEMENT_URL?.replace(/\/v1\/?$/, '');
   const verifierId = process.env.VERIFIER_ID || 'verifier-local-dev';
 
   if (!managementUrl) {
-    return null;
+    return { status: 'unavailable' };
   }
 
   // GET request — sign with empty body
@@ -76,7 +88,8 @@ async function fetchPolicies(
 
   // A 5xx is management failing, not answering: throw it, as a network error
   // or a timeout already throws, so `getAgentPolicies` can retry it. A 4xx is
-  // management's answer.
+  // management's answer: 404 is an agent it does not know, any other is a
+  // refusal of this Verifier's request.
   if (response.status >= 500) {
     throw new Error(`management answered ${response.status}`);
   }
@@ -84,10 +97,23 @@ async function fetchPolicies(
     console.warn(
       `[PolicyCache] Failed to fetch policies for ${agentId}: ${response.status}`,
     );
-    return null;
+    return response.status === 404
+      ? { status: 'not_found' }
+      : { status: 'unavailable' };
   }
 
-  return (await response.json()) as ResolvedPolicyConfig;
+  return {
+    status: 'found',
+    config: (await response.json()) as ResolvedPolicyConfig,
+  };
+}
+
+async function fetchPolicies(
+  agentId: string,
+  signal?: AbortSignal,
+): Promise<ResolvedPolicyConfig | null> {
+  const lookup = await fetchPolicyLookup(agentId, signal);
+  return lookup.status === 'found' ? lookup.config : null;
 }
 
 /** Hosted Guard checks current management policy without caching or local fallback. */
@@ -106,15 +132,15 @@ export function getCurrentAgentPolicies(
  */
 async function fetchPoliciesRetryingOnce(
   agentId: string,
-): Promise<ResolvedPolicyConfig | null> {
+): Promise<AgentPolicyLookup> {
   try {
-    return await fetchPolicies(agentId);
+    return await fetchPolicyLookup(agentId);
   } catch (error) {
     console.warn(
       `[PolicyCache] Policy fetch for ${agentId} failed (${error}); retrying once`,
     );
     await new Promise((resolve) => setTimeout(resolve, FETCH_RETRY_DELAY_MS));
-    return fetchPolicies(agentId);
+    return fetchPolicyLookup(agentId);
   }
 }
 
@@ -180,28 +206,42 @@ export function stopPolicyPoller(): void {
 /**
  * Get resolved policies for an agent from the management server.
  *
- * Returns cached result if within TTL. Returns null when management refuses
- * the request, or still can't be reached after one retry; the routers treat
- * null as "policy data unavailable" and block (fail-closed).
+ * Returns cached result if within TTL. Returns null when management does not
+ * know the agent, refuses the request, or still can't be reached after one
+ * retry; the routers treat null as "policy data unavailable" and block
+ * (fail-closed). `lookupAgentPolicies` tells those apart.
  */
 export async function getAgentPolicies(
   agentId: string,
 ): Promise<ResolvedPolicyConfig | null> {
+  const lookup = await lookupAgentPolicies(agentId);
+  return lookup.status === 'found' ? lookup.config : null;
+}
+
+/**
+ * `getAgentPolicies`, saying why there are none: management does not know
+ * the agent (`not_found`), or refused or failed to answer (`unavailable`).
+ */
+export async function lookupAgentPolicies(
+  agentId: string,
+): Promise<AgentPolicyLookup> {
   // Management is authoritative when configured. Local bindings are the
   // OSS fallback used only when MANAGEMENT_URL isn't set.
   if (!process.env.MANAGEMENT_URL) {
-    return getLocalAgentPolicies(agentId);
+    const local = getLocalAgentPolicies(agentId);
+    return local ? { status: 'found', config: local } : { status: 'not_found' };
   }
 
   // Check cache
   const cached = cache.get(agentId);
   if (cached && Date.now() - cached.fetchedAt < CACHE_TTL_MS) {
-    return cached.config;
+    return { status: 'found', config: cached.config };
   }
 
   try {
-    const config = await fetchPoliciesRetryingOnce(agentId);
-    if (!config) return null;
+    const lookup = await fetchPoliciesRetryingOnce(agentId);
+    if (lookup.status !== 'found') return lookup;
+    const { config } = lookup;
 
     // Log version transition on TTL-expired re-fetches
     const newKey = buildChangeKey(config);
@@ -221,12 +261,12 @@ export async function getAgentPolicies(
     // Ensure the background poller is running
     startPolicyPoller();
 
-    return config;
+    return lookup;
   } catch (error) {
     console.warn(
       `[PolicyCache] Could not reach management server for ${agentId}: ${error}`,
     );
-    return null;
+    return { status: 'unavailable' };
   }
 }
 

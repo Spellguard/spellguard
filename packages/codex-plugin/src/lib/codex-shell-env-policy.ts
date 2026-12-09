@@ -47,11 +47,13 @@ import {
  */
 
 /** Env-var names that compose the git credential-helper slot mapping. Slots run
- * 0-12 at the maximum: 0-6 credential-helper, 7-10 the SSH->HTTPS rewrite (rules
+ * 0-11 at the maximum: 0-5 credential-helper, 6-9 the SSH->HTTPS rewrite (rules
  * 1-4: 2 host-level insteadOf + 2 full-repo-path identity insteadOf/pushInsteadOf
- * when the repo is known), 11-12 author identity. We always enumerate the full
+ * when the repo is known), 10-11 author identity. We always enumerate the full
  * range so a transition (rewrite toggled, repo/author dropped) removes stale
- * higher slots on the next install. */
+ * higher slots on the next install. The range stays 0-12 because the layout
+ * before #2290 had one more credential-helper slot (the generic registration),
+ * so a config.toml written by an older plugin can still hold slot 12. */
 function gitSlotKeys(): string[] {
   const keys: string[] = ['GIT_CONFIG_COUNT'];
   for (let i = 0; i <= 12; i++) {
@@ -86,13 +88,15 @@ function omit(
 /**
  * Build the ordered `GIT_CONFIG_*` slot map (string values, since env vars are
  * strings). Mirrors `env-file-writer.ts` exactly: clear inherited helpers
- * (empty value) then add ours; `useHttpPath` so the helper routes per-org by
- * the repo-owner path segment; then (when enabled) the SSH->HTTPS rewrite slots
- * (rules 1/2 host-level always; rules 3/4 full-repo-path identity when the repo
- * is known), then author identity. Indices and GIT_CONFIG_COUNT are computed
- * from a running counter so the appended sections shift cleanly:
- *   0-6   credential-helper slots
- *   7-10  SSH->HTTPS rewrite (2 or 4, when `sshRewrite`)
+ * (empty value) then add ours for the GitHub URLs only, never as the generic
+ * `credential.helper` (#2290: a generic registration made git ask it for every
+ * HTTPS host); `useHttpPath` so the helper routes per-org by the repo-owner
+ * path segment; then (when enabled) the SSH->HTTPS rewrite slots (rules 1/2
+ * host-level always; rules 3/4 full-repo-path identity when the repo is
+ * known), then author identity. Indices and GIT_CONFIG_COUNT are computed from
+ * a running counter so the appended sections shift cleanly:
+ *   0-5   credential-helper slots
+ *   6-9   SSH->HTTPS rewrite (2 or 4, when `sshRewrite`)
  *   next  user.name / user.email (when both author fields supplied)
  */
 function buildGitSlots(
@@ -106,20 +110,18 @@ function buildGitSlots(
   const set: Record<string, string> = {
     GIT_CONFIG_KEY_0: 'credential.helper',
     GIT_CONFIG_VALUE_0: '',
-    GIT_CONFIG_KEY_1: 'credential.helper',
-    GIT_CONFIG_VALUE_1: helperPath,
+    GIT_CONFIG_KEY_1: 'credential.https://github.com.helper',
+    GIT_CONFIG_VALUE_1: '',
     GIT_CONFIG_KEY_2: 'credential.https://github.com.helper',
-    GIT_CONFIG_VALUE_2: '',
-    GIT_CONFIG_KEY_3: 'credential.https://github.com.helper',
-    GIT_CONFIG_VALUE_3: helperPath,
+    GIT_CONFIG_VALUE_2: helperPath,
+    GIT_CONFIG_KEY_3: 'credential.https://gist.github.com.helper',
+    GIT_CONFIG_VALUE_3: '',
     GIT_CONFIG_KEY_4: 'credential.https://gist.github.com.helper',
-    GIT_CONFIG_VALUE_4: '',
-    GIT_CONFIG_KEY_5: 'credential.https://gist.github.com.helper',
-    GIT_CONFIG_VALUE_5: helperPath,
-    GIT_CONFIG_KEY_6: 'credential.https://github.com.useHttpPath',
-    GIT_CONFIG_VALUE_6: 'true',
+    GIT_CONFIG_VALUE_4: helperPath,
+    GIT_CONFIG_KEY_5: 'credential.https://github.com.useHttpPath',
+    GIT_CONFIG_VALUE_5: 'true',
   };
-  let idx = 7;
+  let idx = 6;
   if (sshRewrite) {
     for (const rule of sshRewriteEntries(sshRewriteRepo)) {
       set[`GIT_CONFIG_KEY_${idx}`] = rule.key;
@@ -221,7 +223,7 @@ export function installCodexShellEnvPolicy(
       : {};
 
   // Keep the user's own `set` vars; drop every key we manage (canonical
-  // ordering, and so an author→no-author transition removes stale slots 7/8).
+  // ordering, and so an author→no-author transition removes stale author slots).
   const userVars = omit(existingSet, MANAGED_SET_KEYS);
   const existingGh = existingSet.GH_CONFIG_DIR;
   const effectiveGh =

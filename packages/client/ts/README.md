@@ -52,7 +52,8 @@ app.post('/chat', async (c) => {
   const { message } = await c.req.json();
 
   // generateText automatically:
-  // 1. Detects agent references ("from Agent B", "ask Agent C")
+  // 1. Detects agent references ("from Agent B", "ask acme/agent-c"): a bare
+  //    name is an agent in your organization, org/agent one in another
   // 2. Discovers agents via A2A protocol
   // 3. Routes through Verifier (bilateral or unilateral)
   const result = await generateText({

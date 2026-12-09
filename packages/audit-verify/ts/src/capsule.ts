@@ -32,6 +32,8 @@ export const HUMAN_APPROVAL_DECISIONS: Readonly<Record<string, string>> = {
   'hitl.accepted': 'accept',
   'hitl.rejected': 'reject',
 };
+/** The event types of a person's decision, which no Management statement uses. */
+const PERSON_EVENT_PREFIX = 'hitl.';
 
 const MEMBERS: readonly string[] = [
   'spec_version',
@@ -117,16 +119,37 @@ export function humanDisposition(decision: string): Record<string, unknown> {
 }
 
 /**
- * Who states a capsule, and so whose key must sign it: Management for a
- * person's decision (`approver` human), a Verifier for every other.
+ * Who states a capsule, and so whose key must sign it: Management for a record
+ * Management wrote (`verifier_id` management-worker in its audit record), a
+ * Verifier for every other. A person's decision is always Management's
+ * (SPEC.md, "Management capsules").
  */
 export function capsuleSigner(
   capsule: Record<string, unknown>,
 ): 'verifier' | 'management' {
-  const disposition = capsule.disposition;
-  return isObject(disposition) && disposition.approver === 'human'
+  const record = capsule[AUDIT_RECORD_MEMBER];
+  return isObject(record) && record.verifier_id === MANAGEMENT_VERIFIER_ID
     ? 'management'
     : 'verifier';
+}
+
+/** Whether a capsule states a person's decision (`approver` human). */
+export function statesPersonsDecision(
+  capsule: Record<string, unknown>,
+): boolean {
+  const disposition = capsule.disposition;
+  return isObject(disposition) && disposition.approver === 'human';
+}
+
+/**
+ * The `metadata` member whose SHA-256 a Management capsule's `message_hash`
+ * commits to: the approval statement for a person's decision, the statement
+ * for every other record Management wrote.
+ */
+export function managementStatementMember(
+  capsule: Record<string, unknown>,
+): 'approval_statement' | 'statement' {
+  return statesPersonsDecision(capsule) ? 'approval_statement' : 'statement';
 }
 
 /** One constraint record per policy check, in order (SPEC.md). */
@@ -248,7 +271,11 @@ export function profileProblem(
   if (!checks) {
     return `${AUDIT_RECORD_MEMBER}.policy_checks is not a list of policy checks`;
   }
-  if (capsuleSigner(capsule) === 'management') {
+  const management = capsuleSigner(capsule) === 'management';
+  if (statesPersonsDecision(capsule)) {
+    if (!management) {
+      return `a person's decision is recorded by ${MANAGEMENT_VERIFIER_ID}, not ${JSON.stringify(record.verifier_id)}`;
+    }
     const decision = HUMAN_APPROVAL_DECISIONS[record.event_type as string];
     if (decision === undefined) {
       return `a person's decision is stated only for event_type hitl.accepted or hitl.rejected, not ${JSON.stringify(record.event_type)}`;
@@ -259,10 +286,13 @@ export function profileProblem(
     if (checks.length !== 0 || !sameJson(capsule.constraints, [])) {
       return "a person's decision has no policy checks and no constraints";
     }
-    if (record.verifier_id !== MANAGEMENT_VERIFIER_ID) {
-      return `a person's decision is recorded by ${MANAGEMENT_VERIFIER_ID}, not ${JSON.stringify(record.verifier_id)}`;
-    }
     return null;
+  }
+  // Every other capsule, a Verifier's or a Management statement, takes its
+  // disposition and constraints from the record. A person's decision event is
+  // never a Management statement.
+  if (management && String(record.event_type).startsWith(PERSON_EVENT_PREFIX)) {
+    return `event_type ${JSON.stringify(record.event_type)} is a person's decision, which Management states only with approver human`;
   }
   if (
     !sameJson(

@@ -6068,20 +6068,18 @@ function buildGitSlots(helperPath, gitAuthorName, gitAuthorEmail, sshRewrite = i
   const set = {
     GIT_CONFIG_KEY_0: "credential.helper",
     GIT_CONFIG_VALUE_0: "",
-    GIT_CONFIG_KEY_1: "credential.helper",
-    GIT_CONFIG_VALUE_1: helperPath,
+    GIT_CONFIG_KEY_1: "credential.https://github.com.helper",
+    GIT_CONFIG_VALUE_1: "",
     GIT_CONFIG_KEY_2: "credential.https://github.com.helper",
-    GIT_CONFIG_VALUE_2: "",
-    GIT_CONFIG_KEY_3: "credential.https://github.com.helper",
-    GIT_CONFIG_VALUE_3: helperPath,
+    GIT_CONFIG_VALUE_2: helperPath,
+    GIT_CONFIG_KEY_3: "credential.https://gist.github.com.helper",
+    GIT_CONFIG_VALUE_3: "",
     GIT_CONFIG_KEY_4: "credential.https://gist.github.com.helper",
-    GIT_CONFIG_VALUE_4: "",
-    GIT_CONFIG_KEY_5: "credential.https://gist.github.com.helper",
-    GIT_CONFIG_VALUE_5: helperPath,
-    GIT_CONFIG_KEY_6: "credential.https://github.com.useHttpPath",
-    GIT_CONFIG_VALUE_6: "true"
+    GIT_CONFIG_VALUE_4: helperPath,
+    GIT_CONFIG_KEY_5: "credential.https://github.com.useHttpPath",
+    GIT_CONFIG_VALUE_5: "true"
   };
-  let idx = 7;
+  let idx = 6;
   if (sshRewrite) {
     for (const rule of sshRewriteEntries(sshRewriteRepo)) {
       set[`GIT_CONFIG_KEY_${idx}`] = rule.key;

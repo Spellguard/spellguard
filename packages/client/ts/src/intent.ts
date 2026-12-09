@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import {
+  formatRecipientAddress,
+  parseRecipientAddress,
+} from '@spellguard/amp/recipient-address';
 import { generateText as originalGenerateText } from 'ai';
 import type { LanguageModel } from 'ai';
 import { modelIdOf, reportAiSdkUsage } from './usage-telemetry';
@@ -59,6 +63,8 @@ Return ONLY a JSON array of agent IDs (lowercase, hyphenated), or empty array if
 Rules:
 - Agent names often follow patterns like "Agent X", "agent-x", "the X agent"
 - Convert to lowercase with hyphens: "Agent B" → "agent-b"
+- An agent written with an organization prefix, "org/agent", is returned exactly as written, prefix included
+- Never add an organization prefix that the prompt does not write
 - Only extract explicit agent references, not general mentions of agents
 - If unsure, return empty array
 
@@ -68,7 +74,33 @@ Examples:
 - "have Agent C and Agent D collaborate" → ["agent-c", "agent-d"]
 - "hello world" → []
 - "I need an agent to help me" → []
-- "send this to the report-generator" → ["report-generator"]`;
+- "send this to the report-generator" → ["report-generator"]
+- "ask larkspur-data/ropewalk-upkeep to triage it" → ["larkspur-data/ropewalk-upkeep"]`;
+
+/**
+ * The addresses a detector's answer may route to (#2323). Each is parsed and
+ * put in canonical form; one that does not parse is dropped. A bare name is
+ * kept: the Verifier resolves it only in this agent's organization. An
+ * `org/agent` address reaches another organization, so it is kept only when
+ * the prompt writes it out: a detector (a model above all) never supplies an
+ * organization the prompt did not name.
+ */
+export function finalizeAgentReferences(
+  prompt: string,
+  refs: readonly string[],
+): string[] {
+  const lowerPrompt = prompt.toLowerCase();
+  const out: string[] = [];
+  for (const ref of refs) {
+    if (typeof ref !== 'string') continue;
+    const address = parseRecipientAddress(ref);
+    if (!address) continue;
+    const canonical = formatRecipientAddress(address);
+    if (address.scope === 'org' && !lowerPrompt.includes(canonical)) continue;
+    if (!out.includes(canonical)) out.push(canonical);
+  }
+  return out;
+}
 
 /**
  * Detect agent references in a natural language prompt.
@@ -84,7 +116,10 @@ export async function detectAgentReferences(prompt: string): Promise<string[]> {
   // 1. Custom detect function (set by adapter packages)
   if (intentDetectFn) {
     try {
-      const result = await intentDetectFn(prompt);
+      const result = finalizeAgentReferences(
+        prompt,
+        await intentDetectFn(prompt),
+      );
       if (result.length > 0) return result;
     } catch (error) {
       console.warn(
@@ -117,7 +152,10 @@ export async function detectAgentReferences(prompt: string): Promise<string[]> {
       const text = analysis.text.trim();
       const jsonMatch = text.match(/\[.*\]/s);
       if (jsonMatch) {
-        const result = JSON.parse(jsonMatch[0]) as string[];
+        const result = finalizeAgentReferences(
+          prompt,
+          JSON.parse(jsonMatch[0]) as string[],
+        );
         if (result.length > 0) return result;
       }
     } catch (error) {
@@ -131,13 +169,39 @@ export async function detectAgentReferences(prompt: string): Promise<string[]> {
   return detectAgentReferencesPattern(prompt);
 }
 
+// `org/agent` (#2323). Bounded quantifiers, as below (js/polynomial-redos).
+const QUALIFIED_ADDRESS = '[a-z0-9][a-z0-9-]{0,63}/[a-z0-9][a-z0-9-]{0,63}';
+const ADDRESS_VERBS = '\\b(?:from|to|ask|tell|consult|send\\s+to|get\\s+from)';
+
 /**
  * Pattern-based fallback for agent reference detection.
  * Less accurate than LLM but works without API calls.
  */
 function detectAgentReferencesPattern(prompt: string): string[] {
   const agents: string[] = [];
-  const lowerPrompt = prompt.toLowerCase();
+  const fullPrompt = prompt.toLowerCase();
+
+  // Pattern: "@org/agent", or "ask org/agent": an address in another
+  // organization, written out. Only these two shapes, so a path or "and/or"
+  // in prose is never read as an address.
+  const qualifiedPatterns = [
+    new RegExp(`@(${QUALIFIED_ADDRESS})`, 'gi'),
+    new RegExp(`${ADDRESS_VERBS}\\s+@?(${QUALIFIED_ADDRESS})`, 'gi'),
+  ];
+  for (const pattern of qualifiedPatterns) {
+    for (const match of fullPrompt.matchAll(pattern)) {
+      const address = match[1].toLowerCase();
+      if (!agents.includes(address)) agents.push(address);
+    }
+  }
+
+  // The bare-name patterns below never see an `a/b` token: they would read
+  // part of `larkspur-data/ropewalk-upkeep` as a bare name, and a bare name
+  // resolves in this agent's own organization.
+  const lowerPrompt = fullPrompt.replace(
+    /@?[a-z0-9-]{1,64}\/[a-z0-9-]{1,64}/g,
+    ' ',
+  );
 
   // Pattern: "Agent X" or "agent X"
   const agentPattern = /agent[\s-]([a-z0-9]+)/gi;
@@ -189,6 +253,13 @@ export function mightContainAgentReference(prompt: string): boolean {
   const lowerPrompt = prompt.toLowerCase();
 
   // Quick checks for common patterns
+  if (/@[a-z0-9-]{1,64}\/[a-z0-9]/i.test(lowerPrompt)) return true;
+  if (
+    /(?:from|to|ask|tell|consult)\s{1,20}@?[a-z0-9-]{1,64}\/[a-z0-9]/i.test(
+      lowerPrompt,
+    )
+  )
+    return true;
   if (/@[a-z0-9]{1,64}-[a-z0-9]/i.test(lowerPrompt)) return true;
   if (/agent[\s-][a-z0-9]/i.test(lowerPrompt)) return true;
   if (/[a-z0-9]{1,64}-agent/i.test(lowerPrompt)) return true;

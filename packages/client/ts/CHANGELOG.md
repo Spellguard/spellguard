@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.1.2 - 2026-12-09
+
+- **A bare agent name reaches only your own organization (#2323).**
+  `generateText` sent a prompt to whichever organization's agent held a name
+  it detected, so "send this to the report-generator" could reach another
+  organization. A name is now `agent` for an agent in your organization, or
+  `org/agent` for one in the organization with slug `org`. Detection keeps an
+  `org/agent` address only when the prompt writes it out, and never reads
+  part of one as a bare name. Discovery sends the address whole, with the
+  agent's channel token, which the Verifier needs to resolve a bare name. The
+  Verifier enforces the same rule whatever an SDK sends.
+  Needs `@spellguard/amp` 0.1.1. Versions 0.1.1 and earlier look an agent up
+  without a token, so the Verifier resolves no bare name for them.
+
 ## 0.1.1 - 2026-12-08
 
 - **`reportDependencies` works with the agent's own secret and the URL agents

@@ -13,6 +13,8 @@ import logging
 import re
 from typing import Any, Awaitable, Callable
 
+from spellguard_amp import format_recipient_address, parse_recipient_address
+
 from .usage_telemetry import report_openai_usage
 
 logger = logging.getLogger("spellguard")
@@ -35,6 +37,8 @@ Return ONLY a JSON array of agent IDs (lowercase, hyphenated), or empty array if
 Rules:
 - Agent names often follow patterns like "Agent X", "agent-x", "the X agent"
 - Convert to lowercase with hyphens: "Agent B" -> "agent-b"
+- An agent written with an organization prefix, "org/agent", is returned exactly as written, prefix included
+- Never add an organization prefix that the prompt does not write
 - Only extract explicit agent references, not general mentions of agents
 - If unsure, return empty array
 
@@ -44,7 +48,34 @@ Examples:
 - "have Agent C and Agent D collaborate" -> ["agent-c", "agent-d"]
 - "hello world" -> []
 - "I need an agent to help me" -> []
-- "send this to the report-generator" -> ["report-generator"]"""
+- "send this to the report-generator" -> ["report-generator"]
+- "ask larkspur-data/ropewalk-upkeep to triage it" -> ["larkspur-data/ropewalk-upkeep"]"""
+
+
+def finalize_agent_references(prompt: str, refs: Any) -> list[str]:
+    """The addresses a detector's answer may route to (#2323).
+
+    Each is parsed and put in canonical form; one that does not parse is
+    dropped. A bare name is kept: the Verifier resolves it only in this
+    agent's organization. An ``org/agent`` address reaches another
+    organization, so it is kept only when the prompt writes it out: a
+    detector (a model above all) never supplies an organization the prompt
+    did not name. Mirror of ``finalizeAgentReferences`` in the TS client.
+    """
+    lower_prompt = prompt.lower()
+    out: list[str] = []
+    for ref in refs if isinstance(refs, list) else []:
+        if not isinstance(ref, str):
+            continue
+        address = parse_recipient_address(ref)
+        if address is None:
+            continue
+        canonical = format_recipient_address(address)
+        if address.scope == "org" and canonical not in lower_prompt:
+            continue
+        if canonical not in out:
+            out.append(canonical)
+    return out
 
 
 # ===================================================================
@@ -98,7 +129,9 @@ async def detect_agent_references(prompt: str) -> list[str]:
     # 1. Custom detect function (set by adapter packages)
     if _intent_detect_fn is not None:
         try:
-            result = await _intent_detect_fn(prompt)
+            result = finalize_agent_references(
+                prompt, await _intent_detect_fn(prompt)
+            )
             if len(result) > 0:
                 return result
         except Exception as error:
@@ -147,9 +180,11 @@ async def detect_agent_references(prompt: str) -> list[str]:
             text = text.strip()
             json_match = re.search(r"\[.*\]", text, re.DOTALL)
             if json_match:
-                result = _json.loads(json_match.group(0))
+                result = finalize_agent_references(
+                    prompt, _json.loads(json_match.group(0))
+                )
                 if len(result) > 0:
-                    return result  # type: ignore[no-any-return]
+                    return result
         except Exception as error:
             logger.warning(
                 "[Intent] Failed to detect agent references: %s", error
@@ -171,6 +206,14 @@ def might_contain_agent_reference(prompt: str) -> bool:
     # Quick checks for common patterns
     # Bounded quantifiers: unbounded `[a-z0-9]+` retried from every offset is
     # quadratic on long alphanumeric runs (CodeQL py/polynomial-redos).
+    if re.search(r"@[a-z0-9-]{1,64}/[a-z0-9]", lower_prompt, re.IGNORECASE):
+        return True
+    if re.search(
+        r"(?:from|to|ask|tell|consult)\s{1,20}@?[a-z0-9-]{1,64}/[a-z0-9]",
+        lower_prompt,
+        re.IGNORECASE,
+    ):
+        return True
     if re.search(r"@[a-z0-9]{1,64}-[a-z0-9]", lower_prompt, re.IGNORECASE):
         return True
     if re.search(r"agent[\s-][a-z0-9]", lower_prompt, re.IGNORECASE):
@@ -192,13 +235,36 @@ def might_contain_agent_reference(prompt: str) -> bool:
 # ===================================================================
 
 
+# `org/agent` (#2323). Bounded quantifiers, as below (py/polynomial-redos).
+_QUALIFIED_ADDRESS = r"[a-z0-9][a-z0-9-]{0,63}/[a-z0-9][a-z0-9-]{0,63}"
+_ADDRESS_VERBS = r"\b(?:from|to|ask|tell|consult|send\s+to|get\s+from)"
+
+
 def _detect_agent_references_pattern(prompt: str) -> list[str]:
     """Pattern-based fallback for agent reference detection.
 
     Less accurate than LLM but works without API calls.
     """
     agents: list[str] = []
-    lower_prompt = prompt.lower()
+    full_prompt = prompt.lower()
+
+    # Pattern: "@org/agent", or "ask org/agent": an address in another
+    # organization, written out. Only these two shapes, so a path or "and/or"
+    # in prose is never read as an address.
+    qualified_patterns = [
+        re.compile(rf"@({_QUALIFIED_ADDRESS})", re.IGNORECASE),
+        re.compile(rf"{_ADDRESS_VERBS}\s+@?({_QUALIFIED_ADDRESS})", re.IGNORECASE),
+    ]
+    for pattern in qualified_patterns:
+        for match in pattern.finditer(full_prompt):
+            address = match.group(1).lower()
+            if address not in agents:
+                agents.append(address)
+
+    # The bare-name patterns below never see an `a/b` token: they would read
+    # part of `larkspur-data/ropewalk-upkeep` as a bare name, and a bare name
+    # resolves in this agent's own organization.
+    lower_prompt = re.sub(r"@?[a-z0-9-]{1,64}/[a-z0-9-]{1,64}", " ", full_prompt)
 
     # Pattern: "Agent X" or "agent X"
     agent_pattern = re.compile(r"agent[\s-]([a-z0-9]+)", re.IGNORECASE)

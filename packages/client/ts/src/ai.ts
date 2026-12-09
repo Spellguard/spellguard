@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { parseRecipientAddress } from '@spellguard/amp/recipient-address';
 import {
   generateText as originalGenerateText,
   streamText as originalStreamText,
@@ -11,7 +12,11 @@ import type { ToolCheckResult } from './attestation';
 import { mapWithConcurrency } from './concurrency';
 import { discoverAgents } from './discovery';
 import { getCurrentHops, getCurrentSenderId } from './hop-context';
-import { detectAgentReferences, mightContainAgentReference } from './intent';
+import {
+  detectAgentReferences,
+  finalizeAgentReferences,
+  mightContainAgentReference,
+} from './intent';
 import type { ClientChannel, ResolvedAgent } from './types';
 import { modelIdOf, reportAiSdkUsage } from './usage-telemetry';
 
@@ -432,7 +437,9 @@ export async function resolveAndCollectAgentResponses(
 ): Promise<AgentResponse[]> {
   if (!mightContainAgentReference(prompt)) return [];
 
-  const agentRefs = await detectFn(prompt);
+  // Every detector's answer goes through the same gate (#2323): canonical
+  // addresses only, and no `org/agent` the prompt does not write out.
+  const agentRefs = finalizeAgentReferences(prompt, await detectFn(prompt));
   const config = getConfig();
   // Exclude SELF and the immediate inbound SENDER from auto-route targets so
   // a receiver never routes BACK to whoever just messaged it — that would be
@@ -442,13 +449,18 @@ export async function resolveAndCollectAgentResponses(
   // undefined for hop-0 top-level sends and /chat (no inbound), so the
   // sender clause is a no-op there. Deeper cycles (A→B→C→A) are backstopped
   // by the Verifier's MAX_MESSAGE_HOPS.
-  const selfId = config?.agentId;
+  // Compared by the address's agent part: agent ids are unique across
+  // organizations, so `org/<selfId>` is this agent or no agent at all.
+  const selfId = config?.agentId?.toLowerCase();
   const senderId = getCurrentSenderId()?.toLowerCase();
-  const filteredRefs = agentRefs.filter(
-    (ref) =>
-      ref !== selfId &&
-      (senderId === undefined || ref.toLowerCase() !== senderId),
-  );
+  const filteredRefs = agentRefs.filter((ref) => {
+    const agent = parseRecipientAddress(ref)?.agent;
+    return (
+      agent !== undefined &&
+      agent !== selfId &&
+      (senderId === undefined || agent !== senderId)
+    );
+  });
 
   if (filteredRefs.length === 0) return [];
 

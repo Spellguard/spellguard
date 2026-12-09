@@ -85,7 +85,11 @@ type scenario struct {
 
 func loadScenario(t *testing.T, name string) scenario {
 	t.Helper()
-	dir := filepath.Join(scenarioDir, name)
+	return loadScenarioDir(t, filepath.Join(scenarioDir, name))
+}
+
+func loadScenarioDir(t *testing.T, dir string) scenario {
+	t.Helper()
 	bundle, err := LoadBundle(dir)
 	if err != nil {
 		t.Fatalf("LoadBundle: %v", err)
@@ -163,72 +167,105 @@ func TestSharedScenarios(t *testing.T) {
 	}
 	for _, name := range names {
 		t.Run(name, func(t *testing.T) {
-			sc := loadScenario(t, name)
-			report, err := Verify(context.Background(), sc.bundle, sc.options(t, MemoryState(sc.state)))
-			if err != nil {
-				t.Fatalf("Verify: %v", err)
-			}
-			codes := []string{}
-			seen := map[string]bool{}
-			for _, f := range report.Findings {
-				if !seen[f.Code] {
-					seen[f.Code] = true
-					codes = append(codes, f.Code)
-				}
-			}
-			sort.Strings(codes)
-			want := sc.expected.Codes
-			if want == nil {
-				want = []string{}
-			}
-			var cll *expectedCLL
-			if report.CLL != nil {
-				cll = &expectedCLL{Count: report.CLL.Count, LastSeq: report.CLL.LastSeq}
-			}
-			if report.OK != sc.expected.OK || report.Counts != sc.expected.Counts || report.Signatures != sc.expected.Signatures ||
-				report.Capsules != sc.expected.Capsules || !reflect.DeepEqual(cll, sc.expected.CLL) || !reflect.DeepEqual(codes, want) {
-				t.Fatalf("got ok=%v counts=%+v signatures=%+v capsules=%+v cll=%s codes=%v\nwant ok=%v counts=%+v signatures=%+v capsules=%+v cll=%s codes=%v\nfindings: %+v",
-					report.OK, report.Counts, report.Signatures, report.Capsules, normalize(t, cll), codes,
-					sc.expected.OK, sc.expected.Counts, sc.expected.Signatures, sc.expected.Capsules, normalize(t, sc.expected.CLL), want, report.Findings)
-			}
-			checkDiffs := func(expected map[string]json.RawMessage, pick func(RecordResult) []FieldDiff) {
-				for id, diff := range expected {
-					var got []FieldDiff
-					for _, r := range report.Records {
-						if r.ID == id {
-							got = pick(r)
-						}
-					}
-					var wantDiff any
-					if err := json.Unmarshal(diff, &wantDiff); err != nil {
-						t.Fatal(err)
-					}
-					if !reflect.DeepEqual(normalize(t, got), wantDiff) {
-						t.Fatalf("diff for %s: got %s", id, normalize(t, got))
-					}
-				}
-			}
-			checkDiffs(sc.expected.SignedDiffs, func(r RecordResult) []FieldDiff { return r.SignedDiff })
-			checkDiffs(sc.expected.CapsuleDiffs, func(r RecordResult) []FieldDiff { return r.CapsuleDiff })
-			if sc.expected.Replay != nil {
-				checkReplay(t, sc)
-			}
-			for id, diff := range sc.expected.Diffs {
-				var got []FieldDiff
-				for _, r := range report.Records {
-					if r.ID == id {
-						got = r.Diff
-					}
-				}
-				var wantDiff any
-				if err := json.Unmarshal(diff, &wantDiff); err != nil {
-					t.Fatal(err)
-				}
-				if !reflect.DeepEqual(normalize(t, got), wantDiff) {
-					t.Fatalf("diff for %s: got %s", id, normalize(t, got))
-				}
-			}
+			checkScenario(t, loadScenario(t, name))
 		})
+	}
+}
+
+// TestExternalScenarios checks scenarios written outside testdata, in the
+// same layout, against their expected.json: the Management integration tests
+// write one from the worker's own export and bucket, so the Go checker is
+// held to the same outcome as the TypeScript one. It runs only when
+// AUDIT_VERIFY_EXTERNAL_SCENARIOS names a directory of scenarios.
+func TestExternalScenarios(t *testing.T) {
+	root := os.Getenv("AUDIT_VERIFY_EXTERNAL_SCENARIOS")
+	if root == "" {
+		t.Skip("AUDIT_VERIFY_EXTERNAL_SCENARIOS is not set")
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ran := 0
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		ran++
+		t.Run(e.Name(), func(t *testing.T) {
+			checkScenario(t, loadScenarioDir(t, filepath.Join(root, e.Name())))
+		})
+	}
+	if ran == 0 {
+		t.Fatalf("no scenarios in %s", root)
+	}
+}
+
+func checkScenario(t *testing.T, sc scenario) {
+	t.Helper()
+	report, err := Verify(context.Background(), sc.bundle, sc.options(t, MemoryState(sc.state)))
+	if err != nil {
+		t.Fatalf("Verify: %v", err)
+	}
+	codes := []string{}
+	seen := map[string]bool{}
+	for _, f := range report.Findings {
+		if !seen[f.Code] {
+			seen[f.Code] = true
+			codes = append(codes, f.Code)
+		}
+	}
+	sort.Strings(codes)
+	want := sc.expected.Codes
+	if want == nil {
+		want = []string{}
+	}
+	var cll *expectedCLL
+	if report.CLL != nil {
+		cll = &expectedCLL{Count: report.CLL.Count, LastSeq: report.CLL.LastSeq}
+	}
+	if report.OK != sc.expected.OK || report.Counts != sc.expected.Counts || report.Signatures != sc.expected.Signatures ||
+		report.Capsules != sc.expected.Capsules || !reflect.DeepEqual(cll, sc.expected.CLL) || !reflect.DeepEqual(codes, want) {
+		t.Fatalf("got ok=%v counts=%+v signatures=%+v capsules=%+v cll=%s codes=%v\nwant ok=%v counts=%+v signatures=%+v capsules=%+v cll=%s codes=%v\nfindings: %+v",
+			report.OK, report.Counts, report.Signatures, report.Capsules, normalize(t, cll), codes,
+			sc.expected.OK, sc.expected.Counts, sc.expected.Signatures, sc.expected.Capsules, normalize(t, sc.expected.CLL), want, report.Findings)
+	}
+	checkDiffs := func(expected map[string]json.RawMessage, pick func(RecordResult) []FieldDiff) {
+		for id, diff := range expected {
+			var got []FieldDiff
+			for _, r := range report.Records {
+				if r.ID == id {
+					got = pick(r)
+				}
+			}
+			var wantDiff any
+			if err := json.Unmarshal(diff, &wantDiff); err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(normalize(t, got), wantDiff) {
+				t.Fatalf("diff for %s: got %s", id, normalize(t, got))
+			}
+		}
+	}
+	checkDiffs(sc.expected.SignedDiffs, func(r RecordResult) []FieldDiff { return r.SignedDiff })
+	checkDiffs(sc.expected.CapsuleDiffs, func(r RecordResult) []FieldDiff { return r.CapsuleDiff })
+	if sc.expected.Replay != nil {
+		checkReplay(t, sc)
+	}
+	for id, diff := range sc.expected.Diffs {
+		var got []FieldDiff
+		for _, r := range report.Records {
+			if r.ID == id {
+				got = r.Diff
+			}
+		}
+		var wantDiff any
+		if err := json.Unmarshal(diff, &wantDiff); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(normalize(t, got), wantDiff) {
+			t.Fatalf("diff for %s: got %s", id, normalize(t, got))
+		}
 	}
 }
 

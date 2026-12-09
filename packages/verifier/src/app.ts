@@ -61,6 +61,7 @@ import {
 } from './admin-evaluate';
 import { verifyAndExtractAgentPublicKey } from './auth/management-jwt';
 import { hashPayload } from './crypto/commitment';
+import { scopeRecipient } from './discovery/recipient-scope';
 import { resolveAgentCard } from './discovery/resolver';
 import {
   getAgentPolicies,
@@ -124,7 +125,6 @@ import {
   deriveAgentSlimName,
   ensureGatewayRegistered,
 } from './slim/managed-delivery';
-import { normalizeAgentUrl } from './url-normalize';
 
 /**
  * Options passed to the factory. Lets different runtimes inject
@@ -1179,56 +1179,60 @@ export function createVerifierApp(options: VerifierAppOptions): Hono {
     const token = c.req.header('X-Spellguard-Channel-Token');
     const requestingAgent = token ? getAgentByToken(token) : null;
 
-    const agentName = c.req.param('name');
-    const card = await resolveAgentCard(agentName);
+    // #2323: a bare name resolves only in the requester's organization (an
+    // anonymous caller has none), `org/agent` only in `org`. Scoped first, so
+    // nothing fetches the card of an agent the name does not reach.
+    const scope = await scopeRecipient(
+      c.req.param('name'),
+      requestingAgent?.agentId ?? null,
+    );
+    if (!scope.ok) {
+      return scope.reason === 'unavailable'
+        ? c.json({ error: 'Agent lookup unavailable' }, 503)
+        : c.json({ error: 'Agent not found' }, 404);
+    }
 
+    const card = await resolveAgentCard(scope.agentId);
     if (!card) {
       return c.json({ error: 'Agent not found' }, 404);
     }
 
-    const cardUrlNorm = normalizeAgentUrl(card.url);
-    const cardUrlWithWellKnown = normalizeAgentUrl(
-      `${card.url}/.well-known/agent.json`,
-    );
-    const registeredAgent = getAllAgents().find((a) => {
-      const regNorm = normalizeAgentUrl(a.agentCardUrl);
-      return regNorm === cardUrlWithWellKnown || regNorm === cardUrlNorm;
-    });
-
-    if (registeredAgent) {
-      const targetConfig = await getAgentPolicies(registeredAgent.agentId);
-      if (!targetConfig) {
-        console.warn(
-          `[Discovery] Could not fetch policies for ${registeredAgent.agentId}, skipping visibility check`,
+    // The visibility check reads the scoped agent's own policies. It used to
+    // read the policies of whichever registered agent shared the card's URL,
+    // and skipped the check when none did or its policies could not be
+    // fetched. With management configured a missing policy answer now fails
+    // closed; without it there are no visibility rules to apply.
+    const targetConfig = await getAgentPolicies(scope.agentId);
+    if (!targetConfig) {
+      if (process.env.MANAGEMENT_URL) {
+        return c.json({ error: 'Agent not found' }, 404);
+      }
+      return c.json(card);
+    }
+    if (targetConfig.visibility) {
+      if (!requestingAgent) {
+        if (
+          targetConfig.visibility.effectiveInternal ||
+          targetConfig.visibility.blocklist.length > 0
+        ) {
+          return c.json({ error: 'Agent not found' }, 404);
+        }
+      } else {
+        const requesterConfig = await getAgentPolicies(requestingAgent.agentId);
+        if (!requesterConfig) {
+          return c.json({ error: 'Agent not found' }, 404);
+        }
+        const requesterContext = {
+          agentId: requestingAgent.agentId,
+          organizationId: requesterConfig.organizationId ?? '',
+          groupIds: requesterConfig.visibility?.groups?.map((g) => g.id) ?? [],
+        };
+        const visResult = checkVisibility(
+          requesterContext,
+          targetConfig.visibility,
         );
-      } else if (targetConfig.visibility) {
-        if (!requestingAgent) {
-          if (
-            targetConfig.visibility.effectiveInternal ||
-            targetConfig.visibility.blocklist.length > 0
-          ) {
-            return c.json({ error: 'Agent not found' }, 404);
-          }
-        } else {
-          const requesterConfig = await getAgentPolicies(
-            requestingAgent.agentId,
-          );
-          if (!requesterConfig) {
-            return c.json({ error: 'Agent not found' }, 404);
-          }
-          const requesterContext = {
-            agentId: requestingAgent.agentId,
-            organizationId: requesterConfig.organizationId ?? '',
-            groupIds:
-              requesterConfig.visibility?.groups?.map((g) => g.id) ?? [],
-          };
-          const visResult = checkVisibility(
-            requesterContext,
-            targetConfig.visibility,
-          );
-          if (!visResult.allowed) {
-            return c.json({ error: 'Agent not found' }, 404);
-          }
+        if (!visResult.allowed) {
+          return c.json({ error: 'Agent not found' }, 404);
         }
       }
     }
