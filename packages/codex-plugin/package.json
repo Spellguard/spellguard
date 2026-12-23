@@ -31,7 +31,9 @@
   },
   "devDependencies": {
     "@spellguard/agent-control": "workspace:*",
+    "@spellguard/coding-agent-core": "workspace:*",
     "@spellguard/management-api-types": "workspace:*",
+    "@spellguard/secret-scan": "workspace:*",
     "@types/better-sqlite3": "^7.6.13",
     "@types/js-yaml": "^4.0.9",
     "@types/node": "^22.0.0",

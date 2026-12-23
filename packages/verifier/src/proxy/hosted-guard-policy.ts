@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import {
+  GUARD_INSPECTION_MAX_REQUEST_BYTES,
   HOSTED_GUARD_POLICY_MAX_REQUEST_BYTES,
   type HostedGuardPolicyRequest,
   type HostedGuardPolicyVerdict,
   VERDICT_NONCE_HEADER,
+  decodeGuardInspectionBody,
   hostedGuardPayloadWithinLimit,
   isHostedGuardPolicyRequest,
   isHostedGuardRule,
@@ -16,6 +18,7 @@ import type { Context } from 'hono';
 import { verifyHostedGuardPolicyToken } from '../auth/management-jwt';
 import { getCurrentAgentPolicies } from '../management/policy-cache';
 import { mapResponseLevel, resolveResponseLevel } from './effect-handlers';
+import { handleGuardInspection } from './guard-inspection';
 import { nameOnlyToolBindings } from './mcp-evaluate';
 import { getRecentToolCalls, recordToolCall } from './message-buffer';
 import { evaluatePolicies, filterByScope } from './policy-evaluator';
@@ -92,6 +95,45 @@ async function evaluate(
   return { decision, ...(isHostedGuardRule(rule) ? { rule } : {}) };
 }
 
+/** The body's bytes, at most `maxBytes`; throws past it. */
+async function readBodyBytes(
+  body: ReadableStream<Uint8Array> | null,
+  maxBytes: number,
+): Promise<Uint8Array> {
+  if (!body) throw new Error('Missing hosted Guard policy body');
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      size += chunk.value.byteLength;
+      if (size > maxBytes)
+        throw new Error('Hosted Guard policy body too large');
+      chunks.push(chunk.value);
+    }
+  } catch (error) {
+    void reader.cancel().catch(() => {});
+    throw error;
+  } finally {
+    reader.releaseLock();
+  }
+  const out = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+}
+
+/** A Guard inspection body: an envelope line that names a `protocol`. */
+function isFramed(bytes: Uint8Array): boolean {
+  const decoded = decodeGuardInspectionBody(bytes);
+  return decoded.ok || decoded.reason !== 'not_framed';
+}
+
 /** The gateway writes the authoritative decision event using the signed result. */
 export async function handleHostedGuardPolicy(c: Context): Promise<Response> {
   const nonce = c.req.header(VERDICT_NONCE_HEADER);
@@ -113,19 +155,36 @@ export async function handleHostedGuardPolicy(c: Context): Promise<Response> {
     return c.json({ error: 'Invalid hosted Guard authorization' }, 401);
   }
 
-  let text: string;
+  let bytes: Uint8Array;
   try {
-    text = await readHostedGuardPolicyBody(
+    bytes = await readBodyBytes(
       c.req.raw.body,
-      HOSTED_GUARD_POLICY_MAX_REQUEST_BYTES,
+      GUARD_INSPECTION_MAX_REQUEST_BYTES,
     );
   } catch {
     return c.json({ error: 'Invalid hosted Guard policy body' }, 400);
   }
 
-  const requestHash = sha256Hex(text);
+  const requestHash = sha256Hex(bytes);
   if (requestHash !== authorizedRequestHash) {
     return c.json({ error: 'Invalid hosted Guard authorization' }, 401);
+  }
+
+  // Remote MCP Guard frames its body with a `protocol` envelope line; the
+  // pilot sends one JSON document, read exactly as before.
+  if (isFramed(bytes)) return handleGuardInspection(c, bytes, requestHash);
+
+  let text: string;
+  try {
+    if (bytes.byteLength > HOSTED_GUARD_POLICY_MAX_REQUEST_BYTES) {
+      throw new Error('Hosted Guard policy body too large');
+    }
+    text = await readHostedGuardPolicyBody(
+      new Response(bytes).body,
+      HOSTED_GUARD_POLICY_MAX_REQUEST_BYTES,
+    );
+  } catch {
+    return c.json({ error: 'Invalid hosted Guard policy body' }, 400);
   }
 
   let request: unknown;

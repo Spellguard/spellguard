@@ -96,6 +96,15 @@ export declare function resolveActiveGithubGrantCredential(configDir: string, re
     afterCurrentReadlink?: () => void;
 }): ActiveGithubGrantResolution;
 /**
+ * The extra hosts the session's git wiring registers the Spellguard helper
+ * for: the active generation's grant hosts other than github.com (which, with
+ * gist.github.com, is always wired), sorted. Mirrors Go
+ * `grantgen.WiringExtraHosts`: `<configDir>/github-grants/current` decides
+ * unless it is absent, then the shared root's; an unreadable manifest yields
+ * none. Opens no token file.
+ */
+export declare function wiringExtraHosts(configDir: string): string[];
+/**
  * Read the non-secret expiry descriptors from the helper-consumed V5 current
  * generation. Expired members remain valid inputs here because they are the
  * entries most urgently needing refresh. Any present but malformed,

@@ -63,7 +63,7 @@ import {
   shouldQuarantineFromChecks,
 } from './effect-handlers';
 import type { ResponseLevel } from './effect-handlers';
-import { makeCommitment } from './leg-commitment';
+import { makeArchivedCommitment, makeCommitment } from './leg-commitment';
 import {
   type ContentScope,
   selectEvaluateRouteBindings,
@@ -621,7 +621,16 @@ export async function handleContentEvaluate(c: Context): Promise<Response> {
   }
 
   reportBilateralEvent(
-    makeCommitment(agentId, content, auditCorrelationId(req)),
+    // A model call's content is archived, as the LLM gateway's is. What a
+    // sandbox sends elsewhere (the egress scopes) is committed to, not kept.
+    req.scope === 'llm'
+      ? makeArchivedCommitment(
+          agentId,
+          content,
+          req.direction,
+          auditCorrelationId(req),
+        )
+      : makeCommitment(agentId, content, auditCorrelationId(req)),
     verdict.responseLevel,
     checks,
     req.direction,

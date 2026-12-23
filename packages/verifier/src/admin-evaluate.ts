@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { hashPayload } from './crypto/commitment';
 import { filterByScope } from './proxy/policy-evaluator';
 import type {
   ResolvedPolicyBinding,
@@ -313,21 +312,6 @@ export function selectAdminEvaluateBindings(
     direction === 'inbound' ? policies.inbound : policies.outbound,
     'messages',
   );
-}
-
-/**
- * Commitment hash for a tester run.
- *
- * Management ingests every audit row through `Buffer.from(hash, 'hex')`
- * (`services/internal/log-ingestion.ts`), and Node's hex decoder does not
- * throw on a non-hex string — it stops at the first invalid character and
- * yields a short or EMPTY buffer. The old `eval_<messageId>` literal therefore
- * wrote a zero-length `message_hash` on every tester row. A real SHA-256 of
- * the evaluated payload is both well-formed for that column and an honest
- * commitment to what was actually evaluated.
- */
-export function adminEvaluateCommitmentHash(message: string): string {
-  return hashPayload(message);
 }
 
 /** Build a sanitized summary that only exposes detection types, not patterns/messages. */

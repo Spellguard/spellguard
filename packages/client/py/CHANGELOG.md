@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- **The tool wrappers are MCP Guard.** On the managed path,
+  `check_tool_policy` (and `spellguard_tool`, the LangChain and the CrewAI
+  wrappers) ask MCP Guard's route, `/v1/mcp/evaluate`, through
+  `spellguard_ctls.verdict`, and read an answer only once the attested
+  Verifier signed it for that request. Each call is in the audit log as
+  before, and now on the agent's timeline under SDK Tools with the first
+  200 characters of its arguments or result, kept in clear (none for a call a
+  policy blocked or redacted, or for an organization with a sealed audit
+  archive). A directly
+  configured agent without a management token keeps asking
+  `/v1/tools/check`. Needs a Verifier from the same release.
+
+- **Behavior change: `fail_open` applies only when the Verifier can't be
+  reached** (no channel, a network error or timeout, a 5xx with no decision).
+  A refusal (4xx), an unreadable answer, and an answer no attested Verifier
+  signed now block with `fail_open` set, as in MCP Guard. A 5xx with no
+  decision is reported as `verifier_unreachable` (was `verifier_refused`); an
+  unsigned answer is the new `verifier_unverified`.
+
 - **A bare agent name reaches only your own organization (#2323).**
   `generate_text` sent a prompt to whichever organization's agent held a
   name it detected, so "send this to the report-generator" could reach

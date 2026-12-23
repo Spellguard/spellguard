@@ -80,7 +80,7 @@ import {
   resolveResponseLevel,
   shouldQuarantineFromChecks,
 } from './effect-handlers';
-import { makeCommitment } from './leg-commitment';
+import { makeArchivedCommitment } from './leg-commitment';
 import {
   type AgentIdentity,
   selectModelTrafficBindings,
@@ -113,7 +113,7 @@ export {
   identityDecision,
   resolveIdentityMode,
 } from './caller-identity';
-export { makeCommitment } from './leg-commitment';
+export { makeArchivedCommitment, makeCommitment } from './leg-commitment';
 
 const UPSTREAM_BASE_URL =
   process.env.SPELLGUARD_LLM_UPSTREAM_BASE_URL ??
@@ -402,7 +402,7 @@ export async function handleLlmChatCompletions(c: Context): Promise<Response> {
       outboundChecks.map((x) => x.responseLevel),
     );
     reportBilateralEvent(
-      makeCommitment(agentId, promptContent),
+      makeArchivedCommitment(agentId, promptContent, 'outbound'),
       outLevel,
       outboundChecks,
       'outbound',
@@ -578,7 +578,11 @@ export async function handleLlmChatCompletions(c: Context): Promise<Response> {
                 // received. In `buffer` mode the policy check saw only the
                 // delayed prefix, so the committed content is a superset of
                 // the evaluated content — the row proves what was delivered.
-                makeCommitment(agentId, synthesizeCompletionContent(assembled)),
+                makeArchivedCommitment(
+                  agentId,
+                  synthesizeCompletionContent(assembled),
+                  'inbound',
+                ),
                 resolveResponseLevel(lastChecks.map((x) => x.responseLevel)),
                 lastChecks,
                 'inbound',
@@ -662,7 +666,7 @@ export async function handleLlmChatCompletions(c: Context): Promise<Response> {
         })
       : [];
     reportBilateralEvent(
-      makeCommitment(agentId, completionContent),
+      makeArchivedCommitment(agentId, completionContent, 'inbound'),
       resolveResponseLevel(inboundChecks.map((x) => x.responseLevel)),
       inboundChecks,
       'inbound',
@@ -1506,7 +1510,11 @@ async function checkWireRequest(call: WireCall): Promise<Response | null> {
     : [];
   const level = resolveResponseLevel(checks.map((x) => x.responseLevel));
   reportBilateralEvent(
-    makeCommitment(agentId, parts.map((p) => p.value).join('\n')),
+    makeArchivedCommitment(
+      agentId,
+      parts.map((p) => p.value).join('\n'),
+      'outbound',
+    ),
     level,
     checks,
     'outbound',
@@ -1637,7 +1645,11 @@ class InboundLeg {
   ): Promise<void> {
     const { agentId, model, wire } = this.call;
     reportBilateralEvent(
-      makeCommitment(agentId, parts.map((p) => p.value).join('\n')),
+      makeArchivedCommitment(
+        agentId,
+        parts.map((p) => p.value).join('\n'),
+        'inbound',
+      ),
       resolveResponseLevel(checks.map((x) => x.responseLevel)),
       checks,
       'inbound',

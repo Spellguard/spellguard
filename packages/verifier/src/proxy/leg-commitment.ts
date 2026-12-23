@@ -2,11 +2,44 @@
 
 import type { AuditCommitment } from '@spellguard/amp';
 
-import { hashPayload } from '../crypto/commitment';
+import { archiveLegContent, commitLegContent } from './archive-seal';
 import { generateMessageId } from './router';
 
+function legCommitment(
+  agentId: string,
+  correlationId?: string,
+): AuditCommitment {
+  return {
+    messageId: generateMessageId(),
+    hash: '',
+    sender: agentId,
+    recipient: agentId,
+    timestamp: Date.now(),
+    attestationLevel: 'bilateral',
+    ...(correlationId ? { correlationId } : {}),
+  };
+}
+
 /**
- * Build the audit commitment for one gateway leg (or one content leg).
+ * The audit commitment for one leg of a model call, with its content archived
+ * as a message's is (`archiveLegContent`): the prompt outbound, the completion
+ * inbound. The hash is `makeCommitment`'s.
+ */
+export function makeArchivedCommitment(
+  agentId: string,
+  content: string,
+  direction: 'inbound' | 'outbound',
+  correlationId?: string,
+): AuditCommitment {
+  const commitment = legCommitment(agentId, correlationId);
+  archiveLegContent(commitment, agentId, content, direction);
+  return commitment;
+}
+
+/**
+ * Build the audit commitment for one gateway leg (or one content leg), for
+ * content that is not archived: the row proves what was checked, and nothing
+ * can show it again.
  *
  * `content` is the flattened prompt (request leg) or completion (response leg)
  * — the SAME string handed to `evaluatePolicies` — and the hash is a real
@@ -26,19 +59,18 @@ import { generateMessageId } from './router';
  * `/v1/content/evaluate` builds its commitments here too, and passes the
  * caller's request id as `correlationId` so the request and response legs of
  * one HTTP exchange share it.
+ *
+ * For an agent whose organization is sealed (internal design notes)
+ * the plain hash is replaced by a keyed per-record commitment, whose key is
+ * sealed to the organization, so nobody holding the row can test a guess
+ * about the prompt (`commitLegContent`).
  */
 export function makeCommitment(
   agentId: string,
   content: string,
   correlationId?: string,
 ): AuditCommitment {
-  return {
-    messageId: generateMessageId(),
-    hash: hashPayload(content),
-    sender: agentId,
-    recipient: agentId,
-    timestamp: Date.now(),
-    attestationLevel: 'bilateral',
-    ...(correlationId ? { correlationId } : {}),
-  };
+  const commitment = legCommitment(agentId, correlationId);
+  commitLegContent(commitment, agentId, content);
+  return commitment;
 }

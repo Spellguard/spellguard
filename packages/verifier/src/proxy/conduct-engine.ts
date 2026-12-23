@@ -49,6 +49,7 @@ import {
 import {
   type SessionImageMeta,
   SessionUnreadableError,
+  forgetDecisionImages,
 } from '../session/session-store';
 import { COUNTERPARTY_LEGS, type SessionPart } from '../session/types';
 import {
@@ -590,6 +591,11 @@ async function askModel(
   const started = Date.now();
   let response: DecisionResponse | undefined;
   let answers: NormalizedAnswers;
+  const imageRefs = images.map(({ partSeq, page, ordinal }) => ({
+    partSeq,
+    page,
+    ordinal,
+  }));
   try {
     response = await decisionModel.decide(
       {
@@ -597,16 +603,7 @@ async function askModel(
         state,
         questions,
         ...(images.length > 0 && ctx.session
-          ? {
-              images: {
-                sessionKey: ctx.session.key,
-                refs: images.map(({ partSeq, page, ordinal }) => ({
-                  partSeq,
-                  page,
-                  ordinal,
-                })),
-              },
-            }
+          ? { images: { sessionKey: ctx.session.key, refs: imageRefs } }
           : {}),
       },
       {
@@ -641,6 +638,10 @@ async function askModel(
         spent,
       ),
     };
+  } finally {
+    // A sealed organization's session keeps page images only until the
+    // decision that needed them is made.
+    await forgetDecisionImages(ctx.session, imageRefs);
   }
   Object.assign(evidence, responseEvidence(response, Date.now() - started));
   if (response.images?.error) {

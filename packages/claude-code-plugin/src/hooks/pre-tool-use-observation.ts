@@ -33,22 +33,32 @@ import {
   createManagementClient,
   isAgentGoneStatus,
 } from '@spellguard/agent-control';
-import { markBashCommandStart } from '../lib/bash-command-timing';
-import { isClaudeCodeShellTool } from '../lib/claude-code-shell-tools';
+import { markBashCommandStart } from '@spellguard/coding-agent-core/lib/bash-command-timing';
 import {
   type GitOp,
   detectGhPrCreate,
   detectGitOp,
-} from '../lib/git-command-parser';
-import { canonicalizeGitRemote } from '../lib/git-remote-canonicalizer';
-import type { GithubCredentialState } from '../lib/github-grant-generation';
-import { ObservationQueue } from '../lib/observation-emitter';
-import type { OperationType } from '../lib/observation-emitter';
+} from '@spellguard/coding-agent-core/lib/git-command-parser';
+import { canonicalizeGitRemote } from '@spellguard/coding-agent-core/lib/git-remote-canonicalizer';
+import { ObservationQueue } from '@spellguard/coding-agent-core/lib/observation-emitter';
+import type { OperationType } from '@spellguard/coding-agent-core/lib/observation-emitter';
 import {
   type ObserveResult,
   observeGitOperation,
-} from '../lib/observation-pipeline';
-import { isShellCommandTool } from '../lib/shell-tool';
+} from '@spellguard/coding-agent-core/lib/observation-pipeline';
+import { isShellCommandTool } from '@spellguard/coding-agent-core/lib/shell-tool';
+import type { GithubCredentialState } from '../lib/github-grant-generation';
+import { currentHookHost, isHostShellTool } from '../lib/hook-host';
+import {
+  type BlockedPushReportItem,
+  reportBlockedPushes,
+} from '../lib/push-blocked-report';
+import {
+  type GithubPushTarget,
+  type PushSecretScanDeps,
+  flushReportOutbox,
+  runPushSecretScan,
+} from '../lib/push-secret-scan';
 
 export interface PreToolUseInput {
   toolName: string;
@@ -64,6 +74,12 @@ export interface PreToolUseInput {
    * V5 is unusable.
    */
   localCredentialAvailable?: boolean;
+  /**
+   * True when the local plugin config has `revoked: true` (#2280), so a
+   * blocked-push report distinguishes `revoked_on_machine` from
+   * `credential_unavailable`.
+   */
+  localConfigRevoked?: boolean;
   /**
    * The credential answer for this command's GitHub targets. `expired` passes
    * through: git runs, the Spellguard credential helper refreshes on use, and a
@@ -102,6 +118,17 @@ export interface PreToolUseInput {
   toolUseId?: string;
   /** Override the rootDir for the timing sidecar. Defaults to `~/.spellguard`. */
   editsRootDir?: string;
+  /**
+   * Each `git push` in the command, with where it runs and its remote, for
+   * the push secret scan (#2277). Absent when the command pushes nothing.
+   */
+  githubPushes?: GithubPushTarget[];
+  /** Test seam: where the stored switch answers and the spool live. */
+  secretScanConfigDir?: string;
+  /** Test seam: the scan's limits. */
+  secretScanLimits?: PushSecretScanDeps['limits'];
+  /** Test seam: the environment the scan's git runs with. */
+  secretScanEnv?: NodeJS.ProcessEnv;
 }
 
 /**
@@ -195,11 +222,19 @@ function resolveRemoteUrl(input: PreToolUseInput): string | null {
 
 const STATUS_PROBE_TIMEOUT_MS = 5_000;
 
+type StatusProbeVerdict =
+  | { decision: 'allow' }
+  | {
+      decision: 'block';
+      reason: 'agent_not_recognized' | 'credential_revoked';
+    };
+
 /**
  * Probe `/v1/credentials/github/status`. Returns:
- *   - 'block'  when server returns 401/403/404/410 or status=revoked
- *   - 'allow'  when valid or rate-limited (cached)
- *   - 'allow'  on network/timeout failure (fail-open for transient errors)
+ *   - block (`agent_not_recognized`) when server returns 401/403/404/410
+ *   - block (`credential_revoked`) when server returns status=revoked
+ *   - allow when valid or rate-limited (cached)
+ *   - allow on network/timeout failure (fail-open for transient errors)
  */
 async function probeStatus(args: {
   baseUrl: string;
@@ -207,7 +242,7 @@ async function probeStatus(args: {
   agentSecret: string;
   scopedTokenId: string;
   fetchImpl: typeof fetch;
-}): Promise<'block' | 'allow'> {
+}): Promise<StatusProbeVerdict> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), STATUS_PROBE_TIMEOUT_MS);
   try {
@@ -228,17 +263,45 @@ async function probeStatus(args: {
     // four as terminal block; otherwise quarantined agents could keep
     // executing git pushes with the cached GitHub token until its natural
     // ~1h expiry.
-    if (isAgentGoneStatus(response?.status)) return 'block';
-    if (error) return 'allow'; // other 4xx/5xx → fail-open (transient)
-    if ((data as { status?: string })?.status === 'revoked') return 'block';
-    return 'allow';
+    if (isAgentGoneStatus(response?.status)) {
+      return { decision: 'block', reason: 'agent_not_recognized' };
+    }
+    if (error) return { decision: 'allow' }; // other 4xx/5xx → fail-open (transient)
+    if ((data as { status?: string })?.status === 'revoked') {
+      return { decision: 'block', reason: 'credential_revoked' };
+    }
+    return { decision: 'allow' };
   } catch {
     // Timeout or network error: fail-open. The local credential-monitor +
     // Spellguard credential helper remain the authoritative enforcement gate.
-    return 'allow';
+    return { decision: 'allow' };
   } finally {
     clearTimeout(timer);
   }
+}
+
+function credentialBlockedItems(
+  input: PreToolUseInput,
+  pushes: readonly GithubPushTarget[],
+): BlockedPushReportItem[] {
+  const fallbackState =
+    input.githubCredentialState ??
+    (input.localCredentialAvailable === false ? 'unavailable' : undefined);
+  if (fallbackState === 'unattributed') return [];
+  const items: BlockedPushReportItem[] = [];
+  for (const target of pushes) {
+    if (input.localConfigRevoked) {
+      items.push({ target, reason: 'revoked_on_machine' });
+      continue;
+    }
+    const state = target.credentialState ?? fallbackState;
+    if (state === 'absent') {
+      items.push({ target, reason: 'credential_absent' });
+    } else if (state === 'unavailable') {
+      items.push({ target, reason: 'credential_unavailable' });
+    }
+  }
+  return items;
 }
 
 /**
@@ -310,11 +373,13 @@ export async function emitPreToolUseObservation(
 export async function runPreToolUse(
   input: PreToolUseInput,
 ): Promise<PreToolUseDecision> {
-  // Stamp the command's start time for EVERY Bash call (before the git-op gate
-  // below, which returns early for non-git commands like heredocs). The
-  // PostToolUse Bash-edit capture consumes this to window which files this
-  // command authored. Best-effort — never throws.
-  if (isClaudeCodeShellTool(input.toolName) || input.toolName === 'bash') {
+  // Stamp the command's start time for every call of Claude Code's own shell
+  // tools (before the git-op gate below, which returns early for non-git
+  // commands like heredocs). The PostToolUse Bash-edit capture consumes this
+  // to window which files this command authored; another host's shell call,
+  // a lowercase `bash` included, is not captured, so it is not stamped either.
+  // Best-effort — never throws.
+  if (isHostShellTool(input.toolName, input.toolArgs)) {
     markBashCommandStart({
       rootDir: input.editsRootDir ?? join(homedir(), '.spellguard'),
       key: input.toolUseId || input.clientSessionId,
@@ -346,17 +411,52 @@ export async function runPreToolUse(
     return { decision: 'block', message: EXECUTION_DIRECTORY_MISSING_MESSAGE };
   }
 
+  const baseUrl =
+    input.spellguardBaseUrl ??
+    input.endpoint.replace(/\/v1\/observations\/?$/, '');
+  const fetchImpl = input.statusFetchImpl ?? fetch;
+  const pushes = input.githubPushes ?? [];
+  const scanDeps: PushSecretScanDeps = {
+    baseUrl,
+    agentId: input.agentId,
+    agentSecret: input.agentSecret,
+    fetchImpl,
+    configDir: input.secretScanConfigDir,
+    limits: input.secretScanLimits,
+    env: input.secretScanEnv,
+  };
+
   const credential = credentialDecision(input);
-  if (credential) return credential;
+  if (credential) {
+    const items = credentialBlockedItems(input, pushes);
+    if (items.length > 0) {
+      await Promise.all([
+        reportBlockedPushes({
+          items,
+          plugin: currentHookHost().framework,
+          deps: scanDeps,
+        }).catch(() => null),
+        flushReportOutbox(scanDeps).catch(() => null),
+      ]);
+    }
+    return credential;
+  }
 
   // Status probe first so a revoked credential short-circuits observation
   // emission. The probe runs on every call — the broker's RATE_LIMITER_STRICT
   // is the authoritative throttle (each hook is a fresh node process, so an
   // in-memory cache here was dead code).
-  const baseUrl =
-    input.spellguardBaseUrl ??
-    input.endpoint.replace(/\/v1\/observations\/?$/, '');
-  const fetchImpl = input.statusFetchImpl ?? fetch;
+  // The push secret scan (#2277) starts with the probe: the switch read, then
+  // the scan while the probe may still wait on the network. A spooled report
+  // from an earlier push is sent alongside. A scan that throws fails open.
+  const flushing =
+    pushes.length > 0
+      ? flushReportOutbox(scanDeps).catch(() => null)
+      : Promise.resolve(null);
+  const scanning =
+    pushes.length > 0
+      ? runPushSecretScan(pushes, scanDeps).catch(() => null)
+      : Promise.resolve(null);
   const verdict = await probeStatus({
     baseUrl,
     agentId: input.agentId,
@@ -364,7 +464,24 @@ export async function runPreToolUse(
     scopedTokenId: input.scopedTokenId,
     fetchImpl,
   });
-  if (verdict === 'block') {
+  const scan = await scanning;
+  if (verdict.decision === 'block') {
+    const knownByTarget = new Map(
+      (scan?.scannedTargets ?? []).map((entry) => [entry.target, entry]),
+    );
+    const blockedReports =
+      pushes.length > 0
+        ? reportBlockedPushes({
+            items: pushes.map((target) => ({
+              target,
+              reason: verdict.reason,
+              knownScan: knownByTarget.get(target),
+            })),
+            plugin: currentHookHost().framework,
+            deps: scanDeps,
+          }).catch(() => null)
+        : Promise.resolve(null);
+    await Promise.all([scan?.report(true), blockedReports, flushing]);
     return {
       decision: 'block',
       message:
@@ -372,7 +489,29 @@ export async function runPreToolUse(
     };
   }
 
-  const observation = await emitPreToolUseObservation(input);
+  if (scan?.verdict.decision === 'block') {
+    const matched = scan.scannedTargets.filter((entry) => entry.hasFindings);
+    const blockedReports =
+      matched.length > 0
+        ? reportBlockedPushes({
+            items: matched.map((entry) => ({
+              target: entry.target,
+              reason: 'secret_scan_match' as const,
+              knownScan: entry,
+            })),
+            plugin: currentHookHost().framework,
+            deps: scanDeps,
+          }).catch(() => null)
+        : Promise.resolve(null);
+    await Promise.all([scan.report(true), blockedReports, flushing]);
+    return { decision: 'block', message: scan.verdict.message };
+  }
+
+  const [observation] = await Promise.all([
+    emitPreToolUseObservation(input),
+    scan?.report(false),
+    flushing,
+  ]);
   return { decision: 'allow', observation };
 }
 

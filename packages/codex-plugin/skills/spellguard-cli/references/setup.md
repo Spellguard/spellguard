@@ -76,6 +76,63 @@ Set up codex with a Spellguard-issued, governed credential
 - Idempotent: yes
 - Examples: `spellguard setup codex`, `spellguard setup codex --repos owner/repo`
 
+### spellguard setup grok-build
+
+Set up grok-build with a Spellguard-issued, governed credential
+
+- Arguments: none
+- Flags: --access-level (string) accepted: `read`, `write` - GitHub access level: read|write; --agent-name (string) - human-readable agent name; --github-grants-file (string) - strict YAML or JSON complete GitHub grant set (mutually exclusive with legacy GitHub flags); --new-agent (bool) default: "false" - provision a fresh agent, replacing this machine's local credential; --repos (stringSlice) default: "[]" - GitHub repos to scope the credential to (owner/repo); env: SPELLGUARD_REPOS
+- Environment: `SPELLGUARD_TOKEN`, `SPELLGUARD_ORG`, `SPELLGUARD_REPOS`, `SPELLGUARD_BASE_URL`, `SPELLGUARD_PLUGIN_MARKETPLACE`
+- Output formats: `table`, `json`, `yaml`
+- Result fields: `credential_wiring` (string enum: active|pending_session_restart) - whether git is ready on the next session (active) or after a process restart (pending_session_restart), `agent_id` (string) - the provisioned agent id, `next_steps` (array) - ordered runnable next-step hints on the success path; each element is {label, command} where command is a COMPLETE, copy-pasteable `spellguard …` string for the canonical continuation of this flow (absent when there is none)
+- Requires auth: yes
+- Permissions: `self`
+- Risk level: `write`
+- May prompt: no
+- Read only: no
+- Mutates state: yes
+- Destructive: no
+- Idempotent: yes
+- Examples: `spellguard setup grok-build`, `spellguard setup grok-build --repos owner/repo`
+
+### spellguard setup oh-my-pi
+
+Set up oh-my-pi with a Spellguard-issued, governed credential
+
+- Arguments: none
+- Flags: --access-level (string) accepted: `read`, `write` - GitHub access level: read|write; --agent-name (string) - human-readable agent name; --github-grants-file (string) - strict YAML or JSON complete GitHub grant set (mutually exclusive with legacy GitHub flags); --new-agent (bool) default: "false" - provision a fresh agent, replacing this machine's local credential; --repos (stringSlice) default: "[]" - GitHub repos to scope the credential to (owner/repo); env: SPELLGUARD_REPOS
+- Environment: `SPELLGUARD_TOKEN`, `SPELLGUARD_ORG`, `SPELLGUARD_REPOS`, `SPELLGUARD_BASE_URL`, `SPELLGUARD_PLUGIN_MARKETPLACE`
+- Output formats: `table`, `json`, `yaml`
+- Result fields: `credential_wiring` (string enum: active|pending_session_restart) - whether git is ready on the next session (active) or after a process restart (pending_session_restart), `agent_id` (string) - the provisioned agent id, `next_steps` (array) - ordered runnable next-step hints on the success path; each element is {label, command} where command is a COMPLETE, copy-pasteable `spellguard …` string for the canonical continuation of this flow (absent when there is none)
+- Requires auth: yes
+- Permissions: `self`
+- Risk level: `write`
+- May prompt: no
+- Read only: no
+- Mutates state: yes
+- Destructive: no
+- Idempotent: yes
+- Examples: `spellguard setup oh-my-pi`, `spellguard setup oh-my-pi --repos owner/repo`
+
+### spellguard setup copilot
+
+Set up copilot with a Spellguard-issued, governed credential
+
+- Arguments: none
+- Flags: --access-level (string) accepted: `read`, `write` - GitHub access level: read|write; --agent-name (string) - human-readable agent name; --github-grants-file (string) - strict YAML or JSON complete GitHub grant set (mutually exclusive with legacy GitHub flags); --new-agent (bool) default: "false" - provision a fresh agent, replacing this machine's local credential; --repos (stringSlice) default: "[]" - GitHub repos to scope the credential to (owner/repo); env: SPELLGUARD_REPOS
+- Environment: `SPELLGUARD_TOKEN`, `SPELLGUARD_ORG`, `SPELLGUARD_REPOS`, `SPELLGUARD_BASE_URL`, `SPELLGUARD_PLUGIN_MARKETPLACE`
+- Output formats: `table`, `json`, `yaml`
+- Result fields: `credential_wiring` (string enum: active|pending_session_restart) - whether git is ready on the next session (active) or after a process restart (pending_session_restart), `agent_id` (string) - the provisioned agent id, `next_steps` (array) - ordered runnable next-step hints on the success path; each element is {label, command} where command is a COMPLETE, copy-pasteable `spellguard …` string for the canonical continuation of this flow (absent when there is none)
+- Requires auth: yes
+- Permissions: `self`
+- Risk level: `write`
+- May prompt: no
+- Read only: no
+- Mutates state: yes
+- Destructive: no
+- Idempotent: yes
+- Examples: `spellguard setup copilot`, `spellguard setup copilot --repos owner/repo`
+
 ### spellguard reset
 
 Tear down a CLI-set-up agent (deregister + local cleanup)

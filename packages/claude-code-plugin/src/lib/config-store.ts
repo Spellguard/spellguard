@@ -23,8 +23,12 @@ import {
 } from 'node:fs';
 import { homedir, platform } from 'node:os';
 import { dirname, join } from 'node:path';
-import type { GithubCredentialScope } from '@spellguard/agent-control';
-import { FRAMEWORK_SLUG } from './framework-slug';
+import {
+  type GithubCredentialScope,
+  REPORT_KEY_FILES,
+  deleteReportKey,
+} from '@spellguard/agent-control';
+import { currentHookHost } from './hook-host';
 
 /**
  * Phase C: one GitHub credential, keyed by lowercase GitHub org login.
@@ -155,8 +159,14 @@ export function legacyConfigDir(): string {
   return spellguardRootDir();
 }
 
+/**
+ * The config directory of the framework this plugin acts for: Claude Code's
+ * (`FRAMEWORK_SLUG`), or the host's when a host manifest named one
+ * (`hook-host.ts`), so a Grok Build, Oh My Pi or Copilot agent never reads or
+ * writes the Claude Code agent's credentials.
+ */
 export function defaultConfigDir(): string {
-  return join(spellguardRootDir(), FRAMEWORK_SLUG);
+  return join(spellguardRootDir(), currentHookHost().pathSlug);
 }
 
 export function defaultConfigPath(): string {
@@ -783,11 +793,15 @@ export function clearConfig(
     // must still unlink one an older plugin version left behind.
     join(configDir, 'gh-token'),
     join(configDir, 'gh'),
+    // #2279: the report key belongs to the agent this reset removes. The next
+    // setup's agent makes and registers its own.
+    ...REPORT_KEY_FILES.map((file) => join(configDir, file)),
   ]) {
     if (existsSync(resetArtifact)) {
       rmSync(resetArtifact, { force: true, recursive: true });
     }
   }
+  deleteReportKey(configDir);
 }
 
 function syncPath(path: string): void {

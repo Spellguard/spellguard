@@ -9,6 +9,258 @@ in any minor version bump — see the release notes for details.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-23
+
+Tool and model calls are now checked through MCP Guard's unified pipeline and
+archived encrypted on the Traffic timeline, organizations can seal archived
+audit records to their own AWS KMS or X25519 keys, Grok Build, Oh My Pi and
+GitHub Copilot CLI join Claude Code and Codex as local coding-agent frameworks,
+and merge-check provenance rules cover signed commit reports, push secret scans
+and independent review. `@spellguard/client` 0.2.0, `@spellguard/ctls` 0.2.0,
+`@spellguard/mcp-guard` 0.3.0, `@spellguard/amp` 0.1.2, Claude Code plugin
+0.6.48, Codex plugin 0.5.45, and Spellguard CLI 0.4.85 through 0.4.99 shipped
+since 0.4.5.
+
+### Added
+
+- **Sealed audit archive (`@spellguard/sealed-archive`,
+  `@spellguard/audit-verify`, Spellguard CLI 0.4.85, #2079).** Organizations
+  can seal archived agent messages and audit records to keys only they hold:
+  AWS KMS RSA-4096 keys in their own AWS account or X25519 key files. Sealed
+  records open in the dashboard's isolated `/vault/` frame or from the CLI
+  (`audit seal`, `audit logs open`, `audit replay --key/--kms`,
+  `audit disclose`), and `@spellguard/audit-verify` accepts
+  `--unwrap-command` to verify sealed exports.
+
+- **Merge check policy gate, signed push/commit provenance, and change
+  evidence export (#2289, #2291, #2340, #2350, #2351, #2379, #2380, #2382).**
+  Commit reports, push records and blocked pushes are written into the
+  signed, locked audit log. Repositories can enforce Spellguard merge-check
+  rules for unregistered agents and per-agent allowed changes, export change
+  evidence by pull request or commit, and use scoped CI tokens with
+  `@spellguard/ci-provenance` to report commits and secret scans from CI.
+
+- **A tool call or a model call can be opened again.** The Verifier now
+  archives what a tool call sent and returned, and a model call's prompt and
+  completion, encrypted, the way it archives messages between agents. On an
+  agent's Traffic timeline, a Chat & Tools row opens to its message panel,
+  where Show Content decrypts that one call. An organization with a sealed
+  archive has its calls sealed to its own keys only. Calls checked before
+  this release kept only a hash, so there is nothing to open for them.
+  Content over 4 MB isn't archived, and neither are a sandbox's other web
+  requests; their rows say so. This stores more of what your agents handle:
+  a chat's history is in every prompt it sends. Retention and organization
+  deletion remove it with the audit row. Needs the `platform_traffic`
+  migration in this release.
+
+- **`@spellguard/mcp-guard` 0.3.0: MCP Guard as a library.** The new
+  `@spellguard/mcp-guard/core` entry exports `McpGuard`, which serves MCP
+  over any transport you give it, and `TransportUpstream`, which reaches the
+  guarded server over any MCP client transport. It imports nothing
+  Node-only, so the guard runs where the `mcp-guard` command can't, inside a
+  Cloudflare Worker for one. A host can name the conversation a call belongs
+  to in the `tools/call` request's `_meta`, under
+  `ai.spellguard/correlationId`. The guard passes it to the Verifier, so the
+  call's checks join that conversation's session and audit rows.
+
+- **The client SDK's tool wrappers are MCP Guard (`@spellguard/client`
+  0.2.0).** MCP Guard checks the tools an agent defines in its own code the
+  way it checks a tool server's. On the managed path, `spellguardTool` and
+  the LangChain, OpenAI and CrewAI wrappers ask MCP Guard's route,
+  `/v1/mcp/evaluate`, with the client MCP Guard uses, and read an answer only
+  once the Verifier Spellguard attested signed it for that request. Each call
+  is in the tamper-evident audit log as before, and now also on the agent's
+  Traffic timeline, under SDK Tools, with the tool name and the start of its
+  arguments. The Verifier's answer to a tool call on that route carries
+  `effect`, `message` and `retryAfter`, so a redaction stays a redaction. A
+  directly configured agent without a management token keeps asking
+  `/v1/tools/check`, whose answers the Verifier now signs too. Needs a
+  Verifier from this release: an older one answers the route without
+  `effect`, and the SDK blocks the call.
+
+- **`@spellguard/ctls` 0.2.0: `@spellguard/ctls/verdict`.** The client that
+  asks the Verifier for a signed verdict, shared by MCP Guard and the client
+  SDK: a fresh nonce per request, the management token, one renewal on a
+  401, and a signature check against the attested Verifier keys. It uses no
+  Node crypto, so it runs in Workers. The Python SDK has the same client as
+  `spellguard_ctls.verdict`.
+
+- **Grok Build, Oh My Pi and GitHub Copilot as Spellguard frameworks (#2446,
+  #2543, #2550, #2564).** Each is set up on a developer's own machine with
+  `spellguard setup grok-build`, `spellguard setup oh-my-pi` or
+  `spellguard setup copilot` (`cursor` is accepted for Grok Build), and gets
+  its own agent, its own config directory (`~/.config/spellguard/<slug>/`),
+  the push gate and commit records, as Claude Code does.
+  `@spellguard/claude-code-plugin` acts for all three: Grok Build 2.x
+  installs directly via `grok plugin install <source> --trust` and resolves
+  its plugin from `~/.grok/installed-plugins/registry.json`, Copilot CLI
+  loads `.github/plugin/plugin.json` with hooks `spellguard setup copilot`
+  registers (handling local-marketplace lookup and idempotent retries in
+  Copilot CLI 1.0.129), and Oh My Pi loads `omp/spellguard-extension.js`
+  (recording native `write`/`edit` tool edits alongside git commits). None of
+  them has an env file, so the PreToolUse hook puts the Spellguard git wiring
+  in front of each git or gh command instead. They are not offered for
+  managed provisioning. They send no signed agent report yet: only Claude
+  Code and Codex sign one. `@spellguard/ci-provenance` adds a workflow
+  template that records the commits of GitHub Copilot's cloud agent on its
+  pull requests, so the merge check covers them. Claude Code plugin 0.6.48,
+  Codex plugin 0.5.45.
+
+- **Host-aware GitLab.com support in plugins, core and audit verification
+  (#2282, #2408, #2419).** `@spellguard/coding-agent-core`,
+  `@spellguard/claude-code-plugin`, `@spellguard/codex-plugin` and
+  `@spellguard/audit-verify` now support host-aware grant manifests and
+  nested subgroup paths for GitLab.com alongside GitHub, keeping the
+  foreign-host zero-output credential guard intact. On the hosted console,
+  GitLab.com connections are gated behind `GITLAB_INTEGRATION_ENABLED`.
+
+- **`@spellguard/claude-code-plugin`, `@spellguard/codex-plugin`: signed agent
+  reports on commit observations (#2279).** Each plugin generates an Ed25519
+  report key on the agent's machine (`~/.config/spellguard/<slug>/report-key.json`,
+  mode `0600`), registers only the public key with a proof of possession, and
+  signs each commit report with framework version, plugin version, model,
+  permission mode, and a canonical RFC 8785 configuration digest (paths
+  normalized and secrets redacted; no configuration content leaves the machine).
+  On HTTP 422 `report_signature_invalid`, the plugin resends the commit report
+  once unsigned. Reset deletes the report key files in TypeScript and Go.
+  Management records signed agent reports in commit statement format 3, writes
+  `agent-report-key` statements keyed by fingerprint, exposes the
+  `agent-commits-require-signed-report` merge check rule, and surfaces report
+  details in the dashboard. Claude Code plugin 0.6.44, Codex plugin 0.5.41.
+
+- **`@spellguard/claude-code-plugin`, `@spellguard/codex-plugin`: each commit
+  report states the request and task behind the commit (#2275).** From inside
+  an agent session, the PostToolUse hook sends `request: { context: 'session',
+  task_id? }` read from `SPELLGUARD_TASK_ID` in the session environment. The
+  commit watcher sends `{ context: 'watcher' }`. Management checks a named task
+  against `a2a_tasks`, records the requester in commit statement format 2, and
+  exposes the `independent-review` merge check rule requiring head approval
+  from a member who requested none of the commits a registered agent reported.
+  Claude Code plugin 0.6.43, Codex plugin 0.5.40.
+
+- **`@spellguard/claude-code-plugin`, `@spellguard/codex-plugin`: a secret
+  scan before each push (#2277).** When an organization turns on the merge
+  check rule `commits-require-secret-scan` for a repository, the plugin scans
+  the added lines of each commit a push sends for known credential shapes. A
+  match stops the push and names the rule, the path and the commit, never the
+  matched text. The plugin reports each commit's result to Spellguard, and the
+  rule fails a pull request with a reported match. While the rule is on, a
+  command that makes or changes commits and pushes in one go is stopped too,
+  because its commits can't be scanned before it runs. With the rule off, the
+  plugin runs no scan and sends no report. The PreToolUse hook's timeout goes
+  from 5 to 15 seconds. Claude Code plugin 0.6.40, Codex plugin 0.5.37.
+
+### Changed
+
+- **MCP Guard tool calls are in the tamper-evident audit log.** The Verifier
+  checks a tool call and its result from MCP Guard (and from the OpenClaw
+  plugin's tool guard) the way it checks one from the client SDK's
+  `spellguardTool`: each check is an audit row, joins the conversation's
+  session, and can quarantine the agent. Before, the Verifier reported these
+  checks as traffic only. **Behavior change:** a tool-leg policy now reads
+  the same payload for both, `{"toolName", "phase", "params"}` for a call and
+  `{"toolName", "phase", "result"}` for a result, instead of the call's bare
+  arguments or result text.
+
+- **`failOpen` lets a tool call through only when the Verifier can't be
+  reached (`@spellguard/client` 0.2.0, Python client).** That is no channel,
+  a network error or timeout, or a 5xx with no decision. A refusal (4xx), an
+  unreadable answer and, on MCP Guard's route, an answer no attested Verifier
+  signed now block with `failOpen` set, as they do in MCP Guard. A 5xx with
+  no decision is reported as `verifier_unreachable`, not `verifier_refused`,
+  and an unsigned answer as the new `verifier_unverified`.
+
+- **`@spellguard/amp` 0.1.2: an agent conduct rule can match MCP Guard's tool
+  calls.** The `mcp` channel is now observed: a rule with
+  `match: { channel: "mcp" }` is accepted and applies to calls through MCP
+  Guard. The SDK's tool calls stay on `sdk-tool`.
+
+- **`@spellguard/claude-code-plugin`, `@spellguard/codex-plugin`: each commit
+  report says how the commit reached the machine (#2283).** The plugin reads
+  it from git's HEAD reflog: `made` for a commit or a merge made there,
+  `replayed` for a cherry-pick, a rebase pick or an amend of another author's
+  commit, `pulled` for a commit that arrived by pull, checkout or reset, and
+  `unknown` otherwise. A commit made there must have the machine's git
+  identity as its committer. Spellguard's unregistered-agent rule counts a
+  report only when the machine made the commit, so pulling someone else's
+  commit no longer clears it. The report also names the plugin. Claude Code
+  plugin 0.6.36, Codex plugin 0.5.33.
+
+- **The hosted console enforces plans.** On `console.spellguard.ai`, a
+  feature above the organization's plan shows a lock with Upgrade to
+  Business, and the API refuses it with `403 PLAN_REQUIRED`. Upgrade to
+  Business opens a Stripe card checkout. A self-hosted deployment keeps
+  `PLAN_ENFORCEMENT` off unless it turns it on.
+
+### Security
+
+- **`@spellguard/verifier` and `@spellguard/policy-catalog`: built-in and
+  catalog detection patterns run in linear time (#2422).** Sixty-seven
+  detection regexes across the built-in engines and system/recommended catalog
+  policies were rewritten so crafted payloads can no longer trigger quadratic
+  or cubic backtracking while preserving identical detection behavior.
+
+- **Spellguard CLI 0.4.86 moves `klauspost/compress` to 1.20.2**
+  (GHSA-fpmh-frq8-7rj8: a crafted zstd frame panics the decoder instead of
+  returning an error). The CLI reaches that decoder only through Tailscale's
+  control client in `spellguard connect`. Run `spellguard update` to get the fix.
+
+### Fixed
+
+- **The Traffic tab's Summary column shows its text again.** On an agent's
+  Timeline, each row's Summary names the tool with the start of its arguments,
+  or who a message went to. Since the console's 3.0 redesign both lines were
+  laid out 0 wide, so at desktop width the column looked empty for every row.
+
+- **A blocked or redacted call leaves no readable preview.** The Traffic tab's
+  Summary shows the first 200 characters of a checked call, which Spellguard
+  keeps in clear. A call a policy blocked for a card number kept the card
+  number there. The Verifier now sends no preview for a call or message a
+  policy blocked or redacted. The row still shows the tool, the verdict and
+  the detections. A tool call's full content is in the encrypted archive.
+  Previews recorded before this release are not changed.
+
+- **A guard keeps one connection per server.** MCP Guard, OpenClaw and Hermes
+  connect each time they start, and each connect added the agent another
+  connection to the same server, with its traffic split across them. Now a
+  connect reuses the agent's connection with the same platform, upstream and
+  workspace.
+
+- **`@spellguard/mcp-guard` 0.3.0 checks Verifier signatures in a Cloudflare
+  Worker.** The guard imported the Verifier's Ed25519 key as a JWK. The
+  Workers runtime accepts that key, then fails every check made with it, so
+  a guard in a Worker refused every Verifier answer as unsigned. It now
+  checks signatures with `@spellguard/ctls/verdict`, which uses no Node
+  crypto and checks the same in Node and Workers.
+
+- **MCP Guard honours the Verifier's block with `failOpen` set.** When the
+  Verifier can't load an agent's policies it answers `503` with a block. The
+  guard treated every 5xx as an outage, so with fail-open set it let the call
+  through unchecked. It now blocks, as the SDK already did.
+
+- **The agent page names a tool server behind MCP Guard "Tool Server".** A
+  guard in front of a server it has no parser for reports the platform
+  `generic`, which the Traffic tab showed as "Generic". The What It Can Reach
+  card also counted tool servers, and now the agent's own tools, as channels
+  the agent can post in. It counts chat platforms only.
+
+- **An agent conduct rule for SDK tools no longer matches MCP Guard's
+  calls.** The Verifier labelled every tool call it checked `sdk-tool`, so
+  once MCP Guard's calls were checked the same way, a rule for SDK tools
+  applied to them too. They are labelled `mcp` now.
+
+- `spellguard provision` 0.4.89 rejects an empty GitHub grants file before any
+  network call for a managed Claude Code, Codex or Hermes agent. The API also
+  rejects these create requests with 422 `github_grant_set_empty`. Retry and
+  re-provision return 409 with the same code when a stored set has no active
+  grants, before starting a new machine (#2027).
+
+- **Spellguard CLI 0.4.89–0.4.99 fixes (#2210, #2425, #2543, #2550, #2564).**
+  Rebuilding an agent keeps reassign and SSH-revoke decisions; interactive
+  port-forward sessions no longer write stderr mid-session in raw mode or
+  forward ephemeral ports; and setup/reset/tracking fixes for Copilot CLI
+  1.0.129, Oh My Pi, and Grok Build 2.x are included in 0.4.99.
+
 ## [0.4.5] - 2026-12-09
 
 Agents now address another organization's agent as `org/agent`; a bare name

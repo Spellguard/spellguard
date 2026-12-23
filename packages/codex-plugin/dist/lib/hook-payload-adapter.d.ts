@@ -1,3 +1,4 @@
+import { type CommandGithubPush } from '@spellguard/coding-agent-core/lib/github-command-target';
 import { type SpellguardConfig, readConfig } from './config-store';
 import { type GithubCredentialState } from './github-grant-generation';
 export interface ClaudeCodeHookPayload {
@@ -31,6 +32,12 @@ export interface AdaptedHookInput {
      * refresh that replaces it only happens if git is allowed to run.
      */
     localCredentialAvailable: boolean;
+    /**
+     * True when the local plugin config has `revoked: true` (#2280), so the
+     * blocked-push report can distinguish `revoked_on_machine` from
+     * `credential_unavailable`.
+     */
+    localConfigRevoked: boolean;
     /** The authoritative credential answer for this command's GitHub targets. */
     githubCredentialState: GithubCredentialState;
     /**
@@ -45,6 +52,14 @@ export interface AdaptedHookInput {
      * block (#2073, #2185); absent when it can.
      */
     unreadableShellCommand?: string;
+    /**
+     * Each `git push` the command runs, for the push secret scan (#2277) and
+     * blocked push reports (#2280). Set whenever attribution resolved pushes,
+     * each tagged with its own credential state.
+     */
+    githubPushes?: Array<CommandGithubPush & {
+        credentialState?: GithubCredentialState;
+    }>;
     agentSecret: string;
     clientSessionId: string;
     /** Full `${spellguardBaseUrl}/v1/observations` URL. */

@@ -40,6 +40,96 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/agents/self/report-keys': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Register the agent's report signing key (agent secret) */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: {
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            plugin: 'claude_code' | 'codex';
+            public_key: string;
+            proof: string;
+          };
+        };
+      };
+      responses: {
+        /** @description The key is registered: active, or pending an owner or admin approval */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['AgentReportKeyRegisterResponse'];
+          };
+        };
+        /** @description Invalid payload (validation_error), a public key that is not Ed25519 (invalid_public_key), or a proof that does not verify (invalid_proof) */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ErrorEnvelope'];
+          };
+        };
+        /** @description Missing or invalid agent credentials */
+        401: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ErrorEnvelope'];
+          };
+        };
+        /** @description Invalid agent secret */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ErrorEnvelope'];
+          };
+        };
+        /** @description The key was retired (report_key_retired); make a new key and register it */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ErrorEnvelope'];
+          };
+        };
+        /** @description Rate limited (rate_limited), or too many pending keys awaiting approval (too_many_pending_keys) */
+        429: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ErrorEnvelope'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/agents/{id}/plugin-sync': {
     parameters: {
       query?: never;
@@ -463,15 +553,28 @@ export interface paths {
             /** @enum {string} */
             kind: 'commit_observation';
             commit_sha: string;
-            repo_full_name: string;
+            repo_full_name?: string;
+            /** @description The repository, with its forge and host. `name` is `owner/repo` on GitHub and the full namespace path (`group/subgroup/project`) on GitLab. */
+            repository?: {
+              /** @enum {string} */
+              forge: 'github' | 'gitlab';
+              host: string;
+              name: string;
+            };
             branch: string;
             parent_sha: string | null;
             parent_shas?: string[];
-            /** Format: date-time */
+            /**
+             * Format: date-time
+             * @description ISO 8601 with `Z` or an offset within ±14:00, between 0001-01-01 and 9999-12-31 in UTC.
+             */
             authored_at: string;
             author_name?: string | null;
             author_email?: string | null;
-            /** Format: date-time */
+            /**
+             * Format: date-time
+             * @description ISO 8601 with `Z` or an offset within ±14:00, between 0001-01-01 and 9999-12-31 in UTC.
+             */
             committed_at?: string | null;
             committer_name?: string | null;
             committer_email?: string | null;
@@ -489,6 +592,24 @@ export interface paths {
                 percentage: number;
               }[];
             };
+            /** @enum {string} */
+            arrival?: 'made' | 'replayed' | 'pulled' | 'unknown';
+            /** @enum {string} */
+            plugin?:
+              | 'claude_code'
+              | 'codex'
+              | 'grok_build'
+              | 'oh_my_pi'
+              | 'copilot';
+            agent_report?: {
+              text: string;
+              signature?: string;
+            };
+            request?: {
+              /** @enum {string} */
+              context: 'session' | 'watcher';
+              task_id?: string;
+            };
           };
         };
       };
@@ -502,7 +623,7 @@ export interface paths {
             'application/json': components['schemas']['CommitObservationResponse'];
           };
         };
-        /** @description Invalid payload (validation_error) */
+        /** @description Invalid payload (validation_error), or an agent_report that is not a format 1 agent report (agent_report_invalid) */
         400: {
           headers: {
             [name: string]: unknown;
@@ -529,8 +650,333 @@ export interface paths {
             'application/json': components['schemas']['ErrorEnvelope'];
           };
         };
+        /** @description The agent report's signature does not verify under the agent's registered key (report_signature_invalid), or its text states other commit facts than the report (agent_report_mismatch); send the report again without the refused part */
+        422: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ErrorEnvelope'];
+          };
+        };
         /** @description Rate limited (rate_limited) */
         429: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ErrorEnvelope'];
+          };
+        };
+        /** @description The audit statement was not written (statement_not_recorded); send the same report again */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ErrorEnvelope'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/observations/commit-secret-scan': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Ingest a plugin or CI commit secret scan report */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: {
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            kind: 'commit_secret_scan';
+            /** @enum {string} */
+            host?: 'github.com' | 'gitlab.com';
+            repo_full_name: string;
+            pattern_set: {
+              id: string;
+              version: number;
+              digest: string;
+            };
+            push_blocked: boolean;
+            commits: {
+              commit_sha: string;
+              /** @enum {string} */
+              outcome: 'clean' | 'findings' | 'not_scanned';
+              /** @enum {string} */
+              reason?:
+                | 'size_limit'
+                | 'time_limit'
+                | 'shallow_boundary'
+                | 'git_error';
+              findings?: {
+                rule_id: string;
+                path: string;
+              }[];
+              findings_truncated?: number;
+              counts: {
+                files: number;
+                added_lines: number;
+                added_bytes: number;
+                binary_files_skipped: number;
+              };
+              /** Format: date-time */
+              scanned_at: string;
+            }[];
+          };
+        };
+      };
+      responses: {
+        /** @description Every commit in the report is stored */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': {
+              ok: boolean;
+              accepted: number;
+            };
+          };
+        };
+        /** @description Invalid report (validation_error), including a known pattern set version with another digest */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ErrorEnvelope'];
+          };
+        };
+        /** @description Missing or invalid agent or CI credentials */
+        401: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ErrorEnvelope'];
+          };
+        };
+        /** @description Invalid agent secret (FORBIDDEN), CI token lacks secret-scan:report scope, or repository is out of CI token scope */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ErrorEnvelope'];
+          };
+        };
+        /** @description Rate limited (rate_limited) */
+        429: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ErrorEnvelope'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/observations/commit-secret-scan/switch': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Whether the plugin scans pushes to a repository for secrets */
+    get: {
+      parameters: {
+        query: {
+          repo: string;
+          host?: string;
+        };
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description On when the organization turned the rule on for this repository; off otherwise, and for a name that cannot be read */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': {
+              scan: boolean;
+            };
+          };
+        };
+        /** @description Missing or invalid agent credentials */
+        401: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ErrorEnvelope'];
+          };
+        };
+        /** @description Invalid agent secret (FORBIDDEN) */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ErrorEnvelope'];
+          };
+        };
+        /** @description Rate limited (rate_limited) */
+        429: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ErrorEnvelope'];
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/observations/push-blocked': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Ingest a plugin report of a push its hook stopped */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: {
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            kind: 'push_blocked';
+            repo_full_name: string;
+            /** @enum {string} */
+            reason:
+              | 'credential_absent'
+              | 'credential_unavailable'
+              | 'revoked_on_machine'
+              | 'agent_not_recognized'
+              | 'credential_revoked'
+              | 'secret_scan_match';
+            /** Format: date-time */
+            blocked_at: string;
+            /** @enum {string} */
+            plugin:
+              | 'claude_code'
+              | 'codex'
+              | 'grok_build'
+              | 'oh_my_pi'
+              | 'copilot';
+            salt: string;
+            branch_digest: string | null;
+            push: {
+              head_sha: string;
+              commit_shas: string[];
+              commits_outgoing: number | null;
+            };
+          };
+        };
+      };
+      responses: {
+        /** @description Every commit in the report is stated, by this report or an earlier one */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': {
+              ok: boolean;
+            };
+          };
+        };
+        /** @description Invalid report (validation_error), including a stop more than 5 minutes ahead or 7 days old */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ErrorEnvelope'];
+          };
+        };
+        /** @description Missing agent credentials */
+        401: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ErrorEnvelope'];
+          };
+        };
+        /** @description Invalid agent secret (FORBIDDEN) */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ErrorEnvelope'];
+          };
+        };
+        /** @description Unknown agent (NOT_FOUND) */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ErrorEnvelope'];
+          };
+        };
+        /** @description Rate limited (rate_limited) */
+        429: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ErrorEnvelope'];
+          };
+        };
+        /** @description No statement was written (statement_not_recorded); send the same report again */
+        500: {
           headers: {
             [name: string]: unknown;
           };
@@ -693,16 +1139,6 @@ export interface components {
           mode: 'selected';
           repos: string[];
         };
-    ErrorEnvelope: {
-      error: {
-        code: string;
-        message: string;
-        requestId: string;
-        detail?: {
-          [key: string]: unknown;
-        };
-      };
-    };
     ManagedAgent: {
       id: string;
       agentId: string;
@@ -728,6 +1164,22 @@ export interface components {
       package?: string;
       host?: string;
       guarded: boolean;
+    };
+    ErrorEnvelope: {
+      error: {
+        code: string;
+        message: string;
+        requestId: string;
+        detail?: {
+          [key: string]: unknown;
+        };
+      };
+    };
+    AgentReportKeyRegisterResponse: {
+      agent_id: string;
+      fingerprint: string;
+      /** @enum {string} */
+      state: 'active' | 'pending';
     };
     AgentSelfDeregisterResponse: {
       /** @enum {boolean} */

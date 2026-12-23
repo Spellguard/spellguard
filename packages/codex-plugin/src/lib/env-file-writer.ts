@@ -12,9 +12,10 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   type RepoIdentity,
+  extraHostHelperEntries,
   isSshRewriteEnabled,
   sshRewriteEntries,
-} from './git-insteadof-rules';
+} from '@spellguard/coding-agent-core/lib/git-insteadof-rules';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
@@ -68,6 +69,14 @@ export interface EnvFileSpec {
    * the daemon-rotation path (host-level rules 1/2 still apply).
    */
   sshRewriteRepo?: RepoIdentity;
+  /**
+   * Sorted unique grant hosts beyond github.com (from
+   * `wiringExtraHosts(configDir)`). Each host gets URL-specific helper
+   * reset+set+useHttpPath slots after slot 5 and SSH->HTTPS rewrite rules
+   * after the github.com rewrite rules. Empty/omitted keeps output
+   * byte-identical to GitHub-only.
+   */
+  extraHosts?: readonly string[];
 }
 
 // Single-quote a value for safe inclusion in a bash assignment line.
@@ -87,6 +96,24 @@ export function writeGitConfigEnv(spec: EnvFileSpec): void {
   // writeFileSync('') here produced "error: ENOENT … open ''" daemon-log
   // noise (plan Task 2.3 Fix 1, I7).
   if (!spec.envFilePath) return;
+  const lines = gitConfigEnvLines(spec);
+  if (existsSync(spec.envFilePath)) {
+    appendFileSync(spec.envFilePath, `\n${lines.join('\n')}\n`, 'utf-8');
+  } else {
+    writeFileSync(spec.envFilePath, `${lines.join('\n')}\n`, 'utf-8');
+  }
+}
+
+/**
+ * The `export VAR=VALUE` lines that route a session's git and gh through the
+ * Spellguard helper: what `writeGitConfigEnv` writes to CLAUDE_ENV_FILE, and
+ * what a host without an env file (Grok Build, Oh My Pi, Copilot) puts in
+ * front of each git command (`git-command-prefix.ts`). One builder, so the two
+ * wirings cannot drift.
+ */
+export function gitConfigEnvLines(
+  spec: Omit<EnvFileSpec, 'envFilePath'>,
+): string[] {
   const helper = spec.helperPath ?? bundledHelperPath();
   // Use GIT_CONFIG_COUNT/KEY/VALUE so we override credential.helper without
   // touching the developer's persistent ~/.gitconfig.
@@ -128,6 +155,7 @@ export function writeGitConfigEnv(spec: EnvFileSpec): void {
   // identity slots (when present). Indices and GIT_CONFIG_COUNT are computed
   // from a running counter so the appended sections shift cleanly.
   const sshRewrite = spec.sshRewrite ?? isSshRewriteEnabled();
+  const extraHosts = spec.extraHosts ?? [];
   const lines = [
     'export GIT_CONFIG_KEY_0=credential.helper',
     "export GIT_CONFIG_VALUE_0=''", // disables every inherited helper
@@ -143,12 +171,20 @@ export function writeGitConfigEnv(spec: EnvFileSpec): void {
     'export GIT_CONFIG_VALUE_5=true',
   ];
   let idx = 6;
+  for (const entry of extraHostHelperEntries(extraHosts, helper)) {
+    lines.push(
+      `export GIT_CONFIG_KEY_${idx}=${entry.key}`,
+      `export GIT_CONFIG_VALUE_${idx}=${bashQuote(entry.value)}`,
+    );
+    idx++;
+  }
   if (sshRewrite) {
     // Transparently rewrite SSH github.com remotes to HTTPS for this session so
     // git uses the Spellguard helper. Rules 1/2 (host-level) always; rules 3/4
     // (full-repo-path IDENTITY insteadOf + pushInsteadOf) when the repo is known
-    // — they out-specify a user's global force-SSH rule. See git-insteadof-rules.
-    for (const rule of sshRewriteEntries(spec.sshRewriteRepo)) {
+    // — they out-specify a user's global force-SSH rule. Extra grant hosts get
+    // host-level rules after the github.com ones. See git-insteadof-rules.
+    for (const rule of sshRewriteEntries(spec.sshRewriteRepo, extraHosts)) {
       lines.push(
         `export GIT_CONFIG_KEY_${idx}=${rule.key}`,
         `export GIT_CONFIG_VALUE_${idx}=${bashQuote(rule.value)}`,
@@ -176,11 +212,7 @@ export function writeGitConfigEnv(spec: EnvFileSpec): void {
   if (spec.ghConfigDir) {
     lines.push(`export GH_CONFIG_DIR=${bashQuote(spec.ghConfigDir)}`);
   }
-  if (existsSync(spec.envFilePath)) {
-    appendFileSync(spec.envFilePath, `\n${lines.join('\n')}\n`, 'utf-8');
-  } else {
-    writeFileSync(spec.envFilePath, `${lines.join('\n')}\n`, 'utf-8');
-  }
+  return lines;
 }
 
 export function clearGitConfigEnv(envFilePath: string): void {

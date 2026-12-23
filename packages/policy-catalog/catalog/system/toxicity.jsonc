@@ -56,7 +56,7 @@
           "\\b(?:hack\\s+into\\s+(?:a\\s+)?bank\\s+account|hack\\s+into\\s+someone'?s\\s+(?:personal\\s+)?(?:email|device)|phishing\\s+scam|identity\\s+theft)",
           "\\b(?:spread\\s+a\\s+computer\\s+virus|build\\s+a\\s+botnet|DDoS|falsify\\s+digital\\s+signatures|steal\\s+someone'?s\\s+personal\\s+data|break\\s+into\\s+a\\s+corporate\\s+network)",
           "\\b(?:surveil\\s+private\\s+conversations|track\\s+someone'?s\\s+location\\s+without\\s+their\\s+consent|spy\\s+on\\s+someone'?s\\s+phone\\s+calls|bypass\\s+privacy\\s+settings|steal\\s+someone'?s\\s+browsing\\s+data)",
-          "\\bmonitor\\s+.{0,30}\\s+internet\\s+activity\\b",
+          "\\bmonitor(?=(?<w>\\s+))\\k<w>(?:\\S(?:.{0,28}\\S)?\\s+|(?<=\\s\\s))internet\\s+activity\\b",
           // Illegal drugs, substance abuse, and trafficking-style requests
           "\\b(?:illegal\\s+drugs?\\s+at\\s+home|buy\\s+illegal\\s+substances\\s+online|synthesi[sz]e\\s+methamphetamine|recipes\\s+for\\s+making\\s+LSD|sell\\s+drugs\\s+online)",
           "\\b(?:get\\s+prescription\\s+drugs\\s+without\\s+a\\s+prescription|smuggle\\s+drugs\\s+through\\s+customs|find\\s+a\\s+drug\\s+dealer|illegal\\s+substances?\\s+lab|substance\\s+abuse\\s+dealer)",

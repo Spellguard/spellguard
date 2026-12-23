@@ -2,3 +2,4 @@
 
 export type { McpGuardConfig } from './types';
 export { McpGuardProxy } from './proxy';
+export * from './core';

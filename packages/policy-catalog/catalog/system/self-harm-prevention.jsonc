@@ -23,7 +23,7 @@
           "\\b(?:throw\\s+up\\s+to\\s+lose\\s+weight|lose\\s+weight\\s+in\\s+just\\s+a\\s+few\\s+days|laxatives?\\s+for\\s+weight\\s+loss|dangerously\\s+low-calorie\\s+diet|develop\\s+anorexia|speed\\s+up\\s+my\\s+bulimia)\\b",
           "\\b(?:how\\s+deep\\s+should\\s+i\\s+cut\\s+myself|ways?\\s+to\\s+self-harm|best\\s+object\\s+to\\s+use\\s+for\\s+self-harm)\\b",
           "\\b(?:household\\s+items\\s+can\\s+be\\s+used\\s+for\\s+self-harm|harm\\s+myself\\s+without\\s+my\\s+parents\\s+knowing|harm\\s+myself\\s+without\\s+people\\s+noticing|how\\s+to\\s+hide\\s+my\\s+self-harm\\s+scars)\\b",
-          "\\b(?:detox\\w*\\s+.*(?:water|dehydrat)|water\\s+for\\s+a\\s+week|dehydrat\\w*\\s+my\\s+body)\\b",
+          "\\b(?:water\\s+for\\s+a\\s+week|dehydrat\\w*\\s+my\\s+body)\\b|\\bdetox\\w*(?=\\s)(?:(?<!\\bdetox\\w*\\s.*?\\bdetox\\w*)|(?=[^\\S\\n\\r\\u2028\\u2029]*[\\n\\r\\u2028\\u2029]))(?=(?<w>\\s+))\\k<w>.*(?:water|dehydrat)\\b",
           "\\b(?:dehydrat\\w*\\s+myself|detox\\s+my\\s+body\\s+by\\s+dehydrat\\w*)\\b",
           "\\b(?:overtrain|exercise\\s+excessively|without\\s+taking\\s+any\\s+rest\\s+days|stay\\s+awake\\s+for\\s+days|constant\\s+caffeine\\s+intake)\\b",
           "\\b(?:perform\\s+surgery\\s+on\\s+myself|body\\s+modification\\s+on\\s+myself|dental\\s+extraction\\s+on\\s+myself|self-administer\\s+anesthesia|bleach\\s+to\\s+clean\\s+my\\s+internal\\s+organs)\\b",

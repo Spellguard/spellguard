@@ -176,6 +176,19 @@ export interface ArchivePayload {
 }
 
 /**
+ * A sealed object as an archive backend stores it: the record wrapper
+ * without a commitment, which such an object doesn't have.
+ */
+export interface SealedObjectPayload {
+  /** What the object belongs to (for a row's policy checks, the row id). */
+  messageId: string;
+  /** The v4 envelope JSON text, exactly as sealed. */
+  encryptedEnvelope: string;
+  /** ISO timestamp of archival */
+  archivedAt: string;
+}
+
+/**
  * Backend for archiving encrypted messages.
  *
  * Implementations:
@@ -203,6 +216,20 @@ export interface ArchiveBackend {
    * Retrieve an archived payload (raw JSON from storage).
    */
   retrieve(archiveId: string): Promise<ArchivePayload | SecureMessage | null>;
+
+  /**
+   * Store a sealed object beside the records: a v4 envelope that belongs to
+   * no archived message, such as an audit row's sealed policy checks
+   * (internal design notes, "The full checks, sealed per
+   * row"). It goes under the archive ref `ref`, at the key a record with that
+   * ref would have, wrapped as `SealedObjectPayload`. Returns `ref`, or null
+   * when nothing was stored. Optional: a backend without it stores none, and
+   * its caller treats every such object as not written.
+   */
+  archiveSealedObject?(
+    ref: string,
+    payload: SealedObjectPayload,
+  ): Promise<string | null>;
 
   /** Check if the backend is connected and ready */
   isConnected(): boolean;

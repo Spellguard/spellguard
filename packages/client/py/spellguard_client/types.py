@@ -47,6 +47,11 @@ class SpellguardConfig:
     # `verifierPublicKey`. When set, the attestation document and the
     # registration response must both carry exactly this key.
     expected_verifier_public_key: str | None = None
+    # The id that Verifier signs its verdicts under, from discovery's
+    # `verifierId`. With `expected_verifier_public_key` and `management_token`
+    # it lets the tool wrappers check signed answers on MCP Guard's route
+    # (/v1/mcp/evaluate); without all three they use /v1/tools/check.
+    expected_verifier_id: str | None = None
     # Agent secret for Verifier registration authentication (validated by management server)
     agent_secret: str | None = None
     # Ed25519 private key (hex) for signing evidence -- from management server
@@ -64,14 +69,19 @@ class SpellguardConfig:
     # CrewAI wrapper built on it).
     #
     # Default (None / False) is fail CLOSED: when the check cannot complete --
-    # Verifier unreachable, request timed out, request refused, no channel
-    # established, or the client was never configured -- the check returns
-    # ``ToolCheckResult(effect="block")`` and the wrapped tool does not run.
+    # Verifier unreachable, request timed out, request refused, an unreadable
+    # or unsigned answer, no channel established, or the client was never
+    # configured -- the check returns ``ToolCheckResult(effect="block")`` and
+    # the wrapped tool does not run.
     #
     # Setting this to True means the tool call RUNS UNCHECKED whenever the
-    # policy check cannot complete. Every policy bound to that tool is silently
-    # skipped for the duration of the outage; there is no other signal to the
-    # caller. Availability is being bought with enforcement.
+    # Verifier cannot be reached (unreachable, timed out, a 5xx, no channel, or
+    # the client was never configured). Every policy bound to that tool is
+    # silently skipped for the duration of the outage; there is no other signal
+    # to the caller. Availability is being bought with enforcement. As in MCP
+    # Guard, it never applies to an answer the Verifier did give: a refusal
+    # (4xx), an unreadable answer, or one no attested Verifier signed still
+    # blocks.
     #
     # It does NOT overrule the Verifier. A response carrying an explicit
     # ``effect`` is a decision and is honoured either way -- including the

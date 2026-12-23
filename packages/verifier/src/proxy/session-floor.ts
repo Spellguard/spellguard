@@ -67,7 +67,7 @@ export function parseNumeric(value: unknown): number | null {
   const stripped = value
     .trim()
     .replace(/^(?:[A-Z]{3}\s*|[$€£¥]\s*)/i, '')
-    .replace(/\s*(?:[A-Z]{3})$/i, '')
+    .replace(/(?<!\s)\s*(?:[A-Z]{3})$/i, '')
     .trim();
   if (!/^-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?$/.test(stripped)) return null;
   const n = Number(stripped.replace(/,/g, ''));

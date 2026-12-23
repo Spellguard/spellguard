@@ -1,4 +1,4 @@
-import type { GithubCredentialScope } from '@spellguard/agent-control';
+import { type GithubCredentialScope } from '@spellguard/agent-control';
 /**
  * Phase C: one GitHub credential, keyed by lowercase GitHub org login.
  * The keyed `githubCredentials` map (below) lets a single agent machine hold
@@ -112,6 +112,12 @@ export type PluginConfig = SpellguardConfig;
  * legacy→framework migration (`migrate-legacy-config.ts`).
  */
 export declare function legacyConfigDir(): string;
+/**
+ * The config directory of the framework this plugin acts for: Claude Code's
+ * (`FRAMEWORK_SLUG`), or the host's when a host manifest named one
+ * (`hook-host.ts`), so a Grok Build, Oh My Pi or Copilot agent never reads or
+ * writes the Claude Code agent's credentials.
+ */
 export declare function defaultConfigDir(): string;
 export declare function defaultConfigPath(): string;
 /**

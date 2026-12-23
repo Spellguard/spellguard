@@ -70,8 +70,8 @@ var require_node_gyp_build = __commonJS({
     var abi = process.versions.modules;
     var runtime = isElectron() ? "electron" : isNwjs() ? "node-webkit" : "node";
     var arch = process.env.npm_config_arch || os.arch();
-    var platform2 = process.env.npm_config_platform || os.platform();
-    var libc = process.env.LIBC || (isAlpine(platform2) ? "musl" : "glibc");
+    var platform4 = process.env.npm_config_platform || os.platform();
+    var libc = process.env.LIBC || (isAlpine(platform4) ? "musl" : "glibc");
     var armv = process.env.ARM_VERSION || (arch === "arm64" ? "8" : vars.arm_version) || "";
     var uv = (process.versions.uv || "").split(".")[0];
     module.exports = load2;
@@ -91,12 +91,12 @@ var require_node_gyp_build = __commonJS({
         var debug = getFirst(path.join(dir, "build/Debug"), matchBuild);
         if (debug) return debug;
       }
-      var prebuild = resolve2(dir);
+      var prebuild = resolve6(dir);
       if (prebuild) return prebuild;
-      var nearby = resolve2(path.dirname(process.execPath));
+      var nearby = resolve6(path.dirname(process.execPath));
       if (nearby) return nearby;
       var target = [
-        "platform=" + platform2,
+        "platform=" + platform4,
         "arch=" + arch,
         "runtime=" + runtime,
         "abi=" + abi,
@@ -109,18 +109,18 @@ var require_node_gyp_build = __commonJS({
         // eslint-disable-line
       ].filter(Boolean).join(" ");
       throw new Error("No native build was found for " + target + "\n    loaded from: " + dir + "\n");
-      function resolve2(dir2) {
-        var tuples = readdirSync3(path.join(dir2, "prebuilds")).map(parseTuple);
-        var tuple = tuples.filter(matchTuple(platform2, arch)).sort(compareTuples)[0];
+      function resolve6(dir2) {
+        var tuples = readdirSync5(path.join(dir2, "prebuilds")).map(parseTuple);
+        var tuple = tuples.filter(matchTuple(platform4, arch)).sort(compareTuples)[0];
         if (!tuple) return;
         var prebuilds = path.join(dir2, "prebuilds", tuple.name);
-        var parsed = readdirSync3(prebuilds).map(parseTags);
+        var parsed = readdirSync5(prebuilds).map(parseTags);
         var candidates = parsed.filter(matchTags(runtime, abi));
         var winner = candidates.sort(compareTags(runtime))[0];
         if (winner) return path.join(prebuilds, winner.file);
       }
     };
-    function readdirSync3(dir) {
+    function readdirSync5(dir) {
       try {
         return fs.readdirSync(dir);
       } catch (err) {
@@ -128,7 +128,7 @@ var require_node_gyp_build = __commonJS({
       }
     }
     function getFirst(dir, filter) {
-      var files = readdirSync3(dir).filter(filter);
+      var files = readdirSync5(dir).filter(filter);
       return files[0] && path.join(dir, files[0]);
     }
     function matchBuild(name) {
@@ -137,17 +137,17 @@ var require_node_gyp_build = __commonJS({
     function parseTuple(name) {
       var arr = name.split("-");
       if (arr.length !== 2) return;
-      var platform3 = arr[0];
+      var platform5 = arr[0];
       var architectures = arr[1].split("+");
-      if (!platform3) return;
+      if (!platform5) return;
       if (!architectures.length) return;
       if (!architectures.every(Boolean)) return;
-      return { name, platform: platform3, architectures };
+      return { name, platform: platform5, architectures };
     }
-    function matchTuple(platform3, arch2) {
+    function matchTuple(platform5, arch2) {
       return function(tuple) {
         if (tuple == null) return false;
-        if (tuple.platform !== platform3) return false;
+        if (tuple.platform !== platform5) return false;
         return tuple.architectures.includes(arch2);
       };
     }
@@ -215,8 +215,8 @@ var require_node_gyp_build = __commonJS({
       if (process.env.ELECTRON_RUN_AS_NODE) return true;
       return typeof window !== "undefined" && window.process && window.process.type === "renderer";
     }
-    function isAlpine(platform3) {
-      return platform3 === "linux" && fs.existsSync("/etc/alpine-release");
+    function isAlpine(platform5) {
+      return platform5 === "linux" && fs.existsSync("/etc/alpine-release");
     }
     load2.parseTags = parseTags;
     load2.matchTags = matchTags;
@@ -2550,7 +2550,7 @@ var require_websocket = __commonJS({
     var net = __require("net");
     var querystring = __require("querystring");
     var tls = __require("tls");
-    var { randomBytes, createHash } = __require("crypto");
+    var { randomBytes: randomBytes2, createHash: createHash3 } = __require("crypto");
     var { Duplex, Readable } = __require("stream");
     var { URL: URL2 } = __require("url");
     var PerMessageDeflate2 = require_permessage_deflate();
@@ -3104,7 +3104,7 @@ var require_websocket = __commonJS({
         }
       }
       const defaultPort = isSecure ? 443 : 80;
-      const key = randomBytes(16).toString("base64");
+      const key = randomBytes2(16).toString("base64");
       const request = isSecure ? https.request : http.request;
       const protocolSet = /* @__PURE__ */ new Set();
       let perMessageDeflate;
@@ -3241,7 +3241,7 @@ var require_websocket = __commonJS({
           abortHandshake(websocket, socket, "Invalid Upgrade header");
           return;
         }
-        const digest = createHash("sha1").update(key + GUID).digest("base64");
+        const digest = createHash3("sha1").update(key + GUID).digest("base64");
         if (res.headers["sec-websocket-accept"] !== digest) {
           abortHandshake(websocket, socket, "Invalid Sec-WebSocket-Accept header");
           return;
@@ -3626,7 +3626,7 @@ var require_websocket_server = __commonJS({
     var EventEmitter = __require("events");
     var http = __require("http");
     var { Duplex } = __require("stream");
-    var { createHash } = __require("crypto");
+    var { createHash: createHash3 } = __require("crypto");
     var extension2 = require_extension();
     var PerMessageDeflate2 = require_permessage_deflate();
     var subprotocol2 = require_subprotocol();
@@ -3936,7 +3936,7 @@ var require_websocket_server = __commonJS({
           );
         }
         if (this._state > RUNNING) return abortHandshake(socket, 503);
-        const digest = createHash("sha1").update(key + GUID).digest("base64");
+        const digest = createHash3("sha1").update(key + GUID).digest("base64");
         const headers = [
           "HTTP/1.1 101 Switching Protocols",
           "Upgrade: websocket",
@@ -4022,815 +4022,6 @@ var require_websocket_server = __commonJS({
     }
   }
 });
-
-// src/hooks/post-tool-use-observation.ts
-import { execFileSync as execFileSync4, execSync } from "node:child_process";
-import { homedir as homedir2 } from "node:os";
-import { join as join5 } from "node:path";
-
-// src/lib/bash-command-timing.ts
-import {
-  chmodSync,
-  mkdirSync,
-  readFileSync,
-  readdirSync,
-  rmSync,
-  statSync,
-  writeFileSync
-} from "node:fs";
-import { join } from "node:path";
-var TIMING_SUBDIR = "bash-timing";
-var STALE_MS = 60 * 60 * 1e3;
-function safeKey(key) {
-  return key.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 200) || "nokey";
-}
-function timingDir(rootDir) {
-  return join(rootDir, TIMING_SUBDIR);
-}
-function consumeBashCommandStart(input) {
-  const dir = timingDir(input.rootDir);
-  const file = join(dir, `${safeKey(input.key)}.txt`);
-  let result = null;
-  try {
-    const raw = readFileSync(file, "utf8").trim();
-    const n = Number(raw);
-    if (Number.isFinite(n)) result = n;
-  } catch {
-    result = null;
-  }
-  try {
-    rmSync(file, { force: true });
-  } catch {
-  }
-  pruneStale(dir, input.nowMs);
-  return result;
-}
-function pruneStale(dir, nowMs) {
-  try {
-    for (const entry of readdirSync(dir)) {
-      const p = join(dir, entry);
-      try {
-        if (nowMs - statSync(p).mtimeMs > STALE_MS) rmSync(p, { force: true });
-      } catch {
-      }
-    }
-  } catch {
-  }
-}
-
-// src/lib/bash-edit-capture.ts
-import { execFileSync } from "node:child_process";
-import { lstatSync, readFileSync as readFileSync2, realpathSync, statSync as statSync2 } from "node:fs";
-import { join as join3, posix as posix2, sep } from "node:path";
-
-// src/lib/edit-baseline.ts
-function baselineContent(rowsNewestFirst, options) {
-  const fragments = [];
-  for (const row of rowsNewestFirst) {
-    if (options.exclude?.(row)) continue;
-    if (row.fragment || !row.origin) {
-      fragments.push(row.contentAfter);
-      continue;
-    }
-    return [row.contentAfter, ...fragments].join("\n");
-  }
-  const head = options.headContent();
-  return [...head === null ? [] : [head], ...fragments].join("\n");
-}
-
-// src/lib/edit-contest.ts
-import { posix } from "node:path";
-var STRUCTURED_RECORD_LATENCY_MS = 3e3;
-var OTHER_AGENT_ACTIVE_MS = 10 * 60 * 1e3;
-function fileKey(path) {
-  return posix.normalize(path).replace(/^\.\//, "");
-}
-function landingInterval(row) {
-  const recorded = Date.parse(row.timestamp);
-  const start = row.windowStart ? Date.parse(row.windowStart) : recorded - STRUCTURED_RECORD_LATENCY_MS;
-  const end = row.windowEnd ? Date.parse(row.windowEnd) : recorded;
-  return Number.isNaN(start) || Number.isNaN(end) ? null : { start, end };
-}
-function overlaps(a, b) {
-  if (!a || !b) return true;
-  return a.start <= b.end && b.start <= a.end;
-}
-function isInferred(row) {
-  return row.origin === "inferred";
-}
-function claimInterval(row) {
-  const landing = landingInterval(row);
-  if (!landing || !row.claimStart) return landing;
-  const start = Date.parse(row.claimStart);
-  return Number.isNaN(start) ? null : { start, end: landing.end };
-}
-function inBaseline(other, row) {
-  if (!wasVisibleTo(other, row)) return false;
-  const otherLanding = landingInterval(other);
-  const realStart = landingInterval(row)?.start;
-  return otherLanding !== null && realStart !== void 0 && otherLanding.end < realStart;
-}
-function wasVisibleTo(other, row) {
-  const seen = row.baselineSeenId;
-  return seen != null && other.id != null && other.id <= seen;
-}
-function isContested(row, sameFile) {
-  if (!isInferred(row)) return false;
-  const claim = claimInterval(row);
-  return sameFile.some(
-    (other) => other.agentId !== row.agentId && overlaps(claim, landingInterval(other)) && !inBaseline(other, row)
-  );
-}
-function groupByFile(spans) {
-  const byFile = /* @__PURE__ */ new Map();
-  for (const span of spans) {
-    const key = fileKey(span.filePath);
-    const list = byFile.get(key);
-    if (list) list.push(span);
-    else byFile.set(key, [span]);
-  }
-  return byFile;
-}
-function uncontestedEdits(rows, spans) {
-  const byFile = groupByFile(spans);
-  return rows.filter(
-    (row) => !isContested(row, byFile.get(fileKey(row.filePath)) ?? [])
-  );
-}
-function contestSettleDelayMs(own, spans, agentId, nowMs) {
-  let newestInferredEnd = Number.NEGATIVE_INFINITY;
-  for (const row of own) {
-    if (!isInferred(row)) continue;
-    const end = landingInterval(row)?.end ?? Number.NEGATIVE_INFINITY;
-    newestInferredEnd = Math.max(newestInferredEnd, end);
-  }
-  const settlesAt = newestInferredEnd + STRUCTURED_RECORD_LATENCY_MS;
-  if (!(settlesAt > nowMs)) return 0;
-  const otherActive = spans.some(
-    (span) => span.agentId !== agentId && nowMs - Date.parse(span.timestamp) < OTHER_AGENT_ACTIVE_MS
-  );
-  return otherActive ? Math.min(settlesAt - nowMs, STRUCTURED_RECORD_LATENCY_MS) : 0;
-}
-
-// src/lib/edit-store.ts
-import { chmodSync as chmodSync2, existsSync, mkdirSync as mkdirSync2 } from "node:fs";
-import { join as join2 } from "node:path";
-
-// src/lib/sqlite-backend.ts
-import { createRequire } from "node:module";
-var localRequire = typeof __require === "function" ? __require : createRequire(import.meta.url);
-function suppressSqliteExperimentalWarning() {
-  const original = process.emitWarning;
-  process.emitWarning = ((warning, ...rest) => {
-    const optsOrType = rest[0];
-    const type2 = typeof optsOrType === "object" && optsOrType !== null ? optsOrType.type : optsOrType;
-    const name = typeof warning === "object" ? warning?.name : void 0;
-    const message = typeof warning === "string" ? warning : warning?.message ?? "";
-    const isSqliteExperimental = type2 === "ExperimentalWarning" || name === "ExperimentalWarning" || typeof message === "string" && message.includes("SQLite is an experimental");
-    if (isSqliteExperimental) return;
-    return original.call(process, warning, ...rest);
-  });
-  return () => {
-    process.emitWarning = original;
-  };
-}
-function namedParamsIn(sql) {
-  const names = /* @__PURE__ */ new Set();
-  const re = /[@:$]([A-Za-z_][A-Za-z0-9_]*)/g;
-  let m = re.exec(sql);
-  while (m !== null) {
-    names.add(m[1]);
-    m = re.exec(sql);
-  }
-  return names;
-}
-function pickKnownParams(params, known) {
-  if (!params) return params;
-  const out = {};
-  for (const key of Object.keys(params)) {
-    const bare = key.replace(/^[@:$]/, "");
-    if (known.has(bare)) out[bare] = params[key];
-  }
-  return out;
-}
-function adaptNodeSqlite(DatabaseSync) {
-  return {
-    kind: "node:sqlite",
-    open(dbPath) {
-      const db = new DatabaseSync(dbPath);
-      const wrapStatement = (sql) => {
-        const stmt = db.prepare(sql);
-        const known = namedParamsIn(sql);
-        return {
-          run(params) {
-            return stmt.run(pickKnownParams(params, known) ?? {});
-          },
-          get(params) {
-            return stmt.get(pickKnownParams(params, known) ?? {});
-          },
-          all(params) {
-            return stmt.all(pickKnownParams(params, known) ?? {});
-          }
-        };
-      };
-      return {
-        exec(sql) {
-          db.exec(sql);
-        },
-        prepare: wrapStatement,
-        pragma(directive) {
-          db.exec(`PRAGMA ${directive}`);
-        },
-        close() {
-          db.close();
-        }
-      };
-    }
-  };
-}
-function adaptBetterSqlite3(Database) {
-  return {
-    kind: "better-sqlite3",
-    open(dbPath) {
-      const db = new Database(dbPath);
-      const wrapStatement = (sql) => {
-        const stmt = db.prepare(sql);
-        const known = namedParamsIn(sql);
-        return {
-          // better-sqlite3 ignores extra keys already, but we sanitize too so
-          // both backends receive the exact same bind object.
-          run(params) {
-            const p = pickKnownParams(params, known);
-            return p ? stmt.run(p) : stmt.run();
-          },
-          get(params) {
-            const p = pickKnownParams(params, known);
-            return p ? stmt.get(p) : stmt.get();
-          },
-          all(params) {
-            const p = pickKnownParams(params, known);
-            return p ? stmt.all(p) : stmt.all();
-          }
-        };
-      };
-      return {
-        exec(sql) {
-          db.exec(sql);
-        },
-        prepare: wrapStatement,
-        pragma(directive) {
-          db.pragma(directive);
-        },
-        close() {
-          db.close();
-        }
-      };
-    }
-  };
-}
-function tryNodeSqlite() {
-  const restore = suppressSqliteExperimentalWarning();
-  try {
-    const mod = localRequire("node:sqlite");
-    if (!mod?.DatabaseSync) return null;
-    const backend2 = adaptNodeSqlite(mod.DatabaseSync);
-    const probe = backend2.open(":memory:");
-    probe.exec("CREATE TABLE __probe (x); DROP TABLE __probe;");
-    probe.close();
-    return backend2;
-  } catch {
-    return null;
-  } finally {
-    restore();
-  }
-}
-function tryBetterSqlite3() {
-  try {
-    const Database = localRequire("better-sqlite3");
-    return adaptBetterSqlite3(Database);
-  } catch {
-    return null;
-  }
-}
-var cachedBackend;
-function loadSqliteBackend() {
-  if (cachedBackend !== void 0) return cachedBackend;
-  cachedBackend = tryNodeSqlite() ?? tryBetterSqlite3() ?? null;
-  return cachedBackend;
-}
-
-// src/lib/edit-store.ts
-var backend = loadSqliteBackend();
-var warnedDegraded = false;
-function noopStore() {
-  if (!warnedDegraded) {
-    warnedDegraded = true;
-    process.stderr.write(
-      "[spellguard-plugin] edit-store unavailable (no SQLite backend: node:sqlite not flag-free on this Node and better-sqlite3 not installed). Edit history will not be recorded; commit-observation correlation is degraded. Run /spellguard-setup or upgrade to Node 24+ to enable it.\n"
-    );
-  }
-  return {
-    async record(_r) {
-    },
-    async queryByDir(_input) {
-      return [];
-    },
-    async queryByDirAllAgents(_input) {
-      return [];
-    },
-    async querySpansAllAgents(_input) {
-      return [];
-    },
-    async queryFileHistory(_input) {
-      return [];
-    },
-    async pruneOlderThan(_input) {
-    },
-    close() {
-    }
-  };
-}
-var ADDED_COLUMNS = [
-  ["origin", "TEXT"],
-  ["fragment", "INTEGER"],
-  ["window_start", "TEXT"],
-  ["window_end", "TEXT"],
-  ["claim_start", "TEXT"],
-  ["baseline_seen_id", "INTEGER"]
-];
-function ensureAddedColumns(db) {
-  const present = new Set(
-    db.prepare("SELECT name FROM pragma_table_info('edits')").all().map((column) => column.name)
-  );
-  for (const [name, type2] of ADDED_COLUMNS) {
-    if (present.has(name)) continue;
-    try {
-      db.exec(`ALTER TABLE edits ADD COLUMN ${name} ${type2}`);
-    } catch (err) {
-      if (!/duplicate column/i.test(String(err?.message))) throw err;
-    }
-  }
-}
-var SELECT_COLUMNS = `
-  id, working_dir AS workingDir, file_path AS filePath,
-  content_before AS contentBefore, content_after AS contentAfter,
-  session_id AS sessionId, agent_id AS agentId, timestamp, origin,
-  fragment, window_start AS windowStart, window_end AS windowEnd,
-  claim_start AS claimStart, baseline_seen_id AS baselineSeenId`;
-function fromRow(row) {
-  return { ...row, fragment: row.fragment === 1 || row.fragment === true };
-}
-function openEditStore(opts) {
-  if (!backend) return noopStore();
-  mkdirSync2(opts.rootDir, { recursive: true });
-  tryChmod(opts.rootDir, 448);
-  const dbPath = join2(opts.rootDir, "edits.db");
-  const db = backend.open(dbPath);
-  db.pragma("busy_timeout = 5000");
-  db.pragma("journal_mode = WAL");
-  db.pragma("synchronous = NORMAL");
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS edits (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      working_dir TEXT NOT NULL,
-      file_path TEXT NOT NULL,
-      content_before TEXT NOT NULL,
-      content_after TEXT NOT NULL,
-      session_id TEXT NOT NULL,
-      agent_id TEXT NOT NULL,
-      timestamp TEXT NOT NULL,
-      origin TEXT,
-      fragment INTEGER,
-      window_start TEXT,
-      window_end TEXT,
-      claim_start TEXT,
-      baseline_seen_id INTEGER
-    );
-    CREATE INDEX IF NOT EXISTS edits_dir_ts ON edits (working_dir, timestamp);
-  `);
-  ensureAddedColumns(db);
-  const insert = db.prepare(`
-    INSERT INTO edits (working_dir, file_path, content_before, content_after,
-                       session_id, agent_id, timestamp, origin, fragment,
-                       window_start, window_end, claim_start, baseline_seen_id)
-    VALUES (@workingDir, @filePath, @contentBefore, @contentAfter, @sessionId,
-            @agentId, @timestamp, @origin, @fragment, @windowStart, @windowEnd,
-            @claimStart, @baselineSeenId)
-  `);
-  const queryStmt = db.prepare(`
-    SELECT ${SELECT_COLUMNS}
-    FROM edits
-    WHERE working_dir = @workingDir AND agent_id = @agentId
-      AND (@since IS NULL OR timestamp >= @since)
-    ORDER BY timestamp ASC
-  `);
-  const queryAllAgentsStmt = db.prepare(`
-    SELECT ${SELECT_COLUMNS}
-    FROM edits
-    WHERE working_dir = @workingDir AND (@since IS NULL OR timestamp >= @since)
-    ORDER BY timestamp ASC
-  `);
-  const queryFileStmt = db.prepare(`
-    SELECT ${SELECT_COLUMNS}
-    FROM edits
-    WHERE working_dir = @workingDir AND file_path = @filePath
-      AND (@since IS NULL OR timestamp >= @since)
-    ORDER BY timestamp DESC, id DESC
-  `);
-  const querySpansStmt = db.prepare(`
-    SELECT id, file_path AS filePath, agent_id AS agentId, timestamp, origin,
-           window_start AS windowStart, window_end AS windowEnd,
-           claim_start AS claimStart, baseline_seen_id AS baselineSeenId
-    FROM edits
-    WHERE working_dir = @workingDir AND (@since IS NULL OR timestamp >= @since)
-    ORDER BY timestamp ASC
-  `);
-  const pruneStmt = db.prepare("DELETE FROM edits WHERE timestamp < @cutoff");
-  pruneStmt.run({
-    cutoff: new Date(Date.now() - 24 * 60 * 60 * 1e3).toISOString()
-  });
-  for (const suffix of ["", "-wal", "-shm"]) {
-    const path = `${dbPath}${suffix}`;
-    if (existsSync(path)) tryChmod(path, 384);
-  }
-  return {
-    async record(r) {
-      insert.run({
-        ...r,
-        origin: r.origin ?? null,
-        fragment: r.fragment ? 1 : 0,
-        windowStart: r.windowStart ?? null,
-        windowEnd: r.windowEnd ?? null,
-        claimStart: r.claimStart ?? null,
-        baselineSeenId: r.baselineSeenId ?? null
-      });
-    },
-    async queryByDir(input) {
-      return queryStmt.all({
-        workingDir: input.workingDir,
-        agentId: input.agentId,
-        since: input.sinceIso ?? null
-      }).map(fromRow);
-    },
-    async queryByDirAllAgents(input) {
-      return queryAllAgentsStmt.all({
-        workingDir: input.workingDir,
-        since: input.sinceIso ?? null
-      }).map(fromRow);
-    },
-    async querySpansAllAgents(input) {
-      return querySpansStmt.all({
-        workingDir: input.workingDir,
-        since: input.sinceIso ?? null
-      });
-    },
-    async queryFileHistory(input) {
-      return queryFileStmt.all({
-        workingDir: input.workingDir,
-        filePath: input.filePath,
-        since: input.sinceIso ?? null
-      }).map(fromRow);
-    },
-    async pruneOlderThan(input) {
-      pruneStmt.run({ cutoff: input.olderThanIso });
-    },
-    close() {
-      db.close();
-    }
-  };
-}
-function tryChmod(path, mode) {
-  try {
-    chmodSync2(path, mode);
-  } catch {
-  }
-}
-
-// src/lib/bash-edit-capture.ts
-var WINDOW_SLACK_MS = 3e3;
-var COMMITTED_WINDOW_SLACK_MS = 1500;
-var DEFAULT_WINDOW_MS = 15e3;
-var MAX_FILE_BYTES = 2 * 1024 * 1024;
-var MAX_CANDIDATES = 500;
-var BINARY_SNIFF_BYTES = 8e3;
-var SECRET_FILE_RES = [
-  /^\.env(\.|$)/i,
-  /\.pem$/i,
-  /\.key$/i,
-  /\.p12$/i,
-  /\.pfx$/i,
-  /\.keystore$/i,
-  /\.jks$/i,
-  /^id_(rsa|dsa|ecdsa|ed25519)$/i
-];
-function defaultGitExec(gitRoot) {
-  return (args) => {
-    try {
-      return execFileSync("git", args, {
-        cwd: gitRoot,
-        encoding: "utf8",
-        maxBuffer: 64 * 1024 * 1024,
-        stdio: ["ignore", "pipe", "ignore"]
-      });
-    } catch {
-      return null;
-    }
-  };
-}
-function defaultReadFileBytes(absPath) {
-  try {
-    return readFileSync2(absPath);
-  } catch {
-    return null;
-  }
-}
-function defaultStatMtimeMs(absPath) {
-  try {
-    return statSync2(absPath).mtimeMs;
-  } catch {
-    return null;
-  }
-}
-function defaultIsSymlink(absPath) {
-  try {
-    return lstatSync(absPath).isSymbolicLink();
-  } catch {
-    return false;
-  }
-}
-function defaultRealPath(p) {
-  try {
-    return realpathSync(p);
-  } catch {
-    return null;
-  }
-}
-function isWithin(child, parent) {
-  return child === parent || child.startsWith(parent.endsWith(sep) ? parent : parent + sep);
-}
-function isBinary(buf) {
-  const n = Math.min(buf.length, BINARY_SNIFF_BYTES);
-  for (let i = 0; i < n; i++) {
-    if (buf[i] === 0) return true;
-  }
-  return false;
-}
-function normalizeKey(p) {
-  return posix2.normalize(p).replace(/^\.\//, "");
-}
-function isSecretPath(path) {
-  const base = path.split("/").pop() ?? path;
-  return SECRET_FILE_RES.some((re) => re.test(base));
-}
-function parsePorcelainZ(out) {
-  const parts = out.split("\0");
-  const paths = [];
-  for (let i = 0; i < parts.length; i++) {
-    const entry = parts[i];
-    if (!entry || entry.length < 3) continue;
-    const code = entry.slice(0, 2);
-    const path = entry.slice(3);
-    if (code[0] === "R" || code[0] === "C" || code[1] === "R" || code[1] === "C") {
-      i++;
-    }
-    if (code === "D " || code === " D") continue;
-    if (code[0] === "U" || code[1] === "U" || code === "AA" || code === "DD")
-      continue;
-    if (path) paths.push(path);
-  }
-  return paths;
-}
-function collectCandidatePaths(gitExec, includeCommittedSet) {
-  const dirty = /* @__PURE__ */ new Set();
-  const status = gitExec([
-    "status",
-    "--porcelain=v1",
-    "-z",
-    "--untracked-files=all",
-    "--no-renames"
-  ]);
-  if (status) for (const p of parsePorcelainZ(status)) dirty.add(p);
-  const committed = /* @__PURE__ */ new Set();
-  if (includeCommittedSet) {
-    const out = gitExec([
-      "diff-tree",
-      "--no-commit-id",
-      "--name-only",
-      "-r",
-      "-z",
-      "--root",
-      "HEAD"
-    ]);
-    if (out) {
-      for (const p of out.split("\0")) if (p && !dirty.has(p)) committed.add(p);
-    }
-  }
-  return { dirty: [...dirty], committed: [...committed] };
-}
-function realCommandStart(input, fallback) {
-  const started = input.commandStartedAtMs;
-  return started !== void 0 && Number.isFinite(started) ? started : fallback;
-}
-function computeWindowStart(input) {
-  if (input.commandStartedAtMs != null && Number.isFinite(input.commandStartedAtMs)) {
-    return input.commandStartedAtMs - input.slack;
-  }
-  if (input.durationMs != null && input.durationMs >= 0) {
-    return input.nowMs - input.durationMs - input.slack;
-  }
-  return input.nowMs - DEFAULT_WINDOW_MS;
-}
-function selectFreshPaths(paths, gitRoot, realGitRoot, deps, windowStartMs) {
-  const fresh = [];
-  for (const path of paths) {
-    if (isSecretPath(path)) continue;
-    const abs = join3(gitRoot, path);
-    if (deps.isSymlink(abs)) continue;
-    const real = deps.realPath(abs);
-    if (real === null) continue;
-    if (realGitRoot !== null && !isWithin(real, realGitRoot)) continue;
-    const mtime = deps.statMtimeMs(abs);
-    if (mtime === null) continue;
-    if (mtime < windowStartMs) continue;
-    fresh.push(path);
-  }
-  return fresh;
-}
-function readReconcilableText(readFileBytes, abs) {
-  const buf = readFileBytes(abs);
-  if (!buf) return null;
-  if (buf.length > MAX_FILE_BYTES) return null;
-  if (isBinary(buf)) return null;
-  return buf.toString("utf8");
-}
-async function buildLedgerMap(store, gitRoot, nowMs) {
-  const sinceIso = new Date(nowMs - 24 * 60 * 60 * 1e3).toISOString();
-  let ledger = [];
-  try {
-    ledger = await store.queryByDirAllAgents({ workingDir: gitRoot, sinceIso });
-  } catch {
-    ledger = [];
-  }
-  const byPath = /* @__PURE__ */ new Map();
-  for (const e of ledger) {
-    const key = normalizeKey(e.filePath);
-    byPath.set(key, [e, ...byPath.get(key) ?? []]);
-  }
-  let seenId = 0;
-  for (const e of ledger) seenId = Math.max(seenId, e.id ?? 0);
-  return { byPath, seenId };
-}
-function editedByAnotherAgentDuring(rows, agentId, command) {
-  return rows.some(
-    (row) => row.agentId !== agentId && overlaps(landingInterval(row), command)
-  );
-}
-async function recordFreshEdits(args) {
-  const { store, freshPaths, input, gitExec, readFileBytes, nowMs } = args;
-  const now = new Date(nowMs).toISOString();
-  const command = { start: args.commandStartMs, end: nowMs };
-  const { byPath: rowsByPath, seenId } = await buildLedgerMap(
-    store,
-    input.gitRoot,
-    nowMs
-  );
-  const baseRef = input.isCommit && !input.skipCommittedSet ? "HEAD^" : "HEAD";
-  let recorded = 0;
-  for (const path of freshPaths) {
-    const contentAfter = readReconcilableText(
-      readFileBytes,
-      join3(input.gitRoot, path)
-    );
-    if (contentAfter === null) continue;
-    const key = normalizeKey(path);
-    const rows = rowsByPath.get(key) ?? [];
-    const witness = editedByAnotherAgentDuring(rows, input.agentId, command);
-    const contentBefore = witness ? contentAfter : baselineContent(rows, {
-      headContent: () => gitExec(["show", `${baseRef}:${path}`])
-    });
-    if (!witness && contentAfter === contentBefore) continue;
-    const row = {
-      workingDir: input.gitRoot,
-      filePath: path,
-      contentBefore,
-      contentAfter,
-      sessionId: input.sessionId,
-      agentId: input.agentId,
-      timestamp: now,
-      origin: "inferred",
-      fragment: false,
-      // When this command's own change could have landed: its real window.
-      windowStart: new Date(args.commandStartMs).toISOString(),
-      windowEnd: now,
-      // What a claim may hold: the selection window, slack included. A
-      // witness claims nothing.
-      claimStart: witness ? null : new Date(args.windowStartMs).toISOString(),
-      baselineSeenId: seenId
-    };
-    await store.record(row);
-    rowsByPath.set(key, [row, ...rows]);
-    recorded++;
-  }
-  return recorded;
-}
-async function captureBashEdits(input) {
-  const deps = input.deps ?? {};
-  const gitExec = deps.gitExec ?? defaultGitExec(input.gitRoot);
-  const readFileBytes = deps.readFileBytes ?? defaultReadFileBytes;
-  const selectDeps = {
-    statMtimeMs: deps.statMtimeMs ?? defaultStatMtimeMs,
-    isSymlink: deps.isSymlink ?? defaultIsSymlink,
-    realPath: deps.realPath ?? defaultRealPath
-  };
-  const nowMs = deps.nowMs ?? Date.now();
-  const openStore = deps.openStore ?? (() => openEditStore({ rootDir: input.editsRootDir }));
-  try {
-    const hasRealTiming = input.commandStartedAtMs != null && Number.isFinite(input.commandStartedAtMs) || input.durationMs != null && input.durationMs >= 0;
-    const includeCommittedSet = input.isCommit && !input.skipCommittedSet && hasRealTiming;
-    const { dirty, committed } = collectCandidatePaths(
-      gitExec,
-      includeCommittedSet
-    );
-    if (dirty.length === 0 && committed.length === 0)
-      return { recorded: 0, truncated: false };
-    const realGitRoot = selectDeps.realPath(input.gitRoot);
-    const dirtyWindowStart = computeWindowStart({
-      commandStartedAtMs: input.commandStartedAtMs,
-      durationMs: input.durationMs,
-      nowMs,
-      slack: WINDOW_SLACK_MS
-    });
-    const committedWindowStart = computeWindowStart({
-      commandStartedAtMs: input.commandStartedAtMs,
-      durationMs: input.durationMs,
-      nowMs,
-      slack: COMMITTED_WINDOW_SLACK_MS
-    });
-    const freshSet = /* @__PURE__ */ new Set([
-      ...selectFreshPaths(
-        dirty,
-        input.gitRoot,
-        realGitRoot,
-        selectDeps,
-        dirtyWindowStart
-      ),
-      ...selectFreshPaths(
-        committed,
-        input.gitRoot,
-        realGitRoot,
-        selectDeps,
-        committedWindowStart
-      )
-    ]);
-    let freshPaths = [...freshSet];
-    if (freshPaths.length === 0) return { recorded: 0, truncated: false };
-    let truncated = false;
-    if (freshPaths.length > MAX_CANDIDATES) {
-      truncated = true;
-      process.stderr.write(
-        `[bash-edit-capture] ${freshPaths.length} changed files exceed the ${MAX_CANDIDATES} per-command cap; attributing the first ${MAX_CANDIDATES} only.
-`
-      );
-      freshPaths = freshPaths.slice(0, MAX_CANDIDATES);
-    }
-    const store = openStore();
-    try {
-      const recorded = await recordFreshEdits({
-        store,
-        freshPaths,
-        input,
-        gitExec,
-        readFileBytes,
-        nowMs,
-        // The loose window: a file selected through either set was written no
-        // earlier than this, so a claim's window covers it.
-        windowStartMs: dirtyWindowStart,
-        commandStartMs: realCommandStart(input, dirtyWindowStart)
-      });
-      return { recorded, truncated };
-    } finally {
-      store.close();
-    }
-  } catch (err) {
-    process.stderr.write(
-      `[bash-edit-capture] reconcile failed: ${err?.message ?? err}
-`
-    );
-    return { recorded: 0, truncated: false };
-  }
-}
-
-// src/lib/claude-code-shell-tools.ts
-var CLAUDE_CODE_SHELL_TOOLS = /* @__PURE__ */ new Set([
-  "Bash",
-  "PowerShell"
-]);
-function isClaudeCodeShellTool(toolName) {
-  return CLAUDE_CODE_SHELL_TOOLS.has(toolName);
-}
-
-// src/lib/commit-observation-emitter.ts
-import { posix as posix3 } from "node:path";
 
 // ../../node_modules/partysocket/dist/ws.js
 if (!globalThis.EventTarget || !globalThis.Event)
@@ -5344,6 +4535,41 @@ function removeTrailingSlash(url) {
 }
 
 // ../agent-control/dist/index.mjs
+import { createHash } from "node:crypto";
+import { execFile } from "node:child_process";
+import {
+  accessSync,
+  constants as fsConstants2,
+  realpathSync,
+  statSync as statSync2
+} from "node:fs";
+import { delimiter, join as join4 } from "node:path";
+import {
+  createHash as createHash2,
+  createPrivateKey,
+  createPublicKey,
+  generateKeyPairSync,
+  randomBytes,
+  sign
+} from "node:crypto";
+import {
+  closeSync,
+  constants as fsConstants,
+  fstatSync,
+  fsyncSync,
+  linkSync,
+  mkdirSync,
+  openSync,
+  readFileSync as readFileSync2,
+  readdirSync,
+  renameSync,
+  unlinkSync,
+  writeSync
+} from "node:fs";
+import { platform } from "node:os";
+import { join as join3 } from "node:path";
+import { join as join5 } from "node:path";
+import { homedir as homedir2 } from "node:os";
 var A2A_TASK_STATES = [
   "SUBMITTED",
   "WORKING",
@@ -5402,6 +4628,31 @@ var TASK_SUMMARY_RESPONSE_KEYS = [
   ),
   "typeLabel",
   "stateLabel"
+];
+var GITHUB_GRANT_MEMBER_KEYS = [
+  "grant_id",
+  "installation_record_id",
+  "credential_id",
+  "scoped_token_id",
+  "agent_id",
+  "provider",
+  "kind",
+  "status",
+  "grant_revision",
+  "grant_set_revision",
+  "github_org_login",
+  "github_org_display_name",
+  "installation_id",
+  "expires_at",
+  "scoped_token",
+  "access",
+  "scope",
+  "provider_data"
+];
+var GITLAB_GRANT_MEMBER_KEYS = [
+  ...GITHUB_GRANT_MEMBER_KEYS,
+  "host",
+  "path_prefix"
 ];
 var AGENT_CONTROL_CLOSE_CODES = {
   NORMAL: 1e3,
@@ -5480,7 +4731,7 @@ function createManagementClient(opts) {
     if (!retryOn5xx) return baseFetch(req);
     const first = await baseFetch(req.clone());
     if (first.status >= 500) {
-      await new Promise((resolve2) => setTimeout(resolve2, retryDelay));
+      await new Promise((resolve6) => setTimeout(resolve6, retryDelay));
       return baseFetch(req);
     }
     return first;
@@ -5497,18 +4748,2424 @@ function createManagementClient(opts) {
       return request;
     }
   };
-  const client = createClient({
+  const client2 = createClient({
     // Strip a trailing slash AND a trailing `/v1` before appending `/v1`, so a
     // baseUrl of either `https://host` or `https://host/v1` (OpenClaw's docker
     // default carries `/v1`) yields a single `/v1`, never `/v1/v1`.
     baseUrl: `${normalizeManagementBaseUrl(opts.baseUrl)}/v1`,
     fetch: retryingFetch
   });
-  client.use(auth);
-  return client;
+  client2.use(auth);
+  return client2;
+}
+var PLUGIN_CONTRACT = {
+  version: 1,
+  configRoot: {
+    envOverride: "XDG_CONFIG_HOME",
+    defaultUnderHome: ".config/spellguard"
+  },
+  files: {
+    config: "config.json",
+    gitTokens: "git-tokens",
+    agentsDir: "agents"
+  },
+  bins: {
+    setup: "run-spellguard-setup.mjs",
+    sessionStart: "run-session-start.mjs",
+    daemon: "spellguard-credential-daemon.mjs"
+  },
+  installCacheGlob: "plugins/cache/*/spellguard/*/dist/bin",
+  frameworks: [
+    {
+      canonical: "claude_code",
+      pathSlug: "claude-code",
+      homeRoot: ".claude",
+      runtime: {
+        kind: "node-plugin",
+        launcher: "claude",
+        pluginBins: true,
+        gitHelper: "plugin-bundled"
+      }
+    },
+    {
+      canonical: "codex",
+      pathSlug: "codex",
+      homeRoot: ".codex",
+      runtime: {
+        kind: "node-plugin",
+        launcher: "codex",
+        pluginBins: true,
+        gitHelper: "plugin-bundled"
+      }
+    },
+    {
+      canonical: "hermes",
+      pathSlug: "hermes",
+      homeRoot: ".hermes",
+      credentialSnapshot: "credentials.json",
+      runtime: {
+        kind: "native-python",
+        launcher: "hermes",
+        pluginBins: false,
+        gitHelper: "cli-owned"
+      }
+    },
+    // The shared coding-agent plugin (packages/claude-code-plugin) under a
+    // host profile. Grok Build and Copilot install it from the Spellguard
+    // marketplace with their own plugin managers; Oh My Pi loads it as an
+    // extension from the CLI-managed checkout under ~/.omp.
+    {
+      canonical: "grok_build",
+      pathSlug: "grok-build",
+      homeRoot: ".grok",
+      runtime: {
+        kind: "node-plugin",
+        launcher: "grok",
+        pluginBins: true,
+        gitHelper: "plugin-bundled"
+      },
+      installCacheGlobs: [
+        "plugins/cache/*/spellguard/*/dist/bin",
+        "plugins/marketplaces/*/packages/claude-code-plugin/dist/bin"
+      ],
+      hookHost: "grok_build",
+      aliases: ["cursor"]
+    },
+    {
+      canonical: "oh_my_pi",
+      pathSlug: "oh-my-pi",
+      homeRoot: ".omp",
+      runtime: {
+        kind: "node-plugin",
+        launcher: "omp",
+        pluginBins: true,
+        gitHelper: "plugin-bundled"
+      },
+      installCacheGlobs: [
+        "spellguard-plugin/packages/claude-code-plugin/dist/bin"
+      ],
+      hookHost: "oh_my_pi"
+    },
+    {
+      canonical: "copilot",
+      pathSlug: "copilot",
+      homeRoot: ".copilot",
+      runtime: {
+        kind: "node-plugin",
+        launcher: "copilot",
+        pluginBins: true,
+        gitHelper: "plugin-bundled"
+      },
+      installCacheGlobs: ["installed-plugins/*/spellguard/dist/bin"],
+      hookHost: "copilot"
+    }
+  ],
+  reservedFrameworks: [
+    {
+      canonical: "antigravity",
+      pathSlug: "antigravity",
+      label: "Antigravity",
+      aliases: []
+    },
+    { canonical: "devin", pathSlug: "devin", label: "Devin", aliases: [] },
+    {
+      canonical: "opencode",
+      pathSlug: "opencode",
+      label: "OpenCode",
+      aliases: []
+    },
+    { canonical: "junie", pathSlug: "junie", label: "Junie", aliases: [] },
+    { canonical: "kiro", pathSlug: "kiro", label: "Kiro", aliases: [] }
+  ],
+  configSchema: {
+    required: ["agentId", "agentSecret", "spellguardBaseUrl"],
+    resume: ["lastServerSeq", "knownCredentials"],
+    githubCredentials: {
+      shape: "map",
+      keyedBy: "orgLoginLowercase",
+      entryFields: [
+        "scopedTokenId",
+        "expiresAt",
+        "scopedToken",
+        "scopeSummary",
+        "installationId",
+        "revoked"
+      ]
+    }
+  }
+};
+var CONFIGURATION_DIGEST_FORMAT = 1;
+var UNREADABLE_SOURCE = "unreadable";
+var REDACTED = "<redacted>";
+var SECRET_KEY = /token|secret|password|passwd|credential|api[_-]?key|apikey|auth|cookie|private/i;
+var SECRET_VALUE = /^(?:bearer\s+\S+|basic\s+\S+|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{16,}|sk-[A-Za-z0-9_-]{16,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,})$/i;
+function isAsciiLetter(code) {
+  return code >= 65 && code <= 90 || code >= 97 && code <= 122;
+}
+function isSchemeChar(code) {
+  return isAsciiLetter(code) || code >= 48 && code <= 57 || code === 43 || // '+'
+  code === 45 || // '-'
+  code === 46;
+}
+function isUrlTerminator(ch) {
+  return ch === '"' || ch === "'" || ch === "<" || ch === ">" || /\s/.test(ch);
+}
+var PATH_CHAR = /[A-Za-z0-9._-]/;
+function trimSlash(path) {
+  let out = path;
+  while (out.length > 1 && out.endsWith("/")) out = out.slice(0, -1);
+  return out;
+}
+function replacePath(value, prefix, marker) {
+  if (prefix.length === 0 || prefix === "/") return value;
+  let out = "";
+  let from = 0;
+  for (; ; ) {
+    const at = value.indexOf(prefix, from);
+    if (at < 0) break;
+    const before = at === 0 ? "" : value[at - 1];
+    const after = value[at + prefix.length] ?? "";
+    const startsPath = at === 0 || !PATH_CHAR.test(before);
+    const endsPath = after === "" || after === "/" || !PATH_CHAR.test(after);
+    const afterFileScheme = at >= 7 && value.slice(at - 7, at).toLowerCase() === "file://";
+    if (startsPath && endsPath && (before !== "/" || afterFileScheme)) {
+      out += value.slice(from, at) + marker;
+    } else {
+      out += value.slice(from, at + prefix.length);
+    }
+    from = at + prefix.length;
+  }
+  return out + value.slice(from);
+}
+function replacePaths(value, paths) {
+  let out = value;
+  if (paths.repo) out = replacePath(out, trimSlash(paths.repo), "<repo>");
+  if (paths.home) out = replacePath(out, trimSlash(paths.home), "~");
+  return out;
+}
+function stripOneUrl(url) {
+  const scheme = url.indexOf("://");
+  if (scheme < 0) return url;
+  let rest = url.slice(scheme + 3);
+  const cut = rest.search(/[?#]/);
+  if (cut >= 0) rest = rest.slice(0, cut);
+  const slash = rest.indexOf("/");
+  const authority = slash >= 0 ? rest.slice(0, slash) : rest;
+  const at = authority.lastIndexOf("@");
+  if (at >= 0) rest = rest.slice(at + 1);
+  return `${url.slice(0, scheme + 3)}${rest}`;
+}
+function findSchemeStart(value, sep3, min) {
+  let start = sep3;
+  while (start > min && isSchemeChar(value.charCodeAt(start - 1))) {
+    start--;
+  }
+  while (start < sep3 && !isAsciiLetter(value.charCodeAt(start))) {
+    start++;
+  }
+  return start;
+}
+function stripUrl(value) {
+  let sep3 = value.indexOf("://");
+  if (sep3 < 0) return value;
+  let out = "";
+  let cursor = 0;
+  while (sep3 >= 0) {
+    const start = findSchemeStart(value, sep3, cursor);
+    const bodyStart = sep3 + 3;
+    const valid = start < sep3 && bodyStart < value.length && !isUrlTerminator(value[bodyStart]);
+    if (!valid) {
+      sep3 = value.indexOf("://", bodyStart);
+      continue;
+    }
+    let end = bodyStart + 1;
+    while (end < value.length && !isUrlTerminator(value[end])) {
+      end++;
+    }
+    out += value.slice(cursor, start) + stripOneUrl(value.slice(start, end));
+    cursor = end;
+    sep3 = value.indexOf("://", end);
+  }
+  return out + value.slice(cursor);
+}
+function canonicalString(value, paths) {
+  if (SECRET_VALUE.test(value.trim())) return REDACTED;
+  return replacePaths(stripUrl(value), paths);
+}
+function canonicalValue(value, paths) {
+  if (value === null || value === void 0) return null;
+  if (typeof value === "string") return canonicalString(value, paths);
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) return null;
+    return value;
+  }
+  if (typeof value === "boolean") return value;
+  if (typeof value === "bigint") return value.toString();
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? null : value.toISOString();
+  }
+  if (Array.isArray(value)) return value.map((v) => canonicalValue(v, paths));
+  if (typeof value === "object") {
+    const out = {};
+    for (const [key, child] of Object.entries(value)) {
+      const name = replacePaths(key, paths);
+      out[name] = SECRET_KEY.test(key) ? REDACTED : canonicalValue(child, paths);
+    }
+    return out;
+  }
+  return null;
+}
+function jcs(value) {
+  if (value === null) return "null";
+  if (typeof value === "string" || typeof value === "boolean") {
+    return JSON.stringify(value);
+  }
+  if (typeof value === "number") {
+    if (!Number.isFinite(value))
+      throw new Error("JCS has no non-finite numbers");
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) return `[${value.map(jcs).join(",")}]`;
+  if (typeof value === "object") {
+    const keys = Object.keys(value).sort();
+    const members = keys.map(
+      (key) => `${JSON.stringify(key)}:${jcs(value[key])}`
+    );
+    return `{${members.join(",")}}`;
+  }
+  throw new Error(`JCS cannot serialize a ${typeof value}`);
+}
+function canonicalSource(source, paths, options = {}) {
+  if (source === null || source === void 0) return null;
+  if (source === UNREADABLE_SOURCE) return UNREADABLE_SOURCE;
+  let value = source;
+  if (options.dropTopLevelKeys?.length && typeof value === "object" && !Array.isArray(value)) {
+    const copy = { ...value };
+    for (const key of options.dropTopLevelKeys) delete copy[key];
+    value = copy;
+  }
+  return jcs(canonicalValue(value, paths));
+}
+function sha256Hex(text) {
+  return createHash("sha256").update(text, "utf8").digest("hex");
+}
+function configurationDigest(input) {
+  const sources = {};
+  const canonical = {};
+  for (const name of Object.keys(input.sources).sort()) {
+    const text = canonicalSource(
+      input.sources[name],
+      input.paths,
+      input.options?.[name]
+    );
+    canonical[name] = text;
+    sources[name] = text === null ? null : text === UNREADABLE_SOURCE ? UNREADABLE_SOURCE : sha256Hex(text);
+  }
+  const digest = sha256Hex(
+    jcs({
+      format: CONFIGURATION_DIGEST_FORMAT,
+      framework: input.framework,
+      sources
+    })
+  );
+  return { format: CONFIGURATION_DIGEST_FORMAT, digest, sources, canonical };
+}
+var AGENT_REPORT_KIND = "agent-commit-report";
+var AGENT_REPORT_FORMAT = 1;
+var AGENT_REPORT_SIGNING_PREFIX = "spellguard agent commit report v1\n";
+var REPORT_KEY_PROOF_PREFIX = "spellguard report key v1\n";
+var AGENT_REPORT_MODEL_PATTERN = /^[A-Za-z0-9._:/@[\]-]{1,128}$/;
+var AGENT_REPORT_PERMISSION_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
+var AGENT_REPORT_VERSION_PATTERN = /^[A-Za-z0-9._+-]{1,64}$/;
+var AGENT_REPORT_SOURCE_PATTERN = /^[a-z][a-z0-9_]{0,63}$/;
+var UNRECOGNIZED = "unrecognized";
+function bounded(value, pattern) {
+  if (value === null) return null;
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return null;
+  return pattern.test(trimmed) ? trimmed : UNRECOGNIZED;
+}
+function agentReportText(input) {
+  const model = input.model === null ? null : {
+    value: bounded(input.model.value, AGENT_REPORT_MODEL_PATTERN),
+    source: input.model.source
+  };
+  const permissions = input.permissions === null ? null : {
+    mode: bounded(
+      input.permissions.mode,
+      AGENT_REPORT_PERMISSION_PATTERN
+    ),
+    approval_policy: bounded(
+      input.permissions.approval_policy,
+      AGENT_REPORT_PERMISSION_PATTERN
+    ),
+    sandbox_mode: bounded(
+      input.permissions.sandbox_mode,
+      AGENT_REPORT_PERMISSION_PATTERN
+    ),
+    source: input.permissions.source
+  };
+  const normalizedPermissions = permissions && permissions.mode === null && permissions.approval_policy === null && permissions.sandbox_mode === null ? null : permissions;
+  const sources = {};
+  for (const name of Object.keys(input.configuration.sources).sort()) {
+    if (!AGENT_REPORT_SOURCE_PATTERN.test(name)) continue;
+    sources[name] = input.configuration.sources[name];
+  }
+  const text = {
+    kind: AGENT_REPORT_KIND,
+    format: AGENT_REPORT_FORMAT,
+    agent: input.agentId.toLowerCase(),
+    plugin: input.plugin,
+    key: input.keyFingerprint,
+    repository: {
+      host: input.repositoryHost ?? "github.com",
+      name: input.repoFullName.toLowerCase()
+    },
+    commit: input.commitSha.toLowerCase(),
+    arrival: input.arrival,
+    attribution: input.attribution === null ? null : {
+      agent_attributed_lines: input.attribution.agentAttributedLines,
+      total_changed_lines: input.attribution.totalChangedLines,
+      files: input.attribution.files
+    },
+    framework_version: bounded(
+      input.frameworkVersion,
+      AGENT_REPORT_VERSION_PATTERN
+    ),
+    plugin_version: bounded(input.pluginVersion, AGENT_REPORT_VERSION_PATTERN),
+    model: model?.value === null ? null : model,
+    permissions: normalizedPermissions,
+    configuration: {
+      format: input.configuration.format,
+      digest: input.configuration.digest,
+      sources
+    }
+  };
+  return JSON.stringify(text);
+}
+function agentReportSigningBytes(text) {
+  return Buffer.from(`${AGENT_REPORT_SIGNING_PREFIX}${text}`, "utf8");
+}
+function reportKeyProofBytes(publicKeyB64url) {
+  return Buffer.from(`${REPORT_KEY_PROOF_PREFIX}${publicKeyB64url}`, "utf8");
+}
+var REPORT_KEY_FILE = "report-key.json";
+var REPORT_KEY_PUBLIC_FILE = "report-key.pub";
+var REPORT_KEY_STATE_FILE = "report-key.state";
+var REPORT_KEY_FILES = [
+  REPORT_KEY_FILE,
+  REPORT_KEY_PUBLIC_FILE,
+  REPORT_KEY_STATE_FILE
+];
+var KEY_FILE_FORMAT = 1;
+function reportKeyFingerprint(publicKeyB64url) {
+  return createHash2("sha256").update(Buffer.from(publicKeyB64url, "base64url")).digest("hex");
+}
+function rawPublicKey(privateKey) {
+  const jwk = createPublicKey(privateKey).export({ format: "jwk" });
+  if (typeof jwk.x !== "string") throw new Error("not an Ed25519 key");
+  return jwk.x;
+}
+function readOwnerOnlyFile(path) {
+  const noFollow = platform() === "win32" ? 0 : fsConstants.O_NOFOLLOW;
+  const fd = openSync(path, fsConstants.O_RDONLY | noFollow);
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile()) throw new Error(`${path} is not a regular file`);
+    if (platform() !== "win32" && (stat.mode & 63) !== 0) {
+      throw new Error(`${path} is readable by others`);
+    }
+    return readFileSync2(fd, "utf8");
+  } finally {
+    closeSync(fd);
+  }
+}
+function writeOwnerOnlyFileAtomic(dir, filename, content) {
+  mkdirSync(dir, { recursive: true, mode: 448 });
+  const tmp = writeTempFile(dir, content, 384);
+  try {
+    renameSync(tmp, join3(dir, filename));
+  } catch (err) {
+    removeQuietly(tmp);
+    throw err;
+  }
+}
+function writeTempFile(dir, content, mode) {
+  const tmp = join3(dir, `.report-key.${randomBytes(8).toString("hex")}.tmp`);
+  const fd = openSync(tmp, "wx", mode);
+  try {
+    writeSync(fd, content);
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+  return tmp;
+}
+function removeQuietly(path) {
+  try {
+    unlinkSync(path);
+  } catch {
+  }
+}
+function parseKeyFile(text) {
+  const file = JSON.parse(text);
+  if (file.format !== KEY_FILE_FORMAT || file.algorithm !== "ed25519" || typeof file.agent_id !== "string" || file.plugin !== "claude_code" && file.plugin !== "codex" || typeof file.private_key_pkcs8 !== "string" || typeof file.created_at !== "string") {
+    throw new Error("report key file is not format 1");
+  }
+  const privateKey = createPrivateKey({
+    key: Buffer.from(file.private_key_pkcs8, "base64url"),
+    format: "der",
+    type: "pkcs8"
+  });
+  if (privateKey.asymmetricKeyType !== "ed25519") {
+    throw new Error("report key is not Ed25519");
+  }
+  const publicKey = rawPublicKey(privateKey);
+  return {
+    agentId: file.agent_id,
+    plugin: file.plugin,
+    publicKey,
+    // Derived from the key itself, never trusted from the file.
+    fingerprint: reportKeyFingerprint(publicKey),
+    createdAt: file.created_at,
+    privateKey
+  };
+}
+function readReportKey(configDir) {
+  let text;
+  try {
+    text = readOwnerOnlyFile(join3(configDir, REPORT_KEY_FILE));
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  }
+  return parseKeyFile(text);
+}
+function writePublicFile(configDir, key) {
+  const content = `${JSON.stringify(
+    {
+      format: KEY_FILE_FORMAT,
+      algorithm: "ed25519",
+      agent_id: key.agentId,
+      plugin: key.plugin,
+      public_key: key.publicKey,
+      fingerprint: key.fingerprint,
+      created_at: key.createdAt
+    },
+    null,
+    2
+  )}
+`;
+  const tmp = writeTempFile(configDir, content, 420);
+  renameSync(tmp, join3(configDir, REPORT_KEY_PUBLIC_FILE));
+}
+function deleteReportKey(configDir) {
+  for (const name of REPORT_KEY_FILES) removeQuietly(join3(configDir, name));
+  try {
+    for (const name of readdirSync(configDir)) {
+      if (name.startsWith(".report-key.") && name.endsWith(".tmp")) {
+        removeQuietly(join3(configDir, name));
+      }
+    }
+  } catch {
+  }
+}
+function loadOrCreateReportKey(input) {
+  const agentId = input.agentId.toLowerCase();
+  mkdirSync(input.configDir, { recursive: true, mode: 448 });
+  for (let attempt = 0; attempt < 3; attempt++) {
+    let existing = null;
+    try {
+      existing = readReportKey(input.configDir);
+    } catch {
+      deleteReportKey(input.configDir);
+    }
+    if (existing) {
+      if (existing.agentId.toLowerCase() === agentId && existing.plugin === input.plugin) {
+        return existing;
+      }
+      deleteReportKey(input.configDir);
+    }
+    const { privateKey } = generateKeyPairSync("ed25519");
+    const publicKey = rawPublicKey(privateKey);
+    const createdAt = (input.now?.() ?? /* @__PURE__ */ new Date()).toISOString();
+    const file = {
+      format: KEY_FILE_FORMAT,
+      algorithm: "ed25519",
+      agent_id: agentId,
+      plugin: input.plugin,
+      private_key_pkcs8: privateKey.export({ format: "der", type: "pkcs8" }).toString("base64url"),
+      public_key: publicKey,
+      fingerprint: reportKeyFingerprint(publicKey),
+      created_at: createdAt
+    };
+    const tmp = writeTempFile(
+      input.configDir,
+      `${JSON.stringify(file, null, 2)}
+`,
+      384
+    );
+    try {
+      linkSync(tmp, join3(input.configDir, REPORT_KEY_FILE));
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+      continue;
+    } finally {
+      removeQuietly(tmp);
+    }
+    const key = {
+      agentId,
+      plugin: input.plugin,
+      publicKey,
+      fingerprint: file.fingerprint,
+      createdAt,
+      privateKey
+    };
+    writePublicFile(input.configDir, key);
+    return key;
+  }
+  throw new Error("report key could not be made");
+}
+function signAgentReport(key, text) {
+  return sign(null, agentReportSigningBytes(text), key.privateKey).toString(
+    "base64url"
+  );
+}
+function reportKeyProof(key) {
+  return sign(
+    null,
+    reportKeyProofBytes(key.publicKey),
+    key.privateKey
+  ).toString("base64url");
+}
+function readReportKeyState(configDir) {
+  try {
+    const parsed = JSON.parse(
+      readOwnerOnlyFile(join3(configDir, REPORT_KEY_STATE_FILE))
+    );
+    if (typeof parsed.fingerprint !== "string" || parsed.state !== "active" && parsed.state !== "pending" && parsed.state !== "retired" || typeof parsed.baseUrl !== "string" || typeof parsed.at !== "string") {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+function writeReportKeyState(configDir, registration) {
+  const tmp = writeTempFile(
+    configDir,
+    `${JSON.stringify(registration)}
+`,
+    384
+  );
+  renameSync(tmp, join3(configDir, REPORT_KEY_STATE_FILE));
+}
+var VERSION_IN_OUTPUT = /(\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.+-]+)?)/;
+var VERSION_TIMEOUT_MS = 3e3;
+var CACHE_FILE = "framework-version.json";
+function findOnPath(binary2, pathValue = process.env.PATH) {
+  for (const dir of (pathValue ?? "").split(delimiter)) {
+    if (!dir) continue;
+    const candidate = join4(dir, binary2);
+    try {
+      accessSync(candidate, fsConstants2.X_OK);
+      if (statSync2(candidate).isFile()) return candidate;
+    } catch {
+    }
+  }
+  return null;
+}
+function cacheKey(path, stat) {
+  return `${path}\0${stat.size}\0${stat.mtimeMs}`;
+}
+function readCache(file) {
+  try {
+    const parsed = JSON.parse(readOwnerOnlyFile(file));
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+function writeCache(cacheDir, cache) {
+  try {
+    writeOwnerOnlyFileAtomic(
+      cacheDir,
+      CACHE_FILE,
+      `${JSON.stringify(cache)}
+`
+    );
+  } catch {
+  }
+}
+function spawnVersion(path) {
+  return new Promise((resolve6) => {
+    execFile(
+      path,
+      ["--version"],
+      { timeout: VERSION_TIMEOUT_MS, windowsHide: true, maxBuffer: 64 * 1024 },
+      (error, stdout) => {
+        if (error) return resolve6(null);
+        const match = VERSION_IN_OUTPUT.exec(String(stdout));
+        resolve6(match ? match[1] : null);
+      }
+    );
+  });
+}
+async function frameworkVersion(input) {
+  const found = findOnPath(input.binary, input.pathValue);
+  if (!found) return null;
+  let real;
+  let stat;
+  try {
+    real = realpathSync(found);
+    stat = statSync2(real);
+  } catch {
+    return null;
+  }
+  const file = join4(input.cacheDir, CACHE_FILE);
+  const cache = readCache(file);
+  const key = cacheKey(real, stat);
+  const hit = cache[key];
+  if (hit && hit.path === real) return hit.version;
+  const version = await spawnVersion(found);
+  if (version === null) return null;
+  for (const [k, entry] of Object.entries(cache)) {
+    if (entry.path === real) delete cache[k];
+  }
+  cache[key] = { path: real, size: stat.size, mtimeMs: stat.mtimeMs, version };
+  writeCache(input.cacheDir, cache);
+  return version;
+}
+var FILE = "agent-report-sessions.json";
+var KEEP = 32;
+var VALUE_MAX = 256;
+function clean(value) {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (trimmed.length === 0 || trimmed.length > VALUE_MAX) return null;
+  return trimmed;
+}
+function hookStatedValues(input) {
+  if (!input || typeof input !== "object") {
+    return { model: null, permissionMode: null };
+  }
+  const record2 = input;
+  let model = clean(record2.model);
+  if (model === null && record2.model && typeof record2.model === "object") {
+    const m = record2.model;
+    model = clean(m.id) ?? clean(m.name);
+  }
+  return { model, permissionMode: clean(record2.permission_mode) };
+}
+function readSessions(configDir) {
+  try {
+    const parsed = JSON.parse(
+      readOwnerOnlyFile(join5(configDir, FILE))
+    );
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+function recordHookStatedValues(configDir, sessionId, values, now = () => /* @__PURE__ */ new Date()) {
+  if (!sessionId || values.model === null && values.permissionMode === null) {
+    return;
+  }
+  try {
+    const sessions = readSessions(configDir);
+    const before = sessions[sessionId];
+    sessions[sessionId] = {
+      model: values.model ?? before?.model ?? null,
+      permissionMode: values.permissionMode ?? before?.permissionMode ?? null,
+      at: now().toISOString()
+    };
+    const kept = Object.entries(sessions).sort((a, b) => a[1].at < b[1].at ? 1 : -1).slice(0, KEEP);
+    writeOwnerOnlyFileAtomic(
+      configDir,
+      FILE,
+      `${JSON.stringify(Object.fromEntries(kept))}
+`
+    );
+  } catch {
+  }
+}
+function readHookStatedValues(configDir, sessionId) {
+  if (!sessionId) return { model: null, permissionMode: null };
+  const entry = readSessions(configDir)[sessionId];
+  return {
+    model: clean(entry?.model),
+    permissionMode: clean(entry?.permissionMode)
+  };
+}
+var LAST_CONFIGURATION_FILE = "last-configuration.json";
+function keepLastConfiguration(configDir, canonical) {
+  try {
+    writeOwnerOnlyFileAtomic(
+      configDir,
+      LAST_CONFIGURATION_FILE,
+      `${JSON.stringify(canonical, null, 2)}
+`
+    );
+  } catch {
+  }
+}
+function modelOf(stated, profile, env, sources) {
+  if (stated.model) return { value: stated.model, source: "hook" };
+  const fromEnv = profile.environmentModel(env);
+  if (fromEnv) return { value: fromEnv, source: "environment" };
+  const fromSettings = profile.settingsModel(sources);
+  if (fromSettings) return { value: fromSettings, source: "settings" };
+  return null;
+}
+function permissionsOf(stated, profile, sources) {
+  const settings = profile.settingsPermissions(sources);
+  if (stated.permissionMode) {
+    return {
+      mode: stated.permissionMode,
+      approval_policy: settings?.approval_policy ?? null,
+      sandbox_mode: settings?.sandbox_mode ?? null,
+      source: "hook"
+    };
+  }
+  if (settings && (settings.mode !== null || settings.approval_policy !== null || settings.sandbox_mode !== null)) {
+    return { ...settings, source: "settings" };
+  }
+  return null;
+}
+function signingKey(configDir, agentId) {
+  let key;
+  try {
+    key = readReportKey(configDir);
+  } catch {
+    return null;
+  }
+  if (!key || key.agentId.toLowerCase() !== agentId.toLowerCase()) return null;
+  const state = readReportKeyState(configDir);
+  if (state && state.fingerprint === key.fingerprint && state.state === "retired") {
+    return null;
+  }
+  return key;
+}
+async function buildAgentReport(input) {
+  const env = input.env ?? process.env;
+  const home = input.home ?? homedir2();
+  const { profile } = input;
+  if (input.hookStated) {
+    recordHookStatedValues(input.configDir, input.sessionId, input.hookStated);
+  }
+  const session = readHookStatedValues(input.configDir, input.sessionId);
+  const stated = {
+    model: input.hookStated?.model ?? session.model,
+    permissionMode: input.hookStated?.permissionMode ?? session.permissionMode
+  };
+  const sources = profile.readSources({ repoRoot: input.repoRoot, home, env });
+  const configuration = configurationDigest({
+    framework: profile.framework,
+    sources,
+    paths: { home, repo: input.repoRoot },
+    options: profile.canonicalOptions
+  });
+  keepLastConfiguration(input.configDir, configuration.canonical);
+  const key = signingKey(input.configDir, input.agentId);
+  const text = agentReportText({
+    agentId: input.agentId,
+    plugin: profile.plugin,
+    keyFingerprint: key?.fingerprint ?? null,
+    repositoryHost: input.commit.repositoryHost,
+    repoFullName: input.commit.repoFullName,
+    commitSha: input.commit.commitSha,
+    arrival: input.commit.arrival,
+    attribution: input.commit.attribution,
+    frameworkVersion: await frameworkVersion({
+      binary: profile.binary,
+      cacheDir: input.configDir,
+      pathValue: env.PATH
+    }),
+    pluginVersion: profile.pluginVersion(),
+    model: modelOf(stated, profile, env, sources),
+    permissions: permissionsOf(stated, profile, sources),
+    configuration: {
+      format: configuration.format,
+      digest: configuration.digest,
+      sources: configuration.sources
+    }
+  });
+  return key ? { text, signature: signAgentReport(key, text) } : { text };
+}
+async function postRegistration(input) {
+  const client2 = createManagementClient({
+    baseUrl: input.baseUrl,
+    agentId: input.agentId,
+    agentSecret: input.agentSecret,
+    fetchImpl: input.fetchImpl
+  });
+  try {
+    const { data, error, response } = await client2.POST(
+      "/agents/self/report-keys",
+      {
+        body: {
+          plugin: input.key.plugin,
+          public_key: input.key.publicKey,
+          proof: reportKeyProof(input.key)
+        }
+      }
+    );
+    if (data)
+      return { ok: true, state: data.state, fingerprint: data.fingerprint };
+    const code = error?.error?.code;
+    return { ok: false, status: response.status, code };
+  } catch {
+    return { ok: false };
+  }
+}
+async function ensureReportKey(input) {
+  try {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const key = loadOrCreateReportKey({
+        configDir: input.configDir,
+        agentId: input.agentId,
+        plugin: input.plugin,
+        now: input.now
+      });
+      const known = readReportKeyState(input.configDir);
+      if (!input.force && known && known.fingerprint === key.fingerprint && known.baseUrl === input.baseUrl && known.state !== "retired") {
+        return { ok: true, fingerprint: key.fingerprint, state: known.state };
+      }
+      const answer = await postRegistration({ ...input, key });
+      if (answer.ok) {
+        writeReportKeyState(input.configDir, {
+          fingerprint: key.fingerprint,
+          state: answer.state,
+          baseUrl: input.baseUrl,
+          at: (input.now?.() ?? /* @__PURE__ */ new Date()).toISOString()
+        });
+        return { ok: true, fingerprint: key.fingerprint, state: answer.state };
+      }
+      if (answer.status === 409 && answer.code === "report_key_retired") {
+        deleteReportKey(input.configDir);
+        continue;
+      }
+      return {
+        ok: false,
+        reason: answer.code ?? "registration_failed",
+        status: answer.status
+      };
+    }
+    return { ok: false, reason: "report_key_retired" };
+  } catch (error) {
+    return {
+      ok: false,
+      reason: error instanceof Error ? error.message : "report_key_failed"
+    };
+  }
 }
 
-// src/lib/diff-overlap.ts
+// src/hooks/post-tool-use-observation.ts
+import { execFileSync as execFileSync5, execSync } from "node:child_process";
+import { homedir as homedir5 } from "node:os";
+import { join as join12 } from "node:path";
+
+// ../coding-agent-core/src/hooks/post-tool-use-edit.ts
+import { execFileSync } from "node:child_process";
+import { readFileSync, statSync } from "node:fs";
+import { relative } from "node:path";
+
+// ../coding-agent-core/src/lib/edit-baseline.ts
+function baselineContent(rowsNewestFirst, options) {
+  const fragments = [];
+  for (const row of rowsNewestFirst) {
+    if (options.exclude?.(row)) continue;
+    if (row.fragment || !row.origin) {
+      fragments.push(row.contentAfter);
+      continue;
+    }
+    return [row.contentAfter, ...fragments].join("\n");
+  }
+  const head = options.headContent();
+  return [...head === null ? [] : [head], ...fragments].join("\n");
+}
+
+// ../coding-agent-core/src/lib/edit-contest.ts
+import { posix } from "node:path";
+var STRUCTURED_RECORD_LATENCY_MS = 3e3;
+var OTHER_AGENT_ACTIVE_MS = 10 * 60 * 1e3;
+function fileKey(path) {
+  return posix.normalize(path).replace(/^\.\//, "");
+}
+function landingInterval(row) {
+  const recorded = Date.parse(row.timestamp);
+  const start = row.windowStart ? Date.parse(row.windowStart) : recorded - STRUCTURED_RECORD_LATENCY_MS;
+  const end = row.windowEnd ? Date.parse(row.windowEnd) : recorded;
+  return Number.isNaN(start) || Number.isNaN(end) ? null : { start, end };
+}
+function overlaps(a, b) {
+  if (!a || !b) return true;
+  return a.start <= b.end && b.start <= a.end;
+}
+function isInferred(row) {
+  return row.origin === "inferred";
+}
+function claimInterval(row) {
+  const landing = landingInterval(row);
+  if (!landing || !row.claimStart) return landing;
+  const start = Date.parse(row.claimStart);
+  return Number.isNaN(start) ? null : { start, end: landing.end };
+}
+function inBaseline(other, row) {
+  if (!wasVisibleTo(other, row)) return false;
+  const otherLanding = landingInterval(other);
+  const realStart = landingInterval(row)?.start;
+  return otherLanding !== null && realStart !== void 0 && otherLanding.end < realStart;
+}
+function wasVisibleTo(other, row) {
+  const seen = row.baselineSeenId;
+  return seen != null && other.id != null && other.id <= seen;
+}
+function isContested(row, sameFile) {
+  if (!isInferred(row)) return false;
+  const claim = claimInterval(row);
+  return sameFile.some(
+    (other) => other.agentId !== row.agentId && overlaps(claim, landingInterval(other)) && !inBaseline(other, row)
+  );
+}
+function groupByFile(spans) {
+  const byFile = /* @__PURE__ */ new Map();
+  for (const span of spans) {
+    const key = fileKey(span.filePath);
+    const list = byFile.get(key);
+    if (list) list.push(span);
+    else byFile.set(key, [span]);
+  }
+  return byFile;
+}
+function uncontestedEdits(rows, spans) {
+  const byFile = groupByFile(spans);
+  return rows.filter(
+    (row) => !isContested(row, byFile.get(fileKey(row.filePath)) ?? [])
+  );
+}
+function contestSettleDelayMs(own, spans, agentId, nowMs) {
+  let newestInferredEnd = Number.NEGATIVE_INFINITY;
+  for (const row of own) {
+    if (!isInferred(row)) continue;
+    const end = landingInterval(row)?.end ?? Number.NEGATIVE_INFINITY;
+    newestInferredEnd = Math.max(newestInferredEnd, end);
+  }
+  const settlesAt = newestInferredEnd + STRUCTURED_RECORD_LATENCY_MS;
+  if (!(settlesAt > nowMs)) return 0;
+  const otherActive = spans.some(
+    (span) => span.agentId !== agentId && nowMs - Date.parse(span.timestamp) < OTHER_AGENT_ACTIVE_MS
+  );
+  return otherActive ? Math.min(settlesAt - nowMs, STRUCTURED_RECORD_LATENCY_MS) : 0;
+}
+
+// ../coding-agent-core/src/hooks/post-tool-use-edit.ts
+function asToolResult(toolResponse) {
+  return toolResponse !== null && typeof toolResponse === "object" ? toolResponse : {};
+}
+function defaultReadHeadContent(workingDir, relPath) {
+  try {
+    return execFileSync("git", ["show", `HEAD:${relPath}`], {
+      cwd: workingDir,
+      encoding: "utf8",
+      maxBuffer: 64 * 1024 * 1024,
+      stdio: ["ignore", "pipe", "ignore"]
+    });
+  } catch {
+    return null;
+  }
+}
+function defaultReadFileText(absPath) {
+  try {
+    return readFileSync(absPath, "utf8");
+  } catch {
+    return null;
+  }
+}
+function defaultReadMtimeMs(absPath) {
+  try {
+    return statSync(absPath).mtimeMs;
+  } catch {
+    return null;
+  }
+}
+function writeLanding(absPath, deps) {
+  const mtime = deps.readMtimeMs(absPath);
+  return mtime === null ? { start: deps.nowMs - STRUCTURED_RECORD_LATENCY_MS, end: deps.nowMs } : { start: mtime, end: mtime };
+}
+async function writeBaseline(args) {
+  const { result } = args;
+  if (typeof result.originalFile === "string") return result.originalFile;
+  if (result.type === "create") return "";
+  const history = await args.store.queryFileHistory({
+    workingDir: args.workingDir,
+    filePath: args.relPath
+  });
+  return baselineContent(history, {
+    exclude: (row) => row.agentId !== args.agentId && isInferred(row) && overlaps(claimInterval(row), args.landing),
+    headContent: () => args.readHeadContent(args.workingDir, args.relPath)
+  });
+}
+function wholeFileEdit(result, input) {
+  const original = result.originalFile;
+  const oldString = input.old_string ?? "";
+  if (typeof original !== "string" || oldString === "") return null;
+  if (result.userModified === true) return null;
+  if (!original.includes(oldString)) return null;
+  const newString = input.new_string ?? "";
+  const target = newString === "" && !oldString.endsWith("\n") && original.includes(`${oldString}
+`) ? `${oldString}
+` : oldString;
+  const after = input.replace_all ? original.split(target).join(newString) : original.replace(target, () => newString);
+  return { before: original, after };
+}
+function withDefaults(deps) {
+  return {
+    readHeadContent: deps?.readHeadContent ?? defaultReadHeadContent,
+    readMtimeMs: deps?.readMtimeMs ?? defaultReadMtimeMs,
+    readFileText: deps?.readFileText ?? defaultReadFileText,
+    nowMs: deps?.nowMs ?? Date.now()
+  };
+}
+function movedPast(onDisk, written) {
+  if (onDisk === null) return false;
+  return comparable(onDisk) !== comparable(written);
+}
+function comparable(text) {
+  return text.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
+}
+async function recordEditFromToolUse(input) {
+  if (input.toolName !== "Edit" && input.toolName !== "Write") return;
+  const absPath = input.toolInput.file_path;
+  if (!absPath) return;
+  const result = asToolResult(input.toolResponse);
+  if (result.staged === true) return;
+  const deps = withDefaults(input.deps);
+  const { workingDir, agentId } = input.sessionContext;
+  const relPath = relative(workingDir, absPath);
+  const landing = writeLanding(absPath, deps);
+  const onDisk = deps.readFileText(absPath);
+  const whole = input.toolName === "Edit" ? wholeFileEdit(result, input.toolInput) : null;
+  let contentBefore;
+  let contentAfter;
+  if (input.toolName === "Write") {
+    contentBefore = await writeBaseline({
+      store: input.store,
+      workingDir,
+      relPath,
+      agentId,
+      result,
+      landing,
+      readHeadContent: deps.readHeadContent
+    });
+    contentAfter = input.toolInput.content ?? "";
+  } else {
+    contentBefore = whole?.before ?? input.toolInput.old_string ?? "";
+    contentAfter = whole?.after ?? input.toolInput.new_string ?? "";
+  }
+  if (contentBefore === contentAfter) return;
+  await input.store.record({
+    workingDir,
+    filePath: relPath,
+    contentBefore,
+    contentAfter,
+    sessionId: input.sessionContext.sessionId,
+    agentId,
+    timestamp: new Date(deps.nowMs).toISOString(),
+    origin: "reported",
+    // An Edit kept as its strings, or an Edit or Write the disk has moved past.
+    fragment: whole === null && input.toolName === "Edit" ? true : movedPast(onDisk, contentAfter),
+    windowStart: new Date(landing.start).toISOString(),
+    windowEnd: new Date(landing.end).toISOString()
+  });
+}
+
+// ../coding-agent-core/src/lib/bash-command-timing.ts
+import {
+  chmodSync,
+  mkdirSync as mkdirSync2,
+  readFileSync as readFileSync3,
+  readdirSync as readdirSync2,
+  rmSync,
+  statSync as statSync3,
+  writeFileSync
+} from "node:fs";
+import { join } from "node:path";
+var TIMING_SUBDIR = "bash-timing";
+var STALE_MS = 60 * 60 * 1e3;
+function safeKey(key) {
+  return key.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 200) || "nokey";
+}
+function timingDir(rootDir) {
+  return join(rootDir, TIMING_SUBDIR);
+}
+function consumeBashCommandStart(input) {
+  const dir = timingDir(input.rootDir);
+  const file = join(dir, `${safeKey(input.key)}.txt`);
+  let result = null;
+  try {
+    const raw = readFileSync3(file, "utf8").trim();
+    const n = Number(raw);
+    if (Number.isFinite(n)) result = n;
+  } catch {
+    result = null;
+  }
+  try {
+    rmSync(file, { force: true });
+  } catch {
+  }
+  pruneStale(dir, input.nowMs);
+  return result;
+}
+function pruneStale(dir, nowMs) {
+  try {
+    for (const entry of readdirSync2(dir)) {
+      const p = join(dir, entry);
+      try {
+        if (nowMs - statSync3(p).mtimeMs > STALE_MS) rmSync(p, { force: true });
+      } catch {
+      }
+    }
+  } catch {
+  }
+}
+
+// ../coding-agent-core/src/lib/bash-edit-capture.ts
+import { execFileSync as execFileSync2 } from "node:child_process";
+import { lstatSync, readFileSync as readFileSync4, realpathSync as realpathSync2, statSync as statSync4 } from "node:fs";
+import { join as join6, posix as posix2, sep } from "node:path";
+
+// ../coding-agent-core/src/lib/edit-store.ts
+import { chmodSync as chmodSync2, existsSync, mkdirSync as mkdirSync3 } from "node:fs";
+import { join as join2 } from "node:path";
+
+// ../coding-agent-core/src/lib/sqlite-backend.ts
+import { createRequire } from "node:module";
+var localRequire = typeof __require === "function" ? __require : createRequire(import.meta.url);
+function suppressSqliteExperimentalWarning() {
+  const original = process.emitWarning;
+  process.emitWarning = ((warning, ...rest) => {
+    const optsOrType = rest[0];
+    const type2 = typeof optsOrType === "object" && optsOrType !== null ? optsOrType.type : optsOrType;
+    const name = typeof warning === "object" ? warning?.name : void 0;
+    const message = typeof warning === "string" ? warning : warning?.message ?? "";
+    const isSqliteExperimental = type2 === "ExperimentalWarning" || name === "ExperimentalWarning" || typeof message === "string" && message.includes("SQLite is an experimental");
+    if (isSqliteExperimental) return;
+    return original.call(process, warning, ...rest);
+  });
+  return () => {
+    process.emitWarning = original;
+  };
+}
+function namedParamsIn(sql) {
+  const names = /* @__PURE__ */ new Set();
+  const re = /[@:$]([A-Za-z_][A-Za-z0-9_]*)/g;
+  let m = re.exec(sql);
+  while (m !== null) {
+    names.add(m[1]);
+    m = re.exec(sql);
+  }
+  return names;
+}
+function pickKnownParams(params, known) {
+  if (!params) return params;
+  const out = {};
+  for (const key of Object.keys(params)) {
+    const bare = key.replace(/^[@:$]/, "");
+    if (known.has(bare)) out[bare] = params[key];
+  }
+  return out;
+}
+function adaptNodeSqlite(DatabaseSync) {
+  return {
+    kind: "node:sqlite",
+    open(dbPath) {
+      const db = new DatabaseSync(dbPath);
+      const wrapStatement = (sql) => {
+        const stmt = db.prepare(sql);
+        const known = namedParamsIn(sql);
+        return {
+          run(params) {
+            return stmt.run(pickKnownParams(params, known) ?? {});
+          },
+          get(params) {
+            return stmt.get(pickKnownParams(params, known) ?? {});
+          },
+          all(params) {
+            return stmt.all(pickKnownParams(params, known) ?? {});
+          }
+        };
+      };
+      return {
+        exec(sql) {
+          db.exec(sql);
+        },
+        prepare: wrapStatement,
+        pragma(directive) {
+          db.exec(`PRAGMA ${directive}`);
+        },
+        close() {
+          db.close();
+        }
+      };
+    }
+  };
+}
+function adaptBetterSqlite3(Database) {
+  return {
+    kind: "better-sqlite3",
+    open(dbPath) {
+      const db = new Database(dbPath);
+      const wrapStatement = (sql) => {
+        const stmt = db.prepare(sql);
+        const known = namedParamsIn(sql);
+        return {
+          // better-sqlite3 ignores extra keys already, but we sanitize too so
+          // both backends receive the exact same bind object.
+          run(params) {
+            const p = pickKnownParams(params, known);
+            return p ? stmt.run(p) : stmt.run();
+          },
+          get(params) {
+            const p = pickKnownParams(params, known);
+            return p ? stmt.get(p) : stmt.get();
+          },
+          all(params) {
+            const p = pickKnownParams(params, known);
+            return p ? stmt.all(p) : stmt.all();
+          }
+        };
+      };
+      return {
+        exec(sql) {
+          db.exec(sql);
+        },
+        prepare: wrapStatement,
+        pragma(directive) {
+          db.pragma(directive);
+        },
+        close() {
+          db.close();
+        }
+      };
+    }
+  };
+}
+function tryNodeSqlite() {
+  const restore = suppressSqliteExperimentalWarning();
+  try {
+    const mod = localRequire("node:sqlite");
+    if (!mod?.DatabaseSync) return null;
+    const backend2 = adaptNodeSqlite(mod.DatabaseSync);
+    const probe = backend2.open(":memory:");
+    probe.exec("CREATE TABLE __probe (x); DROP TABLE __probe;");
+    probe.close();
+    return backend2;
+  } catch {
+    return null;
+  } finally {
+    restore();
+  }
+}
+function tryBetterSqlite3() {
+  try {
+    const Database = localRequire("better-sqlite3");
+    return adaptBetterSqlite3(Database);
+  } catch {
+    return null;
+  }
+}
+var cachedBackend;
+function loadSqliteBackend() {
+  if (cachedBackend !== void 0) return cachedBackend;
+  cachedBackend = tryNodeSqlite() ?? tryBetterSqlite3() ?? null;
+  return cachedBackend;
+}
+
+// ../coding-agent-core/src/lib/edit-store.ts
+var backend = loadSqliteBackend();
+var warnedDegraded = false;
+function noopStore() {
+  if (!warnedDegraded) {
+    warnedDegraded = true;
+    process.stderr.write(
+      "[spellguard-plugin] edit-store unavailable (no SQLite backend: node:sqlite not flag-free on this Node and better-sqlite3 not installed). Edit history will not be recorded; commit-observation correlation is degraded. Run /spellguard-setup or upgrade to Node 24+ to enable it.\n"
+    );
+  }
+  return {
+    async record(_r) {
+    },
+    async queryByDir(_input) {
+      return [];
+    },
+    async queryByDirAllAgents(_input) {
+      return [];
+    },
+    async querySpansAllAgents(_input) {
+      return [];
+    },
+    async queryFileHistory(_input) {
+      return [];
+    },
+    async pruneOlderThan(_input) {
+    },
+    close() {
+    }
+  };
+}
+var ADDED_COLUMNS = [
+  ["origin", "TEXT"],
+  ["fragment", "INTEGER"],
+  ["window_start", "TEXT"],
+  ["window_end", "TEXT"],
+  ["claim_start", "TEXT"],
+  ["baseline_seen_id", "INTEGER"]
+];
+function ensureAddedColumns(db) {
+  const present = new Set(
+    db.prepare("SELECT name FROM pragma_table_info('edits')").all().map((column) => column.name)
+  );
+  for (const [name, type2] of ADDED_COLUMNS) {
+    if (present.has(name)) continue;
+    try {
+      db.exec(`ALTER TABLE edits ADD COLUMN ${name} ${type2}`);
+    } catch (err) {
+      if (!/duplicate column/i.test(String(err?.message))) throw err;
+    }
+  }
+}
+var SELECT_COLUMNS = `
+  id, working_dir AS workingDir, file_path AS filePath,
+  content_before AS contentBefore, content_after AS contentAfter,
+  session_id AS sessionId, agent_id AS agentId, timestamp, origin,
+  fragment, window_start AS windowStart, window_end AS windowEnd,
+  claim_start AS claimStart, baseline_seen_id AS baselineSeenId`;
+function fromRow(row) {
+  return { ...row, fragment: row.fragment === 1 || row.fragment === true };
+}
+function openEditStore(opts) {
+  if (!backend) return noopStore();
+  mkdirSync3(opts.rootDir, { recursive: true });
+  tryChmod(opts.rootDir, 448);
+  const dbPath = join2(opts.rootDir, "edits.db");
+  const db = backend.open(dbPath);
+  db.pragma("busy_timeout = 5000");
+  db.pragma("journal_mode = WAL");
+  db.pragma("synchronous = NORMAL");
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS edits (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      working_dir TEXT NOT NULL,
+      file_path TEXT NOT NULL,
+      content_before TEXT NOT NULL,
+      content_after TEXT NOT NULL,
+      session_id TEXT NOT NULL,
+      agent_id TEXT NOT NULL,
+      timestamp TEXT NOT NULL,
+      origin TEXT,
+      fragment INTEGER,
+      window_start TEXT,
+      window_end TEXT,
+      claim_start TEXT,
+      baseline_seen_id INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS edits_dir_ts ON edits (working_dir, timestamp);
+  `);
+  ensureAddedColumns(db);
+  const insert = db.prepare(`
+    INSERT INTO edits (working_dir, file_path, content_before, content_after,
+                       session_id, agent_id, timestamp, origin, fragment,
+                       window_start, window_end, claim_start, baseline_seen_id)
+    VALUES (@workingDir, @filePath, @contentBefore, @contentAfter, @sessionId,
+            @agentId, @timestamp, @origin, @fragment, @windowStart, @windowEnd,
+            @claimStart, @baselineSeenId)
+  `);
+  const queryStmt = db.prepare(`
+    SELECT ${SELECT_COLUMNS}
+    FROM edits
+    WHERE working_dir = @workingDir AND agent_id = @agentId
+      AND (@since IS NULL OR timestamp >= @since)
+    ORDER BY timestamp ASC
+  `);
+  const queryAllAgentsStmt = db.prepare(`
+    SELECT ${SELECT_COLUMNS}
+    FROM edits
+    WHERE working_dir = @workingDir AND (@since IS NULL OR timestamp >= @since)
+    ORDER BY timestamp ASC
+  `);
+  const queryFileStmt = db.prepare(`
+    SELECT ${SELECT_COLUMNS}
+    FROM edits
+    WHERE working_dir = @workingDir AND file_path = @filePath
+      AND (@since IS NULL OR timestamp >= @since)
+    ORDER BY timestamp DESC, id DESC
+  `);
+  const querySpansStmt = db.prepare(`
+    SELECT id, file_path AS filePath, agent_id AS agentId, timestamp, origin,
+           window_start AS windowStart, window_end AS windowEnd,
+           claim_start AS claimStart, baseline_seen_id AS baselineSeenId
+    FROM edits
+    WHERE working_dir = @workingDir AND (@since IS NULL OR timestamp >= @since)
+    ORDER BY timestamp ASC
+  `);
+  const pruneStmt = db.prepare("DELETE FROM edits WHERE timestamp < @cutoff");
+  pruneStmt.run({
+    cutoff: new Date(Date.now() - 24 * 60 * 60 * 1e3).toISOString()
+  });
+  for (const suffix of ["", "-wal", "-shm"]) {
+    const path = `${dbPath}${suffix}`;
+    if (existsSync(path)) tryChmod(path, 384);
+  }
+  return {
+    async record(r) {
+      insert.run({
+        ...r,
+        origin: r.origin ?? null,
+        fragment: r.fragment ? 1 : 0,
+        windowStart: r.windowStart ?? null,
+        windowEnd: r.windowEnd ?? null,
+        claimStart: r.claimStart ?? null,
+        baselineSeenId: r.baselineSeenId ?? null
+      });
+    },
+    async queryByDir(input) {
+      return queryStmt.all({
+        workingDir: input.workingDir,
+        agentId: input.agentId,
+        since: input.sinceIso ?? null
+      }).map(fromRow);
+    },
+    async queryByDirAllAgents(input) {
+      return queryAllAgentsStmt.all({
+        workingDir: input.workingDir,
+        since: input.sinceIso ?? null
+      }).map(fromRow);
+    },
+    async querySpansAllAgents(input) {
+      return querySpansStmt.all({
+        workingDir: input.workingDir,
+        since: input.sinceIso ?? null
+      });
+    },
+    async queryFileHistory(input) {
+      return queryFileStmt.all({
+        workingDir: input.workingDir,
+        filePath: input.filePath,
+        since: input.sinceIso ?? null
+      }).map(fromRow);
+    },
+    async pruneOlderThan(input) {
+      pruneStmt.run({ cutoff: input.olderThanIso });
+    },
+    close() {
+      db.close();
+    }
+  };
+}
+function tryChmod(path, mode) {
+  try {
+    chmodSync2(path, mode);
+  } catch {
+  }
+}
+
+// ../coding-agent-core/src/lib/bash-edit-capture.ts
+var WINDOW_SLACK_MS = 3e3;
+var COMMITTED_WINDOW_SLACK_MS = 1500;
+var DEFAULT_WINDOW_MS = 15e3;
+var MAX_FILE_BYTES = 2 * 1024 * 1024;
+var MAX_CANDIDATES = 500;
+var BINARY_SNIFF_BYTES = 8e3;
+var SECRET_FILE_RES = [
+  /^\.env(\.|$)/i,
+  /\.pem$/i,
+  /\.key$/i,
+  /\.p12$/i,
+  /\.pfx$/i,
+  /\.keystore$/i,
+  /\.jks$/i,
+  /^id_(rsa|dsa|ecdsa|ed25519)$/i
+];
+function defaultGitExec(gitRoot) {
+  return (args) => {
+    try {
+      return execFileSync2("git", args, {
+        cwd: gitRoot,
+        encoding: "utf8",
+        maxBuffer: 64 * 1024 * 1024,
+        stdio: ["ignore", "pipe", "ignore"]
+      });
+    } catch {
+      return null;
+    }
+  };
+}
+function defaultReadFileBytes(absPath) {
+  try {
+    return readFileSync4(absPath);
+  } catch {
+    return null;
+  }
+}
+function defaultStatMtimeMs(absPath) {
+  try {
+    return statSync4(absPath).mtimeMs;
+  } catch {
+    return null;
+  }
+}
+function defaultIsSymlink(absPath) {
+  try {
+    return lstatSync(absPath).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+function defaultRealPath(p) {
+  try {
+    return realpathSync2(p);
+  } catch {
+    return null;
+  }
+}
+function isWithin(child, parent) {
+  return child === parent || child.startsWith(parent.endsWith(sep) ? parent : parent + sep);
+}
+function isBinary(buf) {
+  const n = Math.min(buf.length, BINARY_SNIFF_BYTES);
+  for (let i = 0; i < n; i++) {
+    if (buf[i] === 0) return true;
+  }
+  return false;
+}
+function normalizeKey(p) {
+  return posix2.normalize(p).replace(/^\.\//, "");
+}
+function isSecretPath(path) {
+  const base = path.split("/").pop() ?? path;
+  return SECRET_FILE_RES.some((re) => re.test(base));
+}
+function parsePorcelainZ(out) {
+  const parts = out.split("\0");
+  const paths = [];
+  for (let i = 0; i < parts.length; i++) {
+    const entry = parts[i];
+    if (!entry || entry.length < 3) continue;
+    const code = entry.slice(0, 2);
+    const path = entry.slice(3);
+    if (code[0] === "R" || code[0] === "C" || code[1] === "R" || code[1] === "C") {
+      i++;
+    }
+    if (code === "D " || code === " D") continue;
+    if (code[0] === "U" || code[1] === "U" || code === "AA" || code === "DD")
+      continue;
+    if (path) paths.push(path);
+  }
+  return paths;
+}
+function collectCandidatePaths(gitExec, includeCommittedSet) {
+  const dirty = /* @__PURE__ */ new Set();
+  const status = gitExec([
+    "status",
+    "--porcelain=v1",
+    "-z",
+    "--untracked-files=all",
+    "--no-renames"
+  ]);
+  if (status) for (const p of parsePorcelainZ(status)) dirty.add(p);
+  const committed = /* @__PURE__ */ new Set();
+  if (includeCommittedSet) {
+    const out = gitExec([
+      "diff-tree",
+      "--no-commit-id",
+      "--name-only",
+      "-r",
+      "-z",
+      "--root",
+      "HEAD"
+    ]);
+    if (out) {
+      for (const p of out.split("\0")) if (p && !dirty.has(p)) committed.add(p);
+    }
+  }
+  return { dirty: [...dirty], committed: [...committed] };
+}
+function realCommandStart(input, fallback) {
+  const started = input.commandStartedAtMs;
+  return started !== void 0 && Number.isFinite(started) ? started : fallback;
+}
+function computeWindowStart(input) {
+  if (input.commandStartedAtMs != null && Number.isFinite(input.commandStartedAtMs)) {
+    return input.commandStartedAtMs - input.slack;
+  }
+  if (input.durationMs != null && input.durationMs >= 0) {
+    return input.nowMs - input.durationMs - input.slack;
+  }
+  return input.nowMs - DEFAULT_WINDOW_MS;
+}
+function selectFreshPaths(paths, gitRoot, realGitRoot, deps, windowStartMs) {
+  const fresh = [];
+  for (const path of paths) {
+    if (isSecretPath(path)) continue;
+    const abs = join6(gitRoot, path);
+    if (deps.isSymlink(abs)) continue;
+    const real = deps.realPath(abs);
+    if (real === null) continue;
+    if (realGitRoot !== null && !isWithin(real, realGitRoot)) continue;
+    const mtime = deps.statMtimeMs(abs);
+    if (mtime === null) continue;
+    if (mtime < windowStartMs) continue;
+    fresh.push(path);
+  }
+  return fresh;
+}
+function readReconcilableText(readFileBytes, abs) {
+  const buf = readFileBytes(abs);
+  if (!buf) return null;
+  if (buf.length > MAX_FILE_BYTES) return null;
+  if (isBinary(buf)) return null;
+  return buf.toString("utf8");
+}
+async function buildLedgerMap(store, gitRoot, nowMs) {
+  const sinceIso = new Date(nowMs - 24 * 60 * 60 * 1e3).toISOString();
+  let ledger = [];
+  try {
+    ledger = await store.queryByDirAllAgents({ workingDir: gitRoot, sinceIso });
+  } catch {
+    ledger = [];
+  }
+  const byPath = /* @__PURE__ */ new Map();
+  for (const e of ledger) {
+    const key = normalizeKey(e.filePath);
+    byPath.set(key, [e, ...byPath.get(key) ?? []]);
+  }
+  let seenId = 0;
+  for (const e of ledger) seenId = Math.max(seenId, e.id ?? 0);
+  return { byPath, seenId };
+}
+function editedByAnotherAgentDuring(rows, agentId, command) {
+  return rows.some(
+    (row) => row.agentId !== agentId && overlaps(landingInterval(row), command)
+  );
+}
+async function recordFreshEdits(args) {
+  const { store, freshPaths, input, gitExec, readFileBytes, nowMs } = args;
+  const now = new Date(nowMs).toISOString();
+  const command = { start: args.commandStartMs, end: nowMs };
+  const { byPath: rowsByPath, seenId } = await buildLedgerMap(
+    store,
+    input.gitRoot,
+    nowMs
+  );
+  const baseRef = input.isCommit && !input.skipCommittedSet ? "HEAD^" : "HEAD";
+  let recorded = 0;
+  for (const path of freshPaths) {
+    const contentAfter = readReconcilableText(
+      readFileBytes,
+      join6(input.gitRoot, path)
+    );
+    if (contentAfter === null) continue;
+    const key = normalizeKey(path);
+    const rows = rowsByPath.get(key) ?? [];
+    const witness = editedByAnotherAgentDuring(rows, input.agentId, command);
+    const contentBefore = witness ? contentAfter : baselineContent(rows, {
+      headContent: () => gitExec(["show", `${baseRef}:${path}`])
+    });
+    if (!witness && contentAfter === contentBefore) continue;
+    const row = {
+      workingDir: input.gitRoot,
+      filePath: path,
+      contentBefore,
+      contentAfter,
+      sessionId: input.sessionId,
+      agentId: input.agentId,
+      timestamp: now,
+      origin: "inferred",
+      fragment: false,
+      // When this command's own change could have landed: its real window.
+      windowStart: new Date(args.commandStartMs).toISOString(),
+      windowEnd: now,
+      // What a claim may hold: the selection window, slack included. A
+      // witness claims nothing.
+      claimStart: witness ? null : new Date(args.windowStartMs).toISOString(),
+      baselineSeenId: seenId
+    };
+    await store.record(row);
+    rowsByPath.set(key, [row, ...rows]);
+    recorded++;
+  }
+  return recorded;
+}
+async function captureBashEdits(input) {
+  const deps = input.deps ?? {};
+  const gitExec = deps.gitExec ?? defaultGitExec(input.gitRoot);
+  const readFileBytes = deps.readFileBytes ?? defaultReadFileBytes;
+  const selectDeps = {
+    statMtimeMs: deps.statMtimeMs ?? defaultStatMtimeMs,
+    isSymlink: deps.isSymlink ?? defaultIsSymlink,
+    realPath: deps.realPath ?? defaultRealPath
+  };
+  const nowMs = deps.nowMs ?? Date.now();
+  const openStore = deps.openStore ?? (() => openEditStore({ rootDir: input.editsRootDir }));
+  try {
+    const hasRealTiming = input.commandStartedAtMs != null && Number.isFinite(input.commandStartedAtMs) || input.durationMs != null && input.durationMs >= 0;
+    const includeCommittedSet = input.isCommit && !input.skipCommittedSet && hasRealTiming;
+    const { dirty, committed } = collectCandidatePaths(
+      gitExec,
+      includeCommittedSet
+    );
+    if (dirty.length === 0 && committed.length === 0)
+      return { recorded: 0, truncated: false };
+    const realGitRoot = selectDeps.realPath(input.gitRoot);
+    const dirtyWindowStart = computeWindowStart({
+      commandStartedAtMs: input.commandStartedAtMs,
+      durationMs: input.durationMs,
+      nowMs,
+      slack: WINDOW_SLACK_MS
+    });
+    const committedWindowStart = computeWindowStart({
+      commandStartedAtMs: input.commandStartedAtMs,
+      durationMs: input.durationMs,
+      nowMs,
+      slack: COMMITTED_WINDOW_SLACK_MS
+    });
+    const freshSet = /* @__PURE__ */ new Set([
+      ...selectFreshPaths(
+        dirty,
+        input.gitRoot,
+        realGitRoot,
+        selectDeps,
+        dirtyWindowStart
+      ),
+      ...selectFreshPaths(
+        committed,
+        input.gitRoot,
+        realGitRoot,
+        selectDeps,
+        committedWindowStart
+      )
+    ]);
+    let freshPaths = [...freshSet];
+    if (freshPaths.length === 0) return { recorded: 0, truncated: false };
+    let truncated = false;
+    if (freshPaths.length > MAX_CANDIDATES) {
+      truncated = true;
+      process.stderr.write(
+        `[bash-edit-capture] ${freshPaths.length} changed files exceed the ${MAX_CANDIDATES} per-command cap; attributing the first ${MAX_CANDIDATES} only.
+`
+      );
+      freshPaths = freshPaths.slice(0, MAX_CANDIDATES);
+    }
+    const store = openStore();
+    try {
+      const recorded = await recordFreshEdits({
+        store,
+        freshPaths,
+        input,
+        gitExec,
+        readFileBytes,
+        nowMs,
+        // The loose window: a file selected through either set was written no
+        // earlier than this, so a claim's window covers it.
+        windowStartMs: dirtyWindowStart,
+        commandStartMs: realCommandStart(input, dirtyWindowStart)
+      });
+      return { recorded, truncated };
+    } finally {
+      store.close();
+    }
+  } catch (err) {
+    process.stderr.write(
+      `[bash-edit-capture] reconcile failed: ${err?.message ?? err}
+`
+    );
+    return { recorded: 0, truncated: false };
+  }
+}
+
+// ../coding-agent-core/src/lib/commit-arrival.ts
+import { closeSync as closeSync2, openSync as openSync2, readSync, statSync as statSync5 } from "node:fs";
+var REFLOG_HEAD = /^([0-9a-f]{40}) ([0-9a-f]{40}) (.*) <([^>]*)> (\d+) ([+-]\d{4})$/;
+function parseReflogLine(line) {
+  const tab = line.indexOf("	");
+  const head = tab < 0 ? line : line.slice(0, tab);
+  const match = REFLOG_HEAD.exec(head.trimEnd());
+  if (!match) return null;
+  return {
+    newSha: match[2],
+    identName: match[3],
+    identEmail: match[4],
+    message: tab < 0 ? "" : line.slice(tab + 1).trimEnd()
+  };
+}
+var REBASE_STEP = /\(([a-z-]+)\)$/;
+var REBASE_ARRIVAL_STEPS = /* @__PURE__ */ new Set(["start", "finish", "abort"]);
+function mergeOutcome(text) {
+  if (text.startsWith("Fast-forward")) return "pulled";
+  if (text.startsWith("Merge made by")) return "made";
+  return "unknown";
+}
+function rebaseStep(action) {
+  const step = REBASE_STEP.exec(action)?.[1];
+  if (step === void 0) return "unknown";
+  return REBASE_ARRIVAL_STEPS.has(step) ? "pulled" : "replayed";
+}
+function classifyReflogAction(message) {
+  const colon = message.indexOf(": ");
+  const action = colon < 0 ? message : message.slice(0, colon);
+  const text = colon < 0 ? "" : message.slice(colon + 2);
+  switch (action) {
+    case "commit":
+    case "commit (initial)":
+    case "commit (merge)":
+      return "made";
+    case "commit (amend)":
+      return "amend";
+    case "commit (cherry-pick)":
+    case "cherry-pick":
+    case "revert":
+    case "am":
+      return "replayed";
+    default:
+      break;
+  }
+  const command = action.split(" ")[0];
+  switch (command) {
+    case "merge":
+      return mergeOutcome(text);
+    case "pull":
+      return REBASE_STEP.test(action) ? rebaseStep(action) : mergeOutcome(text);
+    case "rebase":
+      return rebaseStep(action);
+    case "checkout":
+    case "reset":
+    case "clone":
+      return "pulled";
+    default:
+      return "unknown";
+  }
+}
+function sameEmail(a, b) {
+  return a != null && b != null && a.trim().toLowerCase() === b.trim().toLowerCase();
+}
+function commitArrival(entry, commit) {
+  if (entry === null) return "unknown";
+  const kind = classifyReflogAction(entry.message);
+  if (kind === "pulled" || kind === "unknown") return kind;
+  const committedHere = commit.committerName === entry.identName && sameEmail(commit.committerEmail, entry.identEmail);
+  if (!committedHere) return "unknown";
+  if (kind === "amend") {
+    return sameEmail(commit.authorEmail, commit.committerEmail) ? "made" : "replayed";
+  }
+  return kind;
+}
+var REFLOG_TAIL_BYTES = 1024 * 1024;
+function findReflogEntry(reflogPath, sha) {
+  let fd;
+  try {
+    const size = statSync5(reflogPath).size;
+    const start = Math.max(0, size - REFLOG_TAIL_BYTES);
+    const buf = Buffer.alloc(size - start);
+    fd = openSync2(reflogPath, "r");
+    let read = 0;
+    while (read < buf.length) {
+      const n = readSync(fd, buf, read, buf.length - read, start + read);
+      if (n === 0) break;
+      read += n;
+    }
+    const lines = buf.toString("utf8", 0, read).split("\n");
+    for (const line of lines) {
+      const entry = parseReflogLine(line);
+      if (entry?.newSha === sha) return entry;
+    }
+    return null;
+  } catch {
+    return null;
+  } finally {
+    if (fd !== void 0) {
+      try {
+        closeSync2(fd);
+      } catch {
+      }
+    }
+  }
+}
+
+// ../coding-agent-core/src/lib/commit-observation-emitter.ts
+import { posix as posix3 } from "node:path";
+
+// ../coding-agent-core/src/lib/git-remote-canonicalizer.ts
+var GITHUB_HOST_ALIASES = /* @__PURE__ */ new Set(["github.com", "ssh.github.com"]);
+function canonicalizeGitRemote(raw) {
+  if (!raw || typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  const sshShortMatch = trimmed.match(
+    /^git@([\w.-]+):([^/]+)\/(.+?)(?:\.git)?$/
+  );
+  if (sshShortMatch) {
+    const host2 = sshShortMatch[1].toLowerCase();
+    if (!GITHUB_HOST_ALIASES.has(host2)) return null;
+    return {
+      host: "github.com",
+      owner: sshShortMatch[2].toLowerCase(),
+      repo: sshShortMatch[3].toLowerCase(),
+      isSsh: true
+    };
+  }
+  let url;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  const host = url.hostname.toLowerCase();
+  if (!GITHUB_HOST_ALIASES.has(host)) return null;
+  const isSsh = url.protocol === "ssh:";
+  if (!isSsh && url.protocol !== "https:" && url.protocol !== "http:")
+    return null;
+  const segments = url.pathname.replace(/^\/+/, "").split("/");
+  if (segments.length < 2) return null;
+  const [owner, repoRaw] = segments;
+  if (!owner || !repoRaw) return null;
+  const repo = repoRaw.replace(/\.git$/i, "");
+  return {
+    host: "github.com",
+    owner: owner.toLowerCase(),
+    repo: repo.toLowerCase(),
+    isSsh
+  };
+}
+var HOST_PATTERN = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/;
+var SEGMENT_PATTERN = /^[a-z0-9._-]+$/;
+function isGrantHost(host) {
+  return HOST_PATTERN.test(host);
+}
+function isPathSegment(segment) {
+  return SEGMENT_PATTERN.test(segment) && segment !== "." && segment !== "..";
+}
+function isPathPrefix(prefix) {
+  return prefix !== "" && prefix.split("/").every(isPathSegment);
+}
+function gitRoutingKey(host, pathPrefix) {
+  return host === "github.com" ? pathPrefix : `${host}/${pathPrefix}`;
+}
+function trimAsciiWhitespace(value) {
+  return value.replace(/^[\t\n\v\f\r ]+|[\t\n\v\f\r ]+$/g, "");
+}
+function normalizeGitPath(raw) {
+  let path = trimAsciiWhitespace(raw).replace(/^\/+|\/+$/g, "");
+  path = path.replace(/[A-Z]/g, (c) => c.toLowerCase());
+  if (path.endsWith(".git")) path = path.slice(0, -4);
+  const segments = path.split("/");
+  if (segments.length < 2 || !segments.every(isPathSegment)) return null;
+  return path;
+}
+var SCHEME_REMOTE_PATTERN = /^(https?|ssh):\/\/([^/?#]*)(\/[^?#]*)?$/i;
+function parseGitRemote(raw) {
+  if (!raw || typeof raw !== "string") return null;
+  const trimmed = trimAsciiWhitespace(raw);
+  let host;
+  let rawPath;
+  let isSsh;
+  const scp = /^git@([^:/]+):(.*)$/.exec(trimmed);
+  if (scp) {
+    host = scp[1];
+    rawPath = scp[2];
+    isSsh = true;
+  } else {
+    const match = SCHEME_REMOTE_PATTERN.exec(trimmed);
+    if (!match) return null;
+    const scheme = match[1].toLowerCase();
+    const authority = match[2];
+    rawPath = match[3] ?? "";
+    isSsh = scheme === "ssh";
+    const hostPort = authority.slice(authority.lastIndexOf("@") + 1);
+    const colon = hostPort.indexOf(":");
+    host = colon === -1 ? hostPort : hostPort.slice(0, colon);
+    if (colon !== -1) {
+      const port = hostPort.slice(colon + 1);
+      const defaultPort = scheme === "https" ? "443" : "80";
+      if (!/^[0-9]+$/.test(port)) return null;
+      if (!isSsh && port !== defaultPort) return null;
+    }
+  }
+  host = host.replace(/[A-Z]/g, (c) => c.toLowerCase());
+  if (isSsh && host === "ssh.github.com") host = "github.com";
+  if (!isGrantHost(host)) return null;
+  const path = normalizeGitPath(rawPath);
+  if (!path) return null;
+  return { host, path, isSsh };
+}
+
+// ../coding-agent-core/src/lib/github-grant-reader.ts
+import {
+  closeSync as closeSync3,
+  constants as fsConstants3,
+  fstatSync as fstatSync2,
+  lstatSync as lstatSync2,
+  openSync as openSync3,
+  readFileSync as readFileSync5,
+  readlinkSync
+} from "node:fs";
+import { platform as platform2 } from "node:os";
+import { dirname, join as join7 } from "node:path";
+var UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+var CURRENT_TARGET_PATTERN = /^generations\/(\d+)-([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/i;
+function isRecord(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+function readPrivateConfigFile(path) {
+  const flags = fsConstants3.O_RDONLY | (platform2() === "win32" ? 0 : fsConstants3.O_NOFOLLOW);
+  const fd = openSync3(path, flags);
+  try {
+    const stat = fstatSync2(fd);
+    if (!stat.isFile()) throw new Error("protected config path is not a file");
+    if (platform2() !== "win32" && (stat.mode & 63) !== 0) {
+      throw new Error("protected config file permissions are too broad");
+    }
+    return readFileSync5(fd, "utf8");
+  } finally {
+    closeSync3(fd);
+  }
+}
+function protectedArtifactSize(path) {
+  const flags = fsConstants3.O_RDONLY | (process.platform === "win32" ? 0 : fsConstants3.O_NOFOLLOW);
+  try {
+    const fd = openSync3(path, flags);
+    try {
+      const stat = fstatSync2(fd);
+      if (!stat.isFile()) return null;
+      if (process.platform !== "win32" && (stat.mode & 63) !== 0)
+        return null;
+      return stat.size;
+    } finally {
+      closeSync3(fd);
+    }
+  } catch {
+    return null;
+  }
+}
+function tokenArtifactIsUsable(path) {
+  const size = protectedArtifactSize(path);
+  return size !== null && size > 1;
+}
+function freezeGeneration(root, afterReadlink) {
+  const current = join7(root, "current");
+  try {
+    if (!lstatSync2(current).isSymbolicLink()) return { state: "unavailable" };
+  } catch (error) {
+    return error.code === "ENOENT" ? { state: "absent" } : { state: "unavailable" };
+  }
+  try {
+    const target = readlinkSync(current);
+    const match = CURRENT_TARGET_PATTERN.exec(target);
+    if (!match) return { state: "unavailable" };
+    const generations = join7(root, "generations");
+    const generation = join7(root, target);
+    const generationsStat = lstatSync2(generations);
+    const generationStat = lstatSync2(generation);
+    if (generationsStat.isSymbolicLink() || !generationsStat.isDirectory() || generationStat.isSymbolicLink() || !generationStat.isDirectory()) {
+      return { state: "unavailable" };
+    }
+    afterReadlink?.();
+    return {
+      state: "selected",
+      path: generation,
+      revision: match[1],
+      deliveryId: match[2]
+    };
+  } catch {
+    return { state: "unavailable" };
+  }
+}
+function selectFrozenGeneration(configDir, afterReadlink) {
+  const framework = freezeGeneration(
+    join7(configDir, "github-grants"),
+    afterReadlink
+  );
+  if (framework.state !== "absent") return framework;
+  return freezeGeneration(
+    join7(dirname(configDir), "github-grants"),
+    afterReadlink
+  );
+}
+function parseGenerationHeader(state, manifest, frozen) {
+  if (!isRecord(state) || state.protocolVersion !== 5) return null;
+  if (state.deliveryId !== frozen.deliveryId) return null;
+  if (state.grantSetRevision !== frozen.revision) return null;
+  if (!Array.isArray(state.grants) || !manifest.endsWith("\n")) return null;
+  const body = manifest.slice(0, -1);
+  const lines = body === "" ? [] : body.split("\n");
+  if (lines.length !== state.grants.length) return null;
+  return { grants: state.grants, lines };
+}
+function managedGrant(raw) {
+  return {
+    grantId: raw.grantId,
+    agentId: raw.agentId,
+    owner: raw.owner,
+    host: raw.host === void 0 || raw.host === "" ? "github.com" : raw.host,
+    pathPrefix: raw.pathPrefix === void 0 ? "" : raw.pathPrefix,
+    mode: raw.mode,
+    repositories: raw.repositoryNames,
+    scopedTokenId: raw.scopedTokenId,
+    expiresAt: raw.expiresAt
+  };
+}
+function frameworkGrant(raw) {
+  if (raw.provider !== "github" && raw.provider !== "gitlab" || raw.status !== "valid") {
+    return null;
+  }
+  const scope = isRecord(raw.scope) ? raw.scope : {};
+  if (raw.provider === "gitlab") {
+    if (typeof raw.host !== "string" || typeof raw.path_prefix !== "string") {
+      return null;
+    }
+    const host = raw.host.toLowerCase();
+    const pathPrefix = raw.path_prefix.toLowerCase();
+    return {
+      grantId: raw.grant_id,
+      agentId: raw.agent_id,
+      owner: gitRoutingKey(host, pathPrefix),
+      host,
+      pathPrefix,
+      mode: scope.mode,
+      repositories: scope.repository_names,
+      scopedTokenId: raw.scoped_token_id,
+      expiresAt: raw.expires_at
+    };
+  }
+  return {
+    grantId: raw.grant_id,
+    agentId: raw.agent_id,
+    owner: raw.github_org_login,
+    host: "github.com",
+    pathPrefix: "",
+    mode: scope.mode,
+    repositories: scope.repository_names,
+    scopedTokenId: raw.scoped_token_id,
+    expiresAt: raw.expires_at
+  };
+}
+function validGrantScope(grant, github) {
+  if (grant.mode === "all") {
+    if (grant.repositories !== void 0 && (!Array.isArray(grant.repositories) || grant.repositories.length > 0)) {
+      return false;
+    }
+    grant.repositories = [];
+    return true;
+  }
+  if (grant.mode !== "selected" || !Array.isArray(grant.repositories) || grant.repositories.length === 0) {
+    return false;
+  }
+  const repositories = /* @__PURE__ */ new Set();
+  for (const repo of grant.repositories) {
+    if (typeof repo !== "string" || repo !== repo.toLowerCase()) return false;
+    if (github) {
+      const [owner, name, ...extra] = repo.split("/");
+      if (owner !== grant.owner || !name || extra.length > 0) return false;
+    } else {
+      if (!repo.startsWith(`${grant.pathPrefix}/`)) return false;
+      const rest = repo.slice(grant.pathPrefix.length + 1);
+      if (!rest.split("/").every(isPathSegment)) return false;
+    }
+    if (repositories.has(repo)) return false;
+    repositories.add(repo);
+  }
+  return repositories.size === grant.repositories.length;
+}
+function validNormalizedGrant(grant, allowExpired = false) {
+  if (!UUID_PATTERN.test(grant.grantId) || !UUID_PATTERN.test(grant.agentId)) {
+    return false;
+  }
+  if (typeof grant.owner !== "string" || !grant.owner || grant.owner.trim() !== grant.owner) {
+    return false;
+  }
+  if (typeof grant.host !== "string" || typeof grant.pathPrefix !== "string" || !isGrantHost(grant.host) || grant.host === "gist.github.com") {
+    return false;
+  }
+  if (!grant.scopedTokenId.trim() || !Number.isFinite(Date.parse(grant.expiresAt))) {
+    return false;
+  }
+  const github = grant.host === "github.com";
+  if (github) {
+    grant.owner = grant.owner.toLowerCase();
+    if (!isPathSegment(grant.owner)) return false;
+    if (grant.pathPrefix === "") grant.pathPrefix = grant.owner;
+    if (grant.pathPrefix !== grant.owner) return false;
+  } else {
+    if (grant.pathPrefix === "") grant.pathPrefix = grant.owner;
+    if (!isPathPrefix(grant.pathPrefix)) return false;
+    if (grant.owner !== gitRoutingKey(grant.host, grant.pathPrefix)) {
+      return false;
+    }
+  }
+  if (!allowExpired && Date.parse(grant.expiresAt) <= Date.now()) return false;
+  return validGrantScope(grant, github);
+}
+function normalizeGrant(raw, revision, allowExpired = false) {
+  if (!isRecord(raw)) return null;
+  const managed = typeof raw.grantId === "string";
+  if (!managed && raw.grant_set_revision !== revision) return null;
+  const grant = managed ? managedGrant(raw) : frameworkGrant(raw);
+  if (!grant || !validNormalizedGrant(grant, allowExpired)) return null;
+  return grant;
+}
+function matchManifestGrant(generationPath, fields, grant, seen) {
+  let host;
+  let pathPrefix;
+  if (fields.length === 5) {
+    host = "github.com";
+    pathPrefix = fields[0];
+  } else if (fields.length === 7) {
+    host = fields[5];
+    pathPrefix = fields[6];
+    if (fields[0] !== gitRoutingKey(host, pathPrefix)) return null;
+  } else {
+    return null;
+  }
+  if (host !== grant.host || pathPrefix !== grant.pathPrefix) return null;
+  const [owner, grantId, tokenRelative, mode, repositories] = fields;
+  if (seen.has(grantId) || grantId !== grant.grantId) return null;
+  if (owner !== grant.owner || mode !== grant.mode) return null;
+  if (repositories !== grant.repositories.join(",")) return null;
+  if (tokenRelative !== `tokens/${grantId}`) return null;
+  if (!tokenArtifactIsUsable(join7(generationPath, tokenRelative))) return null;
+  seen.add(grantId);
+  return grant;
+}
+function resolveFromGeneration(frozen, state, manifest, remote, agentId) {
+  const header = parseGenerationHeader(state, manifest, frozen);
+  if (!header) return { state: "unavailable" };
+  const seen = /* @__PURE__ */ new Set();
+  const seenOwners = /* @__PURE__ */ new Set();
+  const pathSegments = remote.path.split("/").length;
+  let selected;
+  let selectedDepth = 0;
+  for (let index = 0; index < header.lines.length; index++) {
+    const fields = header.lines[index].split("	");
+    const grant = normalizeGrant(header.grants[index], frozen.revision, true);
+    if (!grant || grant.agentId !== agentId || seenOwners.has(grant.owner)) {
+      return { state: "unavailable" };
+    }
+    const matched = matchManifestGrant(frozen.path, fields, grant, seen);
+    if (!matched) return { state: "unavailable" };
+    seenOwners.add(grant.owner);
+    const depth = matched.pathPrefix.split("/").length;
+    const covers = matched.host === remote.host && remote.path.startsWith(`${matched.pathPrefix}/`) && (matched.host !== "github.com" || pathSegments === 2) && (matched.mode === "all" || matched.repositories.includes(remote.path));
+    if (covers && depth > selectedDepth) {
+      selected = matched;
+      selectedDepth = depth;
+    }
+  }
+  if (!selected) return { state: "unavailable" };
+  return {
+    state: Date.parse(selected.expiresAt) <= Date.now() ? "expired" : "available",
+    scopedTokenId: selected.scopedTokenId,
+    expiresAt: selected.expiresAt
+  };
+}
+function manifestGrantHosts(manifest) {
+  const hosts = /* @__PURE__ */ new Set();
+  for (const line of manifest.split("\n")) {
+    if (line === "") continue;
+    const fields = line.split("	");
+    if (fields.length === 5) {
+      hosts.add("github.com");
+    } else if (fields.length === 7 && fields[0] === gitRoutingKey(fields[5], fields[6]) && isGrantHost(fields[5]) && fields[5] !== "gist.github.com") {
+      hosts.add(fields[5]);
+    }
+  }
+  return hosts;
+}
+function resolveActiveGithubGrantCredential(configDir, remoteUrl, agentId, options = {}) {
+  const selected = selectFrozenGeneration(
+    configDir,
+    options.afterCurrentReadlink
+  );
+  if (selected.state !== "selected") return selected;
+  const remote = remoteUrl ? parseGitRemote(remoteUrl) : null;
+  if (!remote) return { state: "unattributed" };
+  let manifest = null;
+  try {
+    manifest = readPrivateConfigFile(join7(selected.path, "manifest.tsv"));
+  } catch {
+    manifest = null;
+  }
+  if (remote.host !== "github.com" && (manifest === null || !manifestGrantHosts(manifest).has(remote.host))) {
+    return { state: "unattributed" };
+  }
+  if (manifest === null) return { state: "unavailable" };
+  try {
+    const state = JSON.parse(
+      readPrivateConfigFile(join7(selected.path, "state.json"))
+    );
+    return resolveFromGeneration(selected, state, manifest, remote, agentId);
+  } catch {
+    return { state: "unavailable" };
+  }
+}
+
+// ../coding-agent-core/src/lib/commit-report-repository.ts
+var DEFAULT_REPORT_HOSTS = { "github.com": "github" };
+var SEGMENT = /^[a-z0-9_.][a-z0-9_.-]*$/;
+var MAX_SEGMENTS = 22;
+function repositoryPath(rawPath) {
+  const path = rawPath.replace(/^\/+/, "").replace(/\/+$/, "").replace(/\.git$/i, "").toLowerCase();
+  const segments = path.split("/");
+  if (segments.length < 2 || segments.length > MAX_SEGMENTS) return null;
+  if (!segments.every((s) => SEGMENT.test(s) && !/^\.+$/.test(s))) {
+    return null;
+  }
+  return path;
+}
+function hostAndPath(raw) {
+  const trimmed = raw.trim();
+  const scp = /^[\w.-]+@([\w.-]+):(?!\/\/)(.+)$/.exec(trimmed);
+  if (scp) return { host: scp[1].toLowerCase(), path: scp[2] };
+  let url;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (!["https:", "http:", "ssh:"].includes(url.protocol)) return null;
+  return { host: url.hostname.toLowerCase(), path: url.pathname };
+}
+function reportRepository(remoteUrl, hosts = DEFAULT_REPORT_HOSTS) {
+  if (!remoteUrl || typeof remoteUrl !== "string") return null;
+  const github = canonicalizeGitRemote(remoteUrl);
+  if (github) {
+    return hosts[github.host] === "github" ? {
+      forge: "github",
+      host: github.host,
+      name: `${github.owner}/${github.repo}`
+    } : null;
+  }
+  const parsed = hostAndPath(remoteUrl);
+  if (!parsed) return null;
+  const forge = Object.hasOwn(hosts, parsed.host) ? hosts[parsed.host] : null;
+  if (forge !== "gitlab") return null;
+  const name = repositoryPath(parsed.path);
+  return name ? { forge, host: parsed.host, name } : null;
+}
+function isGithubComRepository(repository) {
+  return repository.forge === "github" && repository.host === "github.com";
+}
+function grantedGitlabRepository(remoteUrl, configDir, agentId) {
+  if (!configDir || !/^https:\/\//i.test(remoteUrl.trim())) return null;
+  const remote = parseGitRemote(remoteUrl);
+  if (!remote || remote.host === "github.com" || remote.isSsh) return null;
+  const grant = resolveActiveGithubGrantCredential(
+    configDir,
+    remoteUrl,
+    agentId
+  );
+  if (grant.state !== "available") return null;
+  return { forge: "gitlab", host: remote.host, name: remote.path };
+}
+
+// ../coding-agent-core/src/lib/diff-overlap.ts
 function linesAddedByEdit(edit) {
   const before = /* @__PURE__ */ new Set();
   for (const line of edit.contentBefore.split("\n")) {
@@ -5560,59 +7217,74 @@ function computeAttribution(input) {
   };
 }
 
-// src/lib/git-remote-canonicalizer.ts
-var GITHUB_HOST_ALIASES = /* @__PURE__ */ new Set(["github.com", "ssh.github.com"]);
-function canonicalizeGitRemote(raw) {
-  if (!raw || typeof raw !== "string") return null;
-  const trimmed = raw.trim();
-  const sshShortMatch = trimmed.match(
-    /^git@([\w.-]+):([^/]+)\/(.+?)(?:\.git)?$/
-  );
-  if (sshShortMatch) {
-    const host2 = sshShortMatch[1].toLowerCase();
-    if (!GITHUB_HOST_ALIASES.has(host2)) return null;
-    return {
-      host: "github.com",
-      owner: sshShortMatch[2].toLowerCase(),
-      repo: sshShortMatch[3].toLowerCase(),
-      isSsh: true
-    };
-  }
-  let url;
-  try {
-    url = new URL(trimmed);
-  } catch {
-    return null;
-  }
-  const host = url.hostname.toLowerCase();
-  if (!GITHUB_HOST_ALIASES.has(host)) return null;
-  const isSsh = url.protocol === "ssh:";
-  if (!isSsh && url.protocol !== "https:" && url.protocol !== "http:")
-    return null;
-  const segments = url.pathname.replace(/^\/+/, "").split("/");
-  if (segments.length < 2) return null;
-  const [owner, repoRaw] = segments;
-  if (!owner || !repoRaw) return null;
-  const repo = repoRaw.replace(/\.git$/i, "");
-  return {
-    host: "github.com",
-    owner: owner.toLowerCase(),
-    repo: repo.toLowerCase(),
-    isSsh
-  };
-}
-
-// src/lib/commit-observation-emitter.ts
+// ../coding-agent-core/src/lib/commit-observation-emitter.ts
 function normalizePath(p) {
   return posix3.normalize(p).replace(/^\.\//, "");
 }
+var TOO_LONG_TASK_ID = "invalid:too_long";
+function requestMember(request) {
+  if (request.context === "watcher") return { context: "watcher" };
+  const taskId = request.taskId?.trim() ?? "";
+  if (taskId.length === 0) return { context: request.context };
+  return {
+    context: request.context,
+    task_id: taskId.length <= 128 ? taskId : TOO_LONG_TASK_ID
+  };
+}
+function sessionTaskId(env = process.env) {
+  const value = env.SPELLGUARD_TASK_ID?.trim();
+  return value ? value : null;
+}
 function defaultSleep(ms) {
-  return new Promise((resolve2) => setTimeout(resolve2, ms));
+  return new Promise((resolve6) => setTimeout(resolve6, ms));
+}
+var AGENT_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+async function agentReportFor(input) {
+  if (!AGENT_UUID.test(input.agentId)) return null;
+  try {
+    await ensureReportKey({
+      configDir: input.configDir,
+      agentId: input.agentId,
+      agentSecret: input.agentSecret,
+      baseUrl: input.apiBase,
+      plugin: input.plugin,
+      fetchImpl: input.fetch
+    });
+    return await buildAgentReport({
+      profile: input.profile,
+      configDir: input.configDir,
+      agentId: input.agentId,
+      sessionId: input.sessionId,
+      repoRoot: input.repoRoot,
+      hookStated: input.hookStated,
+      commit: {
+        repositoryHost: input.repositoryHost,
+        repoFullName: input.repoFullName,
+        commitSha: input.commitSha,
+        arrival: input.arrival ?? null,
+        attribution: input.attribution
+      }
+    });
+  } catch (err) {
+    console.error("[commit-observation-emitter] agent report not built:", {
+      sha: input.commitSha,
+      error: err instanceof Error ? err.message : String(err)
+    });
+    return null;
+  }
+}
+function refusalCode(error) {
+  return error?.error?.code;
 }
 async function emitCommitObservation(input) {
-  const canon = canonicalizeGitRemote(input.remoteUrl);
-  if (!canon) return;
-  const repoFullName = `${canon.owner}/${canon.repo}`;
+  const repository = reportRepository(input.remoteUrl, input.reportHosts) ?? (input.reportHosts ? null : grantedGitlabRepository(
+    input.remoteUrl,
+    input.configDir,
+    input.agentId
+  ));
+  if (!repository) return;
+  const githubCom = isGithubComRepository(repository);
+  const repoFullName = githubCom ? repository.name : `${repository.host}/${repository.name}`;
   let rawCommitDiff;
   try {
     rawCommitDiff = await input.diffProvider(input.commitEvent.sha);
@@ -5677,7 +7349,10 @@ async function emitCommitObservation(input) {
   const payload = {
     kind: "commit_observation",
     commit_sha: input.commitEvent.sha,
-    repo_full_name: repoFullName,
+    // A GitHub.com report keeps the `repo_full_name` every server reads. Any
+    // other names its forge, host and path in `repository`, which a server
+    // from before #2282 refuses rather than misfiling under GitHub.
+    ...githubCom ? { repo_full_name: repository.name } : { repository: { ...repository } },
     branch: input.commitEvent.branch,
     parent_sha: input.commitEvent.parentSha,
     // `parentShas` carries every parent for merge commits, alongside
@@ -5694,8 +7369,14 @@ async function emitCommitObservation(input) {
     committer_name: input.commitEvent.committerName,
     committer_email: input.commitEvent.committerEmail,
     message: input.commitEvent.message,
-    session_id: input.sessionContext.sessionId
+    session_id: input.sessionContext.sessionId,
+    // How the commit reached this machine, and which plugin says so (#2283).
+    // The server counts a report against the unregistered-agent rule only
+    // when this machine made the commit.
+    arrival: input.commitEvent.arrival,
+    plugin: input.plugin
   };
+  if (input.request) payload.request = requestMember(input.request);
   if (hasAgentAttribution) {
     payload.agent_id = input.sessionContext.agentId;
     payload.agent_attribution = {
@@ -5713,6 +7394,30 @@ async function emitCommitObservation(input) {
       }))
     };
   }
+  const agentReport = !input.configDir || !input.reportProfile || repository.host !== "github.com" && repository.host !== "gitlab.com" ? null : await agentReportFor({
+    apiBase: input.apiBase,
+    agentId: input.agentId,
+    agentSecret: input.agentSecret,
+    fetch: input.fetch,
+    // Only a framework that signs agent reports passes a profile, and
+    // the profile names it.
+    plugin: input.reportProfile.plugin,
+    profile: input.reportProfile,
+    configDir: input.configDir,
+    sessionId: input.sessionContext.sessionId,
+    repoRoot: input.workingDir,
+    repositoryHost: repository.host,
+    repoFullName: repository.name,
+    commitSha: input.commitEvent.sha,
+    arrival: input.commitEvent.arrival,
+    attribution: hasAgentAttribution ? {
+      agentAttributedLines: attribution.agentAttributedLines,
+      totalChangedLines: attribution.totalChangedLines,
+      files: Object.keys(attribution.perFile).length
+    } : null,
+    hookStated: input.hookStated
+  });
+  if (agentReport) payload.agent_report = agentReport;
   const api = createManagementClient({
     baseUrl: input.apiBase,
     agentId: input.agentId,
@@ -5720,9 +7425,21 @@ async function emitCommitObservation(input) {
     fetchImpl: input.fetch
   });
   try {
-    const { error, response } = await api.POST("/observations/commit", {
+    let { error, response } = await api.POST("/observations/commit", {
       body: payload
     });
+    const code = response.status === 422 || response.status === 400 ? refusalCode(error) ?? "validation_error" : void 0;
+    if (agentReport && (code === "report_signature_invalid" || code === "agent_report_mismatch" || response.status === 400)) {
+      console.error("[commit-observation-emitter] agent report refused:", {
+        code,
+        sha: input.commitEvent.sha,
+        repo_full_name: repoFullName
+      });
+      const retryPayload = code === "report_signature_invalid" ? { ...payload, agent_report: { text: agentReport.text } } : (({ agent_report: _dropped, ...rest }) => rest)(payload);
+      ({ error, response } = await api.POST("/observations/commit", {
+        body: retryPayload
+      }));
+    }
     if (error) {
       console.error("[commit-observation-emitter] POST failed:", {
         status: response.status,
@@ -5741,7 +7458,7 @@ async function emitCommitObservation(input) {
   }
 }
 
-// src/lib/git-command-parser.ts
+// ../coding-agent-core/src/lib/git-command-parser.ts
 var WHITESPACE = /\s/;
 var SHELL_WRAPPERS = ["sh", "bash", "zsh", "dash", "ksh"];
 var SHELL_LONG_VALUE_OPTIONS = /* @__PURE__ */ new Set(["--rcfile", "--init-file"]);
@@ -5994,16 +7711,16 @@ function tokenizeShellCommandDetailed(command, depth = 0) {
   };
   const readRedirectionTarget = (redirection) => {
     if (redirection.heredoc) {
-      const delimiter = readWord(redirection.next);
-      const text = command.slice(redirection.next, delimiter?.next);
-      if (!delimiter || expandingDelimiter(text)) return null;
+      const delimiter2 = readWord(redirection.next);
+      const text = command.slice(redirection.next, delimiter2?.next);
+      if (!delimiter2 || expandingDelimiter(text)) return null;
       heredocs.push({
-        delimiter: delimiter.value,
+        delimiter: delimiter2.value,
         stripTabs: redirection.stripTabs,
-        expand: !delimiter.quoted,
+        expand: !delimiter2.quoted,
         owner: segments.length
       });
-      return delimiter.next;
+      return delimiter2.next;
     }
     const target = readWord(redirection.next);
     if (!target) return null;
@@ -7130,11 +8847,11 @@ function isAmendCommit(cmd) {
   });
 }
 
-// src/lib/git-root.ts
-import { execFileSync as execFileSync2 } from "node:child_process";
+// ../coding-agent-core/src/lib/git-root.ts
+import { execFileSync as execFileSync3 } from "node:child_process";
 function resolveGitRoot(cwd) {
   try {
-    return execFileSync2("git", ["-C", cwd, "rev-parse", "--show-toplevel"], {
+    return execFileSync3("git", ["-C", cwd, "rev-parse", "--show-toplevel"], {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"]
     }).trim();
@@ -7143,7 +8860,7 @@ function resolveGitRoot(cwd) {
   }
 }
 
-// src/lib/git-show-parser.ts
+// ../coding-agent-core/src/lib/git-show-parser.ts
 var DIFF_HEADER = /^diff --git /;
 var PLUS_PLUS_PLUS = /^\+\+\+ (?:b\/(.+)|\/dev\/null\s*$)/;
 var MINUS_MINUS_MINUS = /^--- (?:a\/(.+)|\/dev\/null\s*$)/;
@@ -7205,7 +8922,757 @@ function parseShowDiff(output) {
   return result;
 }
 
-// src/lib/observation-emitter.ts
+// ../coding-agent-core/src/lib/github-command-target.ts
+import { homedir } from "node:os";
+import { isAbsolute, join as join8, resolve as resolvePath } from "node:path";
+
+// ../coding-agent-core/src/lib/shell-tool.ts
+var SHELL_TOOL_NAMES = [
+  "Bash",
+  "bash",
+  "Shell",
+  "shell",
+  "local_shell",
+  "exec",
+  "exec_command",
+  "Execute",
+  "execute_command",
+  "run_command",
+  "run_terminal_cmd",
+  "run_terminal_command",
+  "run_in_terminal",
+  "run_shell_command",
+  "PowerShell"
+];
+var SHELL_TOOL_NAME_SET = new Set(SHELL_TOOL_NAMES);
+var UNREADABLE_SHELL_COMMAND_MESSAGE = "Spellguard could not read the command this shell tool runs, so it cannot check the GitHub credential for it, and the call is blocked. The host sent the shell call in a shape Spellguard does not recognise. This is NOT a credential failure: nothing needs repairing or re-authorizing.";
+var MAX_SHELL_COMMAND_LENGTH = 128 * 1024;
+var OVERLONG_SHELL_COMMAND_MESSAGE = `This shell command is longer than the ${MAX_SHELL_COMMAND_LENGTH.toLocaleString("en-US")} characters Spellguard reads, so it cannot check the GitHub credential for it, and the call is blocked. Write long content to a file with the file-editing tool, or split the command into shorter ones. This is NOT a credential failure: nothing needs repairing or re-authorizing.`;
+var NON_SHELL_COMMAND_TOOLS = /* @__PURE__ */ new Set(["apply_patch"]);
+var COMMAND_FIELDS = ["command", "cmd", "CommandLine", "command_line"];
+var EXECUTION_DIRECTORY_FIELDS = [
+  "workdir",
+  "cwd",
+  "working_directory",
+  "Cwd"
+];
+var POWERSHELL_GIT_ENVIRONMENT = /env:\s*[\\/]?\{?\s*GIT_|\[(?:system\.)?environment\]/i;
+var POWERSHELL_LOCATION = /(?:^|[;|&{(\n=,])\s*(?:cd|chdir|sl|set-location|pushd|push-location|popd|pop-location)(?![\w-])|\.SetLocation\b|\.InvokeScript\b|currentdirectory|\biex\b|invoke-expression|invoke-command|\bicm\b|\[scriptblock\]|(?:^|[\s;&|({])[&.]\s*[($'"]|\s-C\s+\S*\\|--git-dir|--work-tree/i;
+function powerShellRisk(toolName, args) {
+  if (!/powershell|pwsh/i.test(toolName)) return "none";
+  const text = args.join(" ");
+  if (POWERSHELL_GIT_ENVIRONMENT.test(text)) return "git-environment";
+  return POWERSHELL_LOCATION.test(text) ? "location" : "none";
+}
+function isShellCommandTool(toolName) {
+  return !NON_SHELL_COMMAND_TOOLS.has(toolName);
+}
+function readShellCommand(toolName, toolInput) {
+  if (!isShellCommandTool(toolName)) return { kind: "none" };
+  const commands = /* @__PURE__ */ new Set();
+  for (const field of COMMAND_FIELDS) {
+    const command = commandLineOf(toolInput[field], toolInput.args);
+    if (command !== void 0) commands.add(command);
+  }
+  if (commands.size === 1) {
+    const [command] = commands;
+    return command.length > MAX_SHELL_COMMAND_LENGTH ? { kind: "unreadable", message: OVERLONG_SHELL_COMMAND_MESSAGE } : { kind: "command", command };
+  }
+  const unreadable = {
+    kind: "unreadable",
+    message: UNREADABLE_SHELL_COMMAND_MESSAGE
+  };
+  if (commands.size > 1) return unreadable;
+  return SHELL_TOOL_NAME_SET.has(toolName) ? unreadable : { kind: "none" };
+}
+function shellExecutionDirectoryOf(toolInput) {
+  const named = /* @__PURE__ */ new Set();
+  for (const field of EXECUTION_DIRECTORY_FIELDS) {
+    const value = toolInput[field];
+    if (typeof value === "string" && value.length > 0) named.add(value);
+  }
+  if (named.size === 0) return { kind: "unnamed" };
+  if (named.size > 1) return { kind: "conflicting" };
+  const [path] = named;
+  return { kind: "named", path };
+}
+function commandLineOf(value, args) {
+  if (typeof value === "string") {
+    const rest = stringArray(args);
+    return rest && rest.length > 0 ? [value, ...rest.map(quoteShellWord)].join(" ") : value;
+  }
+  const argv = stringArray(value);
+  return argv && argv.length > 0 ? argv.map(quoteShellWord).join(" ") : void 0;
+}
+function stringArray(value) {
+  return Array.isArray(value) && value.every((w) => typeof w === "string") ? value : void 0;
+}
+function quoteShellWord(word) {
+  if (/^[A-Za-z0-9_@%+=:,./-]+$/.test(word)) return word;
+  return `'${word.replace(/'/g, `'\\''`)}'`;
+}
+
+// ../coding-agent-core/src/lib/github-command-target.ts
+var PUSH_VALUE_OPTIONS = /* @__PURE__ */ new Set([
+  "-o",
+  "--push-option",
+  "--receive-pack",
+  "--exec"
+]);
+function literalPath(value) {
+  if (value === void 0 || value.length === 0) return false;
+  if (value.startsWith("-")) return false;
+  if (value.includes("$") || value.includes("`")) return false;
+  if (value.startsWith("~") && value !== "~" && !value.startsWith("~/")) {
+    return false;
+  }
+  return true;
+}
+function expandHome(value) {
+  if (value === "~") return homedir();
+  if (value.startsWith("~/")) return join8(homedir(), value.slice(2));
+  return value;
+}
+function isRootedPath(value) {
+  return isAbsolute(value) || value === "~" || value.startsWith("~/");
+}
+function pushRepository(args) {
+  const named = pushRepositoryWords(args);
+  return named.positional ?? named.repoOption;
+}
+function pushRepositoryWords(args) {
+  let repoOption;
+  for (let index = 0; index < args.length; index++) {
+    const word = args[index];
+    if (word === "--") return { positional: args[index + 1], repoOption };
+    if (!word.startsWith("-")) return { positional: word, repoOption };
+    const option = readPushOption(word, args[index + 1]);
+    if (option.repo !== void 0) repoOption = option.repo;
+    if (option.consumesNext) index++;
+  }
+  return { repoOption };
+}
+var PUSH_LONG_OPTIONS = [
+  "--all",
+  "--branches",
+  "--prune",
+  "--mirror",
+  "--dry-run",
+  "--porcelain",
+  "--delete",
+  "--tags",
+  "--follow-tags",
+  "--signed",
+  "--no-signed",
+  "--atomic",
+  "--no-atomic",
+  "--push-option",
+  "--receive-pack",
+  "--exec",
+  "--force",
+  "--force-with-lease",
+  "--no-force-with-lease",
+  "--force-if-includes",
+  "--no-force-if-includes",
+  "--repo",
+  "--set-upstream",
+  "--thin",
+  "--no-thin",
+  "--quiet",
+  "--verbose",
+  "--progress",
+  "--no-progress",
+  "--recurse-submodules",
+  "--no-recurse-submodules",
+  "--verify",
+  "--no-verify",
+  "--ipv4",
+  "--ipv6"
+];
+function pushLongOption(name) {
+  if (PUSH_LONG_OPTIONS.includes(name)) return name;
+  const matches = PUSH_LONG_OPTIONS.filter((option) => option.startsWith(name));
+  return matches.length === 1 ? matches[0] : name;
+}
+function readPushOption(word, next) {
+  if (!word.startsWith("--")) {
+    return { consumesNext: /^-[A-Za-z0-9]*o$/.test(word) };
+  }
+  const equals = word.indexOf("=");
+  const name = pushLongOption(equals < 0 ? word : word.slice(0, equals));
+  const inline = equals < 0 ? void 0 : word.slice(equals + 1);
+  const takesValue2 = name === "--repo" || PUSH_VALUE_OPTIONS.has(name);
+  return {
+    repo: name === "--repo" ? inline ?? next : void 0,
+    consumesNext: takesValue2 && inline === void 0
+  };
+}
+var GIT_REDIRECTING_ENV = /^(?:GIT_DIR|GIT_WORK_TREE|GIT_NAMESPACE|GIT_CONFIG\w*)$/;
+function pushTargetHiddenReason(words, args) {
+  for (const name of segmentAssignments(words).keys()) {
+    if (GIT_REDIRECTING_ENV.test(name)) {
+      return `the push sets ${name}, which can redirect which repository it writes to`;
+    }
+  }
+  const mode = segmentXargsMode(words);
+  if (mode === "none") return null;
+  const { positional, repoOption } = pushRepositoryWords(args);
+  const placeholder = segmentXargsReplaceString(words);
+  const fromInput = mode === "append" ? positional === void 0 : placeholder !== null && [positional, repoOption].some((word) => word?.includes(placeholder));
+  return fromInput || mode === "replace" && positional === void 0 ? "xargs adds words read from its input to the push, so the repository it writes to is not in the command text" : null;
+}
+var DIRECTORY_WORK_BUDGET = 1e6;
+function resolveDirectory(work, base, relative2) {
+  work.left -= base.length + relative2.length;
+  return work.left < 0 ? null : resolvePath(base, relative2);
+}
+function applyChdirs(chdirs, cwd, work) {
+  let effective = cwd;
+  let absolute = false;
+  for (const dir of chdirs) {
+    if (!literalPath(dir)) return { cwd: null, absolute };
+    if (isRootedPath(dir)) {
+      effective = expandHome(dir);
+      absolute = true;
+    } else if (effective === null) {
+      return { cwd: null, absolute };
+    } else {
+      effective = resolveDirectory(work, effective, dir);
+      if (effective === null) return { cwd: null, absolute };
+    }
+  }
+  return { cwd: effective, absolute };
+}
+function gitPushTarget(words, cwd, cwdFromCommand, work) {
+  const git = parseGitCommand(words);
+  if (git?.subcommand !== "push") return null;
+  const moved = applyChdirs(git.chdirs, cwd, work);
+  if (git.redirected) {
+    return {
+      cwd: moved.cwd,
+      absoluteCwd: false,
+      unattributed: "the push carries a git global option (-c / --git-dir / --work-tree / --namespace) that can redirect which remote it writes to"
+    };
+  }
+  const hidden = pushTargetHiddenReason(words, git.args);
+  if (hidden) {
+    return { cwd: moved.cwd, absoluteCwd: false, unattributed: hidden };
+  }
+  return {
+    cwd: moved.cwd,
+    absoluteCwd: cwdFromCommand || moved.absolute,
+    repository: pushRepository(git.args),
+    pushArgs: git.args
+  };
+}
+function ghMutationTarget(words, cwd, cwdFromCommand) {
+  if (!isGhPrCreate(words)) return null;
+  const unattributed = (reason) => ({
+    cwd,
+    absoluteCwd: false,
+    unattributed: reason
+  });
+  if (segmentXargsMode(words) !== "none") {
+    return unattributed(
+      "xargs adds words read from its input to `gh pr create`, so the repository it writes to is not in the command text"
+    );
+  }
+  const assignments = segmentAssignments(words);
+  if (assignments.has("GH_HOST")) {
+    return unattributed(
+      "`gh pr create` runs with GH_HOST set for another host"
+    );
+  }
+  const flagged = ghRepositoryFlag(words);
+  if (flagged === null) {
+    return unattributed("`gh pr create --repo` was given no repository");
+  }
+  const repository = flagged ?? assignments.get("GH_REPO");
+  return repository === void 0 ? { cwd, absoluteCwd: cwdFromCommand } : { cwd, absoluteCwd: true, repository, explicitGhRepository: true };
+}
+function ghRepositoryFlag(words) {
+  const ghIndex = commandWordIndex(words, "gh");
+  let repository;
+  for (let index = ghIndex + 1; index < words.length; index++) {
+    const word = words[index];
+    if (word === "--repo" || word === "-R") {
+      repository = words[index + 1] || null;
+      index++;
+    } else if (word.startsWith("--repo=")) {
+      repository = word.slice("--repo=".length) || null;
+    } else if (word.startsWith("-R") && word.length > 2) {
+      repository = word.slice(2);
+    }
+  }
+  return repository;
+}
+var CD_OPTIONS = /* @__PURE__ */ new Set(["-L", "-P", "-e", "-@", "--"]);
+var DIRECTORY_COMMANDS = /* @__PURE__ */ new Set([
+  "cd",
+  "pushd",
+  "popd"
+]);
+function applyDirectoryChange(words, cwd, cdpath, work) {
+  const at = inShellCommandIndex(words, DIRECTORY_COMMANDS);
+  if (at === UNKNOWN_IN_SHELL) return { cwd: null, absolute: false };
+  if (at < 0 || words[at] === "pushd" && words.includes("-n")) return null;
+  const args = words.slice(at + 1);
+  const operands = args.filter((word) => !word.startsWith("-"));
+  const [operand] = operands;
+  const strange = args.some(
+    (word) => word.startsWith("-") && !CD_OPTIONS.has(word)
+  );
+  const unknown = strange || words[at] === "popd" || operands.length !== 1 || operand === void 0 || operand.startsWith("+") || !literalPath(operand);
+  if (unknown) return { cwd: null, absolute: false };
+  if (isRootedPath(operand)) {
+    return { cwd: expandHome(operand), absolute: true };
+  }
+  const searched = cdpath && !/^\.\.?(?:\/|$)/.test(operand);
+  if (cwd === null || searched) return { cwd: null, absolute: false };
+  return { cwd: resolveDirectory(work, cwd, operand), absolute: false };
+}
+var MAX_GIT_LOOKUPS = 24;
+function gitLookups(exec) {
+  return { exec, answers: /* @__PURE__ */ new Map(), refused: false };
+}
+function run(git, cwd, command) {
+  const key = `${cwd}\0${command}`;
+  if (git.answers.has(key)) return git.answers.get(key);
+  if (git.answers.size >= MAX_GIT_LOOKUPS) {
+    git.refused = true;
+    return void 0;
+  }
+  let answer;
+  try {
+    answer = git.exec(command, { cwd, encoding: "utf8" }).trim() || void 0;
+  } catch {
+    answer = void 0;
+  }
+  git.answers.set(key, answer);
+  return answer;
+}
+function namedRemoteUrl(git, cwd, name) {
+  if (!/^[A-Za-z0-9._-]+$/.test(name)) return void 0;
+  return run(git, cwd, `git remote get-url --push ${name}`);
+}
+function defaultRemoteName(git, cwd) {
+  const branch = run(git, cwd, "git symbolic-ref --quiet --short HEAD");
+  if (branch && /^[A-Za-z0-9._/-]+$/.test(branch)) {
+    const pushRemote = run(
+      git,
+      cwd,
+      `git config --get branch.${branch}.pushRemote`
+    );
+    if (pushRemote) return pushRemote;
+  }
+  const pushDefault = run(git, cwd, "git config --get remote.pushDefault");
+  if (pushDefault) return pushDefault;
+  if (branch && /^[A-Za-z0-9._/-]+$/.test(branch)) {
+    const remote = run(git, cwd, `git config --get branch.${branch}.remote`);
+    if (remote && remote !== ".") return remote;
+  }
+  const remotes = run(git, cwd, "git remote")?.split(/\s+/).filter(Boolean) ?? [];
+  if (remotes.length === 1) return remotes[0];
+  return remotes.includes("origin") ? "origin" : void 0;
+}
+function repositoryToUrl(git, cwd, target) {
+  const { repository } = target;
+  if (parseGitRemote(repository)) return repository;
+  if (/^[^/\s]+\/[^/\s]+$/.test(repository)) {
+    return target.explicitGhRepository ? `https://github.com/${repository}` : void 0;
+  }
+  return cwd === null ? void 0 : namedRemoteUrl(git, cwd, repository);
+}
+function remoteUrlForCwd(git, cwd) {
+  const remote = defaultRemoteName(git, cwd);
+  return remote ? namedRemoteUrl(git, cwd, remote) : void 0;
+}
+function commandWideRedirect(kind, words, state) {
+  if (state.configChanged) return state.configChanged;
+  const prefix = segmentAssignments(words);
+  for (const name of state.assigned) {
+    if (prefix.has(name)) continue;
+    if (kind === "git" && GIT_REDIRECTING_ENV.test(name)) {
+      return `the command sets ${name}, which can redirect which repository a push writes to`;
+    }
+    if (kind === "gh" && (name === "GH_REPO" || name === "GH_HOST")) {
+      return `the command sets ${name}, which can change which repository \`gh pr create\` writes to`;
+    }
+  }
+  return null;
+}
+function segmentTarget(words, state) {
+  const push = gitPushTarget(
+    words,
+    state.cwd,
+    state.cwdFromCommand,
+    state.directoryWork
+  );
+  const target = push ?? ghMutationTarget(words, state.cwd, state.cwdFromCommand);
+  if (!target || target.unattributed) return target;
+  if (push && state.commitsChanged) target.commitsChangeFirst = true;
+  const redirect = commandWideRedirect(push ? "git" : "gh", words, state);
+  return redirect ? { cwd: target.cwd, absoluteCwd: false, unattributed: redirect } : target;
+}
+function applySubshellBoundary(segment, state, stack) {
+  if (segment.subshell === "open") {
+    stack.push({ cwd: state.cwd, fromCommand: state.cwdFromCommand });
+    return true;
+  }
+  if (segment.subshell !== "close") return false;
+  const restored = stack.pop();
+  if (restored) {
+    state.cwd = restored.cwd;
+    state.cwdFromCommand = restored.fromCommand;
+  }
+  return true;
+}
+function scanSegments(segments, state) {
+  const stack = [];
+  for (const segment of segments) {
+    if (applySubshellBoundary(segment, state, stack)) continue;
+    if (segment.words.length > 0 || segment.nested) {
+      endHoldAtBranch(segment, state);
+      openLoops(segment, state);
+      scanSegment(segment, state);
+      endSegment(segment, state);
+    }
+  }
+}
+function endSegment(segment, state) {
+  state.compoundDepth = Math.max(
+    0,
+    state.compoundDepth + compoundDelta(segment.words)
+  );
+  state.loops = state.loops.filter((loop) => loop.depth <= state.compoundDepth);
+  const hold = state.holdDepth;
+  if (hold !== null && state.compoundDepth < hold) clearDirectory(state);
+  const { after } = segment;
+  if (after === void 0) return;
+  if (hold !== null && CASE_BRANCH_ENDS.has(after)) clearDirectory(state);
+  if (state.chainCwd && after !== "&&") clearDirectory(state);
+  if (after === "||") state.listHadOr = true;
+  else if (!CONTINUES_LIST.has(after)) state.listHadOr = false;
+  state.before = after;
+}
+function clearDirectory(state) {
+  state.cwd = null;
+  state.cwdFromCommand = false;
+  state.chainCwd = false;
+  state.holdDepth = null;
+}
+function endHoldAtBranch(segment, state) {
+  if (state.holdDepth !== state.compoundDepth) return;
+  const leading = leadingReservedWords(segment.words);
+  if (leading.includes("else") || leading.includes("elif")) {
+    clearDirectory(state);
+  }
+}
+var LOOP_OPENERS = /* @__PURE__ */ new Set([
+  "while",
+  "until",
+  "for",
+  "select"
+]);
+function openLoops(segment, state) {
+  let depth = state.compoundDepth;
+  for (const word of leadingReservedWords(segment.words)) {
+    if (COMPOUND_OPENERS.has(word)) depth++;
+    if (COMPOUND_CLOSERS.has(word)) depth--;
+    if (LOOP_OPENERS.has(word)) {
+      state.loops.push({ depth, firstTarget: state.targets.length });
+    }
+  }
+}
+var LOOP_REASON = "a loop changes directory, so a later pass may run the command from another directory";
+function leaveLoopDirectory(state) {
+  const [outermost] = state.loops;
+  if (!outermost) return;
+  for (let index = outermost.firstTarget; index < state.targets.length; index++) {
+    const target = state.targets[index];
+    if (!target.unattributed && !namesItsRepository(target)) {
+      state.targets[index] = { ...target, unattributed: LOOP_REASON };
+    }
+  }
+  clearDirectory(state);
+}
+function namesItsRepository(target) {
+  if (!target.repository) return false;
+  return parseGitRemote(target.repository) !== null || target.explicitGhRepository === true;
+}
+var CONTINUES_LIST = /* @__PURE__ */ new Set(["&&", "|", "|&", "("]);
+var COMPOUND_OPENERS = /* @__PURE__ */ new Set([
+  "if",
+  "while",
+  "until",
+  "for",
+  "case",
+  "select",
+  "{"
+]);
+var COMPOUND_CLOSERS = /* @__PURE__ */ new Set([
+  "fi",
+  "done",
+  "esac",
+  "}"
+]);
+var LEADING_RESERVED = /* @__PURE__ */ new Set([
+  "then",
+  "do",
+  "else",
+  "elif",
+  "!",
+  "time",
+  "-p",
+  "coproc"
+]);
+function leadingReservedWords(words) {
+  const leading = [];
+  for (const word of words) {
+    const reserved = COMPOUND_OPENERS.has(word) || COMPOUND_CLOSERS.has(word) || LEADING_RESERVED.has(word);
+    if (!reserved) break;
+    leading.push(word);
+  }
+  return leading;
+}
+function compoundDelta(words) {
+  let delta = 0;
+  for (const word of leadingReservedWords(words)) {
+    if (COMPOUND_OPENERS.has(word)) delta++;
+    if (COMPOUND_CLOSERS.has(word)) delta--;
+  }
+  return delta;
+}
+function applyDirectory(segment, directory, state) {
+  const leading = leadingReservedWords(segment.words);
+  const detached = segment.pipeline || segment.after === "&" || leading.includes("coproc") || state.definesFunction || state.listHadOr;
+  if (detached || directory.cwd === null) {
+    clearDirectory(state);
+    return;
+  }
+  state.cwdFromCommand = directory.absolute || state.cwdFromCommand;
+  state.cwd = directory.cwd;
+  const depth = state.compoundDepth + leading.filter((word) => COMPOUND_OPENERS.has(word)).length;
+  if (state.before === "&&") state.chainCwd = true;
+  else state.holdDepth = depth > 0 ? depth : null;
+}
+function scanSegment(segment, state) {
+  const { words } = segment;
+  const commitsChangedBefore = state.commitsChanged;
+  const target = segmentTarget(words, state);
+  if (target) state.targets.push(target);
+  state.configChanged = gitConfigWriteReason(words) ?? state.configChanged;
+  const git = parseGitCommand(words);
+  if (git) {
+    const moved = applyChdirs(git.chdirs, state.cwd, state.directoryWork);
+    if (git.subcommand === "commit") {
+      state.commitCwd = git.redirected || state.commitCwd !== void 0 && state.commitCwd !== moved.cwd ? null : moved.cwd;
+    }
+    if (moved.cwd !== null) state.fallbackCwd = moved.cwd;
+    if (changesCommitsInGitCommand(git)) markCommitsChanged(state);
+  }
+  if (segment.nested) scanNested(segment, state);
+  if (target?.pushArgs && state.commitsChanged && !commitsChangedBefore) {
+    target.commitsChangeFirst = true;
+  }
+  const directory = applyDirectoryChange(
+    words,
+    state.cwd,
+    state.cdpath,
+    state.directoryWork
+  );
+  if (directory) applyDirectory(segment, directory, state);
+  if (directory && state.loops.length > 0) leaveLoopDirectory(state);
+}
+function scanNested(segment, state) {
+  const saved = { cwd: state.cwd, fromCommand: state.cwdFromCommand };
+  const outer = {
+    before: state.before,
+    listHadOr: state.listHadOr,
+    chainCwd: state.chainCwd,
+    holdDepth: state.holdDepth,
+    compoundDepth: state.compoundDepth,
+    loops: state.loops
+  };
+  Object.assign(state, {
+    before: void 0,
+    listHadOr: false,
+    chainCwd: false,
+    holdDepth: null,
+    compoundDepth: 0,
+    loops: []
+  });
+  scanSegments(segment.nested ?? [], state);
+  Object.assign(state, outer);
+  const runtime = segment.words.some((word) => /[$`]/.test(word));
+  if (segment.inline && (state.cwd !== saved.cwd || runtime)) {
+    if (state.loops.length > 0) leaveLoopDirectory(state);
+    state.cwd = null;
+    state.cwdFromCommand = false;
+    return;
+  }
+  state.cwd = saved.cwd;
+  state.cwdFromCommand = saved.fromCommand;
+}
+var UNMATCHED_MUTATION = "Spellguard found a push or pull request in the command but could not tell which repository it writes to";
+var TOO_MANY_LOOKUPS = "it pushes to more repositories than Spellguard checks in one command";
+var UNREADABLE_REASONS = {
+  syntax: "the command could not be parsed as a shell command (an unterminated quote or substitution)",
+  "too-deep": "it nests shells, eval or command substitutions more than three levels deep, which Spellguard does not follow"
+};
+function scanCommand(command, sessionCwd) {
+  const tokenized = tokenizeShellCommandDetailed(command);
+  if (tokenized.failure) {
+    return {
+      targets: [],
+      fallbackCwd: sessionCwd,
+      unattributed: UNREADABLE_REASONS[tokenized.failure]
+    };
+  }
+  const { segments } = tokenized;
+  const assigned = assignedNames(segments);
+  const functions = definesFunction(segments);
+  const state = {
+    targets: [],
+    // A function's body runs where it is called, so where any part of the
+    // command runs is not known from the text.
+    cwd: functions ? null : sessionCwd,
+    cwdFromCommand: false,
+    fallbackCwd: sessionCwd,
+    assigned,
+    commitsChanged: false,
+    chainCwd: false,
+    holdDepth: null,
+    listHadOr: false,
+    compoundDepth: 0,
+    loops: [],
+    cdpath: assigned.has("CDPATH") || Boolean(process.env.CDPATH),
+    definesFunction: functions,
+    directoryWork: { left: DIRECTORY_WORK_BUDGET }
+  };
+  scanSegments(segments, state);
+  return {
+    targets: state.targets,
+    fallbackCwd: state.fallbackCwd,
+    commitCwd: state.commitCwd,
+    unattributed: unresolvedMutationReason(segments, command) ?? void 0
+  };
+}
+function commitWorktree(command, cwd) {
+  const scan = scanCommand(command, cwd);
+  return scan.commitCwd ?? null;
+}
+function noTargetAttribution(args, exec, fallbackCwd) {
+  const command = args.join(" ");
+  if (detectGitOps(command).has("push") || detectGhPrCreate(command)) {
+    return { targets: { state: "unattributed", reason: UNMATCHED_MUTATION } };
+  }
+  return {
+    targets: { state: "no-mutation" },
+    remoteUrl: remoteUrlForCwd(gitLookups(exec), fallbackCwd)
+  };
+}
+var COMMIT_CHANGING_SUBCOMMANDS = /* @__PURE__ */ new Set([
+  "am",
+  "checkout",
+  "cherry-pick",
+  "commit",
+  "commit-tree",
+  "fast-import",
+  "filter-branch",
+  "merge",
+  "pull",
+  "rebase",
+  "reset",
+  "revert",
+  "switch",
+  "symbolic-ref",
+  "update-ref"
+]);
+var NAMING_SUBCOMMANDS = /* @__PURE__ */ new Set(["branch", "tag"]);
+function changesCommitsInGitCommand(git) {
+  if (!git.subcommand || git.subcommand === "push") return false;
+  return COMMIT_CHANGING_SUBCOMMANDS.has(git.subcommand) || NAMING_SUBCOMMANDS.has(git.subcommand) && git.args.some((arg) => !arg.startsWith("-"));
+}
+function markCommitsChanged(state) {
+  state.commitsChanged = true;
+  const [outermost] = state.loops;
+  if (!outermost) return;
+  for (let index = outermost.firstTarget; index < state.targets.length; index++) {
+    const target = state.targets[index];
+    if (target.pushArgs) target.commitsChangeFirst = true;
+  }
+}
+function attributeCommandGithubTargets(toolName, args, cwd, exec) {
+  if (!isShellCommandTool(toolName) || args.length === 0) {
+    return { targets: { state: "no-mutation" } };
+  }
+  const scanned = scanCommand(args.join(" "), cwd);
+  if (scanned.unattributed) {
+    return { targets: { state: "unattributed", reason: scanned.unattributed } };
+  }
+  if (scanned.targets.length === 0) {
+    return noTargetAttribution(args, exec, scanned.fallbackCwd);
+  }
+  const git = gitLookups(exec);
+  const remoteUrls = [];
+  const pushes = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const target of scanned.targets) {
+    if (target.unattributed) {
+      return {
+        targets: { state: "unattributed", reason: target.unattributed }
+      };
+    }
+    const url = target.repository ? repositoryToUrl(git, target.cwd, {
+      repository: target.repository,
+      explicitGhRepository: target.explicitGhRepository
+    }) : target.cwd === null ? void 0 : remoteUrlForCwd(git, target.cwd);
+    if (!url) {
+      return {
+        targets: {
+          state: "unattributed",
+          reason: git.refused ? TOO_MANY_LOOKUPS : target.cwd === null ? "the directory the GitHub command runs in could not be determined from the command text" : `no push remote could be resolved for ${target.repository ? `"${target.repository}" in ` : ""}${target.cwd}`
+        }
+      };
+    }
+    if (!seen.has(url)) {
+      seen.add(url);
+      remoteUrls.push(url);
+    }
+    if (target.pushArgs) {
+      const unscannable = target.cwd === null ? "directory_unknown" : target.commitsChangeFirst ? "commits_change_first" : void 0;
+      pushes.push({
+        cwd: target.cwd,
+        args: target.pushArgs,
+        remoteUrl: url,
+        ...unscannable ? { unscannable } : {}
+      });
+    }
+  }
+  return {
+    targets: { state: "resolved", remoteUrls },
+    remoteUrl: remoteUrls[0],
+    pushes
+  };
+}
+function commandMutatesGithub(args) {
+  const command = args.join(" ");
+  return detectGitOps(command).has("push") || detectGhPrCreate(command);
+}
+function hasExplicitGithubMutationTarget(args, cwd) {
+  const scanned = scanCommand(args.join(" "), cwd);
+  if (scanned.unattributed || scanned.targets.length === 0) return false;
+  return scanned.targets.every((target) => {
+    if (target.unattributed) return false;
+    if (target.absoluteCwd) return true;
+    if (!target.repository) return false;
+    if (parseGitRemote(target.repository)) return true;
+    return target.explicitGhRepository === true && /^[^/\s]+\/[^/\s]+$/.test(target.repository);
+  });
+}
+
+// ../coding-agent-core/src/lib/observation-emitter.ts
 import { randomUUID } from "node:crypto";
 var WHITELIST_TARGET_FIELDS = [
   "owner",
@@ -7301,12 +9768,12 @@ async function emitOrQueue(event, queue, opts) {
   }
 }
 
-// src/lib/observation-pipeline.ts
-import { homedir } from "node:os";
-import { join as join4 } from "node:path";
+// ../coding-agent-core/src/lib/observation-pipeline.ts
+import { homedir as homedir3 } from "node:os";
+import { join as join9 } from "node:path";
 
-// src/lib/observation-scope.ts
-import { existsSync as existsSync2, readFileSync as readFileSync3 } from "node:fs";
+// ../coding-agent-core/src/lib/observation-scope.ts
+import { existsSync as existsSync2, readFileSync as readFileSync6 } from "node:fs";
 
 // ../../node_modules/js-yaml/dist/js-yaml.mjs
 function getDefaultExportFromCjs(x) {
@@ -7832,20 +10299,20 @@ function requireInt() {
   }
   function parseYamlInteger(data) {
     let value = data;
-    let sign = 1;
+    let sign2 = 1;
     let ch = value[0];
     if (ch === "-" || ch === "+") {
-      if (ch === "-") sign = -1;
+      if (ch === "-") sign2 = -1;
       value = value.slice(1);
       ch = value[0];
     }
     if (value === "0") return 0;
     if (ch === "0") {
-      if (value[1] === "b") return sign * parseInt(value.slice(2), 2);
-      if (value[1] === "x") return sign * parseInt(value.slice(2), 16);
-      if (value[1] === "o") return sign * parseInt(value.slice(2), 8);
+      if (value[1] === "b") return sign2 * parseInt(value.slice(2), 2);
+      if (value[1] === "x") return sign2 * parseInt(value.slice(2), 16);
+      if (value[1] === "o") return sign2 * parseInt(value.slice(2), 8);
     }
-    return sign * parseInt(value, 10);
+    return sign2 * parseInt(value, 10);
   }
   function constructYamlInteger(data) {
     return parseYamlInteger(data);
@@ -7908,16 +10375,16 @@ function requireFloat() {
   }
   function constructYamlFloat(data) {
     let value = data.toLowerCase();
-    const sign = value[0] === "-" ? -1 : 1;
+    const sign2 = value[0] === "-" ? -1 : 1;
     if ("+-".indexOf(value[0]) >= 0) {
       value = value.slice(1);
     }
     if (value === ".inf") {
-      return sign === 1 ? Number.POSITIVE_INFINITY : Number.NEGATIVE_INFINITY;
+      return sign2 === 1 ? Number.POSITIVE_INFINITY : Number.NEGATIVE_INFINITY;
     } else if (value === ".nan") {
       return NaN;
     }
-    return sign * parseFloat(value, 10);
+    return sign2 * parseFloat(value, 10);
   }
   const SCIENTIFIC_WITHOUT_DOT = /^[-+]?[0-9]+e/;
   function representYamlFloat(object, style) {
@@ -10374,7 +12841,7 @@ var {
   safeDump
 } = yaml;
 
-// src/lib/observation-scope.ts
+// ../coding-agent-core/src/lib/observation-scope.ts
 var STALENESS_MS = 24 * 60 * 60 * 1e3;
 function tupleKey(t) {
   return `${t.owner.toLowerCase()}/${t.repo.toLowerCase()}`;
@@ -10392,7 +12859,7 @@ function loadUserAllowlist(path) {
   if (!existsSync2(path)) return { allowlist: [] };
   let raw;
   try {
-    raw = readFileSync3(path, "utf-8");
+    raw = readFileSync6(path, "utf-8");
   } catch (e) {
     return {
       allowlist: [],
@@ -10423,19 +12890,19 @@ function loadUserAllowlist(path) {
   return { allowlist: out };
 }
 
-// src/lib/scope-cache.ts
+// ../coding-agent-core/src/lib/scope-cache.ts
 import {
   chmodSync as chmodSync3,
   existsSync as existsSync3,
-  mkdirSync as mkdirSync3,
-  readFileSync as readFileSync4,
+  mkdirSync as mkdirSync4,
+  readFileSync as readFileSync7,
   writeFileSync as writeFileSync2
 } from "node:fs";
 var REFRESH_INTERVAL_MS = 30 * 60 * 1e3;
 function readScopeCache(path) {
   if (!existsSync3(path)) return null;
   try {
-    const raw = readFileSync4(path, "utf-8");
+    const raw = readFileSync7(path, "utf-8");
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed.serverScope) || typeof parsed.refreshedAt !== "number")
       return null;
@@ -10445,19 +12912,19 @@ function readScopeCache(path) {
   }
 }
 
-// src/lib/observation-pipeline.ts
+// ../coding-agent-core/src/lib/observation-pipeline.ts
 function defaultScopeCachePath() {
   const xdg = process.env.XDG_CONFIG_HOME;
-  return join4(
-    xdg ?? join4(homedir(), ".config"),
+  return join9(
+    xdg ?? join9(homedir3(), ".config"),
     "spellguard",
     "observation-scope.json"
   );
 }
 function defaultAllowlistPath() {
   const xdg = process.env.XDG_CONFIG_HOME;
-  return join4(
-    xdg ?? join4(homedir(), ".config"),
+  return join9(
+    xdg ?? join9(homedir3(), ".config"),
     "spellguard",
     "observation.yaml"
   );
@@ -10508,140 +12975,327 @@ async function observeGitOperation(input, deps) {
   };
 }
 
-// src/hooks/post-tool-use-edit.ts
-import { execFileSync as execFileSync3 } from "node:child_process";
-import { readFileSync as readFileSync5, statSync as statSync3 } from "node:fs";
-import { relative } from "node:path";
-function asToolResult(toolResponse) {
-  return toolResponse !== null && typeof toolResponse === "object" ? toolResponse : {};
-}
-function defaultReadHeadContent(workingDir, relPath) {
+// ../coding-agent-core/src/monitors/commit-watcher.ts
+import { execFileSync as execFileSync4 } from "node:child_process";
+import { dirname as dirname2, isAbsolute as isAbsolute2, resolve } from "node:path";
+var GIT_EXEC_OPTS = {
+  encoding: "utf8",
+  stdio: ["ignore", "pipe", "ignore"]
+};
+var GIT_BODY_MAX_BUFFER = 64 * 1024 * 1024;
+function resolveReflogPath(workingDir) {
   try {
-    return execFileSync3("git", ["show", `HEAD:${relPath}`], {
-      cwd: workingDir,
-      encoding: "utf8",
-      maxBuffer: 64 * 1024 * 1024,
-      stdio: ["ignore", "pipe", "ignore"]
-    });
+    const raw = execFileSync4(
+      "git",
+      ["-C", workingDir, "rev-parse", "--git-path", "logs/HEAD"],
+      GIT_EXEC_OPTS
+    ).trim();
+    if (!raw) return null;
+    return isAbsolute2(raw) ? raw : resolve(workingDir, raw);
   } catch {
     return null;
   }
 }
-function defaultReadFileText(absPath) {
+
+// src/lib/agent-report-profile.ts
+import { readFileSync as readFileSync9, statSync as statSync6 } from "node:fs";
+import { join as join11, resolve as resolve4 } from "node:path";
+
+// src/lib/plugin-sync.ts
+import { readFileSync as readFileSync8 } from "node:fs";
+import { dirname as dirname4, resolve as resolve3 } from "node:path";
+import { fileURLToPath as fileURLToPath2 } from "node:url";
+
+// src/lib/mcp-inventory.ts
+var MAX_CONFIG_BYTES = 32 * 1024 * 1024;
+
+// src/lib/hook-host.ts
+import { existsSync as existsSync4 } from "node:fs";
+import { homedir as homedir4 } from "node:os";
+import { dirname as dirname3, join as join10, resolve as resolve2, sep as sep2 } from "node:path";
+import { fileURLToPath } from "node:url";
+
+// src/lib/claude-code-shell-tools.ts
+var CLAUDE_CODE_SHELL_TOOLS = /* @__PURE__ */ new Set([
+  "Bash",
+  "PowerShell"
+]);
+function isClaudeCodeShellTool(toolName) {
+  return CLAUDE_CODE_SHELL_TOOLS.has(toolName);
+}
+
+// src/lib/framework-slug.ts
+var FRAMEWORK_SLUG = "claude-code";
+
+// src/lib/hook-host.ts
+var HOOK_HOST_ENV = "SPELLGUARD_HOOK_HOST";
+var HOOK_HOSTS = {
+  claude_code: {
+    framework: "claude_code",
+    pathSlug: FRAMEWORK_SLUG,
+    label: "Claude Code",
+    gitWiring: "env_file",
+    output: "claude"
+  },
+  grok_build: {
+    framework: "grok_build",
+    pathSlug: "grok-build",
+    label: "Grok Build",
+    gitWiring: "command_prefix",
+    output: "grok"
+  },
+  oh_my_pi: {
+    framework: "oh_my_pi",
+    pathSlug: "oh-my-pi",
+    label: "Oh My Pi",
+    gitWiring: "command_prefix",
+    output: "omp"
+  },
+  copilot: {
+    framework: "copilot",
+    pathSlug: "copilot",
+    label: "GitHub Copilot",
+    gitWiring: "command_prefix",
+    output: "copilot"
+  }
+};
+function hookHostFrom(raw) {
+  if (!raw) return null;
+  const slug = raw.trim().toLowerCase().replace(/-/g, "_");
+  return Object.hasOwn(HOOK_HOSTS, slug) ? slug : null;
+}
+function homeRootOf(framework) {
+  return PLUGIN_CONTRACT.frameworks.find((f) => f.canonical === framework)?.homeRoot;
+}
+function defaultPluginRoot() {
+  return resolve2(dirname3(fileURLToPath(import.meta.url)), "..", "..");
+}
+function hostOfInstall(root) {
+  const segments = root.split(sep2);
+  for (const framework of Object.keys(HOOK_HOSTS)) {
+    if (framework === "claude_code") continue;
+    const home = homeRootOf(framework);
+    if (home && segments.includes(home)) return framework;
+  }
+  return null;
+}
+function currentHookHost(env = process.env, pluginRoot = defaultPluginRoot()) {
+  const host = hookHostFrom(env[HOOK_HOST_ENV]) ?? hostOfInstall(pluginRoot) ?? "claude_code";
+  return HOOK_HOSTS[host];
+}
+function isHostShellTool(toolName, toolArgs, host = currentHookHost()) {
+  if (host.framework === "claude_code") return isClaudeCodeShellTool(toolName);
+  return toolArgs.length > 0;
+}
+function hostHasOwnAgent(framework, rootDir = spellguardRoot()) {
+  const profile = hookHostProfile(framework);
+  if (!profile || profile.framework === "claude_code") return false;
+  return existsSync4(join10(rootDir, profile.pathSlug, "config.json"));
+}
+function spellguardRoot() {
+  const xdg = process.env.XDG_CONFIG_HOME;
+  return xdg ? join10(xdg, "spellguard") : join10(homedir4(), ".config", "spellguard");
+}
+function hookHostProfile(framework) {
+  const host = hookHostFrom(framework);
+  return host ? HOOK_HOSTS[host] : null;
+}
+
+// src/lib/plugin-sync.ts
+var PLUGIN_MANIFEST = ".claude-plugin/plugin.json";
+function readPluginVersion() {
   try {
-    return readFileSync5(absPath, "utf8");
+    const here = dirname4(fileURLToPath2(import.meta.url));
+    const manifest = JSON.parse(
+      readFileSync8(resolve3(here, "..", "..", PLUGIN_MANIFEST), "utf8")
+    );
+    return typeof manifest.version === "string" ? manifest.version : "unknown";
   } catch {
-    return null;
+    return "unknown";
   }
 }
-function defaultReadMtimeMs(absPath) {
+
+// src/lib/agent-report-profile.ts
+var MAX_BYTES = 32 * 1024 * 1024;
+var MANAGED_DIRS = {
+  darwin: "/Library/Application Support/ClaudeCode",
+  linux: "/etc/claude-code",
+  win32: "C:\\ProgramData\\ClaudeCode"
+};
+function isRecord2(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function readJsonSource(path) {
+  if (!path) return null;
   try {
-    return statSync3(absPath).mtimeMs;
+    const stat = statSync6(path);
+    if (!stat.isFile() || stat.size > MAX_BYTES) return "unreadable";
+  } catch (error) {
+    return error.code === "ENOENT" ? null : "unreadable";
+  }
+  try {
+    return JSON.parse(readFileSync9(path, "utf8"));
   } catch {
-    return null;
+    return "unreadable";
   }
 }
-function writeLanding(absPath, deps) {
-  const mtime = deps.readMtimeMs(absPath);
-  return mtime === null ? { start: deps.nowMs - STRUCTURED_RECORD_LATENCY_MS, end: deps.nowMs } : { start: mtime, end: mtime };
+function userConfigDir(home, env) {
+  return env.CLAUDE_CONFIG_DIR ? env.CLAUDE_CONFIG_DIR : join11(home, ".claude");
 }
-async function writeBaseline(args) {
-  const { result } = args;
-  if (typeof result.originalFile === "string") return result.originalFile;
-  if (result.type === "create") return "";
-  const history = await args.store.queryFileHistory({
-    workingDir: args.workingDir,
-    filePath: args.relPath
-  });
-  return baselineContent(history, {
-    exclude: (row) => row.agentId !== args.agentId && isInferred(row) && overlaps(claimInterval(row), args.landing),
-    headContent: () => args.readHeadContent(args.workingDir, args.relPath)
-  });
+function userStatePath(home, env) {
+  return env.CLAUDE_CONFIG_DIR ? join11(env.CLAUDE_CONFIG_DIR, ".claude.json") : join11(home, ".claude.json");
 }
-function wholeFileEdit(result, input) {
-  const original = result.originalFile;
-  const oldString = input.old_string ?? "";
-  if (typeof original !== "string" || oldString === "") return null;
-  if (result.userModified === true) return null;
-  if (!original.includes(oldString)) return null;
-  const newString = input.new_string ?? "";
-  const target = newString === "" && !oldString.endsWith("\n") && original.includes(`${oldString}
-`) ? `${oldString}
-` : oldString;
-  const after = input.replace_all ? original.split(target).join(newString) : original.replace(target, () => newString);
-  return { before: original, after };
-}
-function withDefaults(deps) {
-  return {
-    readHeadContent: deps?.readHeadContent ?? defaultReadHeadContent,
-    readMtimeMs: deps?.readMtimeMs ?? defaultReadMtimeMs,
-    readFileText: deps?.readFileText ?? defaultReadFileText,
-    nowMs: deps?.nowMs ?? Date.now()
-  };
-}
-function movedPast(onDisk, written) {
-  if (onDisk === null) return false;
-  return comparable(onDisk) !== comparable(written);
-}
-function comparable(text) {
-  return text.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
-}
-async function recordEditFromToolUse(input) {
-  if (input.toolName !== "Edit" && input.toolName !== "Write") return;
-  const absPath = input.toolInput.file_path;
-  if (!absPath) return;
-  const result = asToolResult(input.toolResponse);
-  if (result.staged === true) return;
-  const deps = withDefaults(input.deps);
-  const { workingDir, agentId } = input.sessionContext;
-  const relPath = relative(workingDir, absPath);
-  const landing = writeLanding(absPath, deps);
-  const onDisk = deps.readFileText(absPath);
-  const whole = input.toolName === "Edit" ? wholeFileEdit(result, input.toolInput) : null;
-  let contentBefore;
-  let contentAfter;
-  if (input.toolName === "Write") {
-    contentBefore = await writeBaseline({
-      store: input.store,
-      workingDir,
-      relPath,
-      agentId,
-      result,
-      landing,
-      readHeadContent: deps.readHeadContent
-    });
-    contentAfter = input.toolInput.content ?? "";
-  } else {
-    contentBefore = whole?.before ?? input.toolInput.old_string ?? "";
-    contentAfter = whole?.after ?? input.toolInput.new_string ?? "";
+function userAndLocalMcp(state, repoRoot) {
+  if (state === null) return { user: null, local: null };
+  if (!isRecord2(state)) return { user: "unreadable", local: "unreadable" };
+  const user = isRecord2(state.mcpServers) ? state.mcpServers : null;
+  let local = null;
+  if (repoRoot && isRecord2(state.projects)) {
+    const entry = state.projects[resolve4(repoRoot)];
+    if (isRecord2(entry) && isRecord2(entry.mcpServers)) local = entry.mcpServers;
   }
-  if (contentBefore === contentAfter) return;
-  await input.store.record({
-    workingDir,
-    filePath: relPath,
-    contentBefore,
-    contentAfter,
-    sessionId: input.sessionContext.sessionId,
-    agentId,
-    timestamp: new Date(deps.nowMs).toISOString(),
-    origin: "reported",
-    // An Edit kept as its strings, or an Edit or Write the disk has moved past.
-    fragment: whole === null && input.toolName === "Edit" ? true : movedPast(onDisk, contentAfter),
-    windowStart: new Date(landing.start).toISOString(),
-    windowEnd: new Date(landing.end).toISOString()
-  });
+  return { user, local };
+}
+var SETTINGS_ORDER = [
+  "managed_settings",
+  "local_settings",
+  "project_settings",
+  "user_settings"
+];
+function firstString(sources, read) {
+  for (const name of SETTINGS_ORDER) {
+    const settings = sources[name];
+    if (!isRecord2(settings)) continue;
+    const value = read(settings);
+    if (typeof value === "string" && value.trim().length > 0) {
+      return value.trim();
+    }
+  }
+  return null;
+}
+var AGENT_REPORT_PROFILE = {
+  plugin: "claude_code",
+  framework: "claude_code",
+  binary: "claude",
+  readSources({ repoRoot, home, env }) {
+    const managedDir = MANAGED_DIRS[process.platform] ?? null;
+    const state = readJsonSource(userStatePath(home, env));
+    const mcp = userAndLocalMcp(state, repoRoot);
+    return {
+      managed_settings: readJsonSource(
+        managedDir ? join11(managedDir, "managed-settings.json") : null
+      ),
+      managed_mcp: readJsonSource(
+        managedDir ? join11(managedDir, "managed-mcp.json") : null
+      ),
+      user_settings: readJsonSource(
+        join11(userConfigDir(home, env), "settings.json")
+      ),
+      project_settings: readJsonSource(
+        repoRoot ? join11(repoRoot, ".claude", "settings.json") : null
+      ),
+      local_settings: readJsonSource(
+        repoRoot ? join11(repoRoot, ".claude", "settings.local.json") : null
+      ),
+      project_mcp: readJsonSource(
+        repoRoot ? join11(repoRoot, ".mcp.json") : null
+      ),
+      user_mcp: mcp.user,
+      local_mcp: mcp.local
+    };
+  },
+  settingsModel(sources) {
+    return firstString(sources, (settings) => settings.model);
+  },
+  settingsPermissions(sources) {
+    const mode = firstString(
+      sources,
+      (settings) => isRecord2(settings.permissions) ? settings.permissions.defaultMode : null
+    );
+    return mode === null ? null : { mode, approval_policy: null, sandbox_mode: null };
+  },
+  environmentModel(env) {
+    const value = env.ANTHROPIC_MODEL?.trim();
+    return value ? value : null;
+  },
+  pluginVersion() {
+    const version = readPluginVersion();
+    return version === "unknown" ? null : version;
+  }
+};
+
+// src/lib/host-detection.ts
+var SHELL_TOOL_HOSTS = {
+  Shell: "grok_build",
+  exec: "devin"
+};
+var ENVIRONMENT_HOSTS = [
+  [/^GROK_/, "grok_build"],
+  [/^CURSOR_VERSION$/, "grok_build"],
+  [/^DEVIN_/, "devin"]
+];
+var CREDENTIAL_NAME = /(_API_KEY|_KEY|_TOKEN|_SECRET)$/;
+function hostLabel(canonical) {
+  if (!canonical) return void 0;
+  return hookHostProfile(canonical)?.label ?? PLUGIN_CONTRACT.reservedFrameworks.find((r) => r.canonical === canonical)?.label;
+}
+function hostFromEnvironment(env) {
+  const names = Object.keys(env).filter(
+    (name) => env[name] !== void 0 && !CREDENTIAL_NAME.test(name)
+  );
+  for (const [pattern, host] of ENVIRONMENT_HOSTS) {
+    if (names.some((name) => pattern.test(name))) return host;
+  }
+  return void 0;
+}
+function foreignToolHost(toolName, toolInput) {
+  if (isClaudeCodeShellTool(toolName)) return null;
+  if (readShellCommand(toolName, toolInput).kind === "none") return null;
+  return SHELL_TOOL_HOSTS[toolName] ?? null;
+}
+function detectHookHost(toolName, toolInput, env = process.env) {
+  if (isClaudeCodeShellTool(toolName)) return { kind: "claude_code" };
+  if (readShellCommand(toolName, toolInput).kind === "none") {
+    return { kind: "claude_code" };
+  }
+  const host = SHELL_TOOL_HOSTS[toolName] ?? hostFromEnvironment(env);
+  return { kind: "foreign", framework: host, label: hostLabel(host) };
+}
+function unsupportedHostMessage(host) {
+  const name = host.kind === "foreign" && host.label ? host.label : "This host";
+  const own = host.kind === "foreign" && host.framework ? hookHostProfile(host.framework) : null;
+  if (own) {
+    return `Spellguard: ${name} is running the Claude Code plugin, so commits made here are not tracked reliably. Connect ${name} itself with \`spellguard setup ${own.pathSlug}\`. Pushes are still checked against your Spellguard credential.`;
+  }
+  return `Spellguard: ${name} is not a supported framework yet, so commits made here are not tracked reliably. Pushes are still checked against your Spellguard credential.`;
 }
 
 // src/hooks/post-tool-use-observation.ts
-async function runPostToolUse(input) {
+function decideNonClaudeShellCall(input) {
+  const host = detectHookHost(input.toolName, input.toolInput ?? {});
+  if (host.kind === "foreign" && detectGitOps(input.toolArgs.join(" ")).has("commit")) {
+    return {
+      decision: "unsupported_host",
+      message: unsupportedHostMessage(host)
+    };
+  }
+  return { decision: "skip" };
+}
+async function runPostToolUse(hookInput) {
+  let input = hookInput;
   if (input.toolName === "Edit" || input.toolName === "Write") {
     await recordStructuredEdit(input);
   }
-  if (!isClaudeCodeShellTool(input.toolName) && input.toolName !== "bash") {
-    return { decision: "skip" };
+  if (!isHostShellTool(input.toolName, input.toolArgs)) {
+    return decideNonClaudeShellCall(input);
   }
   const cmd = input.toolArgs.join(" ");
   const isCommit = detectGitOps(cmd).has("commit");
+  if (isCommit) {
+    const cwd = commitWorktree(cmd, input.cwd);
+    if (!cwd) return { decision: "skip" };
+    if (cwd !== input.cwd) input = { ...input, cwd, remoteUrl: void 0 };
+  }
   await captureBashEditsForCommand(input, cmd, isCommit);
   if (!isCommit) return { decision: "skip" };
   if (input.localCredentialAvailable === false) return { decision: "skip" };
@@ -10665,10 +13319,16 @@ async function runPostToolUse(input) {
   })() ?? null;
   if (!remoteUrl) return { decision: "skip" };
   const canon = canonicalizeGitRemote(remoteUrl);
-  if (!canon || canon.isSsh) return { decision: "skip" };
+  if (canon ? canon.isSsh : !grantedGitlabRepository(
+    remoteUrl,
+    input.reportConfigDir,
+    input.agentId
+  )) {
+    return { decision: "skip" };
+  }
   const queue = input.queue ?? new ObservationQueue({ capacity: 100 });
   const baseUrl = input.endpoint.replace(/\/v1\/observations\/?$/, "");
-  const observation = await observeGitOperation(
+  const observation = canon ? await observeGitOperation(
     {
       operationType: "commit",
       remoteUrl,
@@ -10685,17 +13345,21 @@ async function runPostToolUse(input) {
       agentSecret: input.agentSecret,
       queue
     }
-  );
+  ) : null;
   try {
-    const editStoreRoot = input.editsRootDir ?? join5(homedir2(), ".spellguard");
+    const editStoreRoot = input.editsRootDir ?? join12(homedir5(), ".spellguard");
     const commitStore = openEditStore({ rootDir: editStoreRoot });
     try {
       const gitRoot = resolveGitRoot(input.cwd);
+      const authorEmail = tryGitFieldOptional(exec, input.cwd, "%ae");
+      const committerName = tryGitFieldOptional(exec, input.cwd, "%cn");
+      const committerEmail = tryGitFieldOptional(exec, input.cwd, "%ce");
+      const reflogPath = resolveReflogPath(gitRoot);
       await emitCommitObservation({
         store: commitStore,
         diffProvider: async (s) => {
           try {
-            const out = execFileSync4("git", ["show", s], {
+            const out = execFileSync5("git", ["show", s], {
               cwd: gitRoot,
               encoding: "utf8",
               maxBuffer: 64 * 1024 * 1024,
@@ -10721,18 +13385,36 @@ async function runPostToolUse(input) {
           // a fixed delimiter that's unlikely to appear in any of them.
           authoredAt: tryGitField(exec, input.cwd, "%aI"),
           authorName: tryGitFieldOptional(exec, input.cwd, "%an"),
-          authorEmail: tryGitFieldOptional(exec, input.cwd, "%ae"),
+          authorEmail,
           committedAt: tryGitFieldOptional(exec, input.cwd, "%cI"),
-          committerName: tryGitFieldOptional(exec, input.cwd, "%cn"),
-          committerEmail: tryGitFieldOptional(exec, input.cwd, "%ce"),
+          committerName,
+          committerEmail,
           message,
           parentSha: tryGitFieldOptional(exec, input.cwd, "%P")?.split(" ")[0] ?? null,
           parentShas: tryGitFieldOptional(exec, input.cwd, "%P")?.split(" ").filter((s) => s.length > 0) ?? [],
-          workingDir: gitRoot
+          workingDir: gitRoot,
+          // The reflog line that brought the commit here says whether this
+          // machine made it (#2283), read as the commit watcher reads it.
+          arrival: commitArrival(
+            reflogPath === null ? null : findReflogEntry(reflogPath, sha),
+            { authorEmail, committerName, committerEmail }
+          )
         },
         sessionContext: {
           sessionId: input.clientSessionId,
           agentId: input.agentId
+        },
+        plugin: currentHookHost().framework,
+        hookStated: input.hookStated,
+        configDir: input.reportConfigDir,
+        // Only Claude Code signs agent reports; a host this plugin acts for
+        // sends its commits without one.
+        reportProfile: currentHookHost().framework === "claude_code" ? AGENT_REPORT_PROFILE : void 0,
+        // #2275: the task this session was started for, read now from the
+        // session's own environment, so two tasks never share a reference.
+        request: {
+          context: "session",
+          taskId: sessionTaskId(input.env ?? process.env)
         }
       });
     } finally {
@@ -10758,7 +13440,7 @@ function tryGitFieldOptional(exec, cwd, fmt) {
   return v.length === 0 ? null : v;
 }
 async function captureBashEditsForCommand(input, cmd, isCommit) {
-  const editsRoot = input.editsRootDir ?? join5(homedir2(), ".spellguard");
+  const editsRoot = input.editsRootDir ?? join12(homedir5(), ".spellguard");
   const commandStartedAtMs = consumeBashCommandStart({
     rootDir: editsRoot,
     key: input.toolUseId || input.clientSessionId,
@@ -10779,7 +13461,7 @@ async function captureBashEditsForCommand(input, cmd, isCommit) {
 }
 function headHasMultipleParents(cwd) {
   try {
-    execFileSync4("git", ["rev-parse", "--verify", "--quiet", "HEAD^2"], {
+    execFileSync5("git", ["rev-parse", "--verify", "--quiet", "HEAD^2"], {
       cwd,
       stdio: ["ignore", "ignore", "ignore"]
     });
@@ -10792,7 +13474,7 @@ async function recordStructuredEdit(input) {
   let editStore;
   try {
     editStore = openEditStore({
-      rootDir: input.editsRootDir ?? join5(homedir2(), ".spellguard")
+      rootDir: input.editsRootDir ?? join12(homedir5(), ".spellguard")
     });
     const workingDir = resolveGitRoot(input.cwd);
     await recordEditFromToolUse({
@@ -10813,60 +13495,51 @@ async function recordStructuredEdit(input) {
   }
 }
 
-// src/lib/hook-payload-adapter.ts
-import { execSync as execSync2 } from "node:child_process";
-import { resolve } from "node:path";
-
 // src/lib/config-store.ts
 import {
   chmodSync as chmodSync4,
-  closeSync,
+  closeSync as closeSync4,
   copyFileSync,
-  existsSync as existsSync4,
-  constants as fsConstants,
-  fstatSync,
-  fsyncSync,
-  lstatSync as lstatSync2,
-  mkdirSync as mkdirSync4,
-  openSync,
-  readFileSync as readFileSync6,
-  readdirSync as readdirSync2,
-  renameSync,
+  existsSync as existsSync5,
+  constants as fsConstants4,
+  fstatSync as fstatSync3,
+  fsyncSync as fsyncSync2,
+  lstatSync as lstatSync3,
+  mkdirSync as mkdirSync5,
+  openSync as openSync4,
+  readFileSync as readFileSync10,
+  readdirSync as readdirSync3,
+  renameSync as renameSync2,
   rmSync as rmSync2,
-  statSync as statSync4,
+  statSync as statSync7,
   symlinkSync,
   writeFileSync as writeFileSync3,
-  writeSync
+  writeSync as writeSync2
 } from "node:fs";
-import { homedir as homedir3, platform } from "node:os";
-import { dirname, join as join6 } from "node:path";
-
-// src/lib/framework-slug.ts
-var FRAMEWORK_SLUG = "claude-code";
-
-// src/lib/config-store.ts
+import { homedir as homedir6, platform as platform3 } from "node:os";
+import { dirname as dirname5, join as join13 } from "node:path";
 function spellguardRootDir() {
   const xdg = process.env.XDG_CONFIG_HOME;
-  return xdg ? join6(xdg, "spellguard") : join6(homedir3(), ".config", "spellguard");
+  return xdg ? join13(xdg, "spellguard") : join13(homedir6(), ".config", "spellguard");
 }
 function defaultConfigDir() {
-  return join6(spellguardRootDir(), FRAMEWORK_SLUG);
+  return join13(spellguardRootDir(), currentHookHost().pathSlug);
 }
 function defaultConfigPath() {
-  return join6(defaultConfigDir(), "config.json");
+  return join13(defaultConfigDir(), "config.json");
 }
-function readPrivateConfigFile(path) {
-  const flags = fsConstants.O_RDONLY | (platform() === "win32" ? 0 : fsConstants.O_NOFOLLOW);
-  const fd = openSync(path, flags);
+function readPrivateConfigFile2(path) {
+  const flags = fsConstants4.O_RDONLY | (platform3() === "win32" ? 0 : fsConstants4.O_NOFOLLOW);
+  const fd = openSync4(path, flags);
   try {
-    const stat = fstatSync(fd);
+    const stat = fstatSync3(fd);
     if (!stat.isFile()) throw new Error("protected config path is not a file");
-    if (platform() !== "win32" && (stat.mode & 63) !== 0) {
+    if (platform3() !== "win32" && (stat.mode & 63) !== 0) {
       throw new Error("protected config file permissions are too broad");
     }
-    return readFileSync6(fd, "utf8");
+    return readFileSync10(fd, "utf8");
   } finally {
-    closeSync(fd);
+    closeSync4(fd);
   }
 }
 function healConfigMode(path, mode) {
@@ -10874,7 +13547,7 @@ function healConfigMode(path, mode) {
   const uid = process.getuid?.();
   let ownerUid;
   try {
-    ownerUid = statSync4(path).uid;
+    ownerUid = statSync7(path).uid;
   } catch {
     return "unhealable";
   }
@@ -10885,7 +13558,7 @@ function healConfigMode(path, mode) {
     return "unhealable";
   }
   try {
-    if ((statSync4(path).mode & 511) !== 384) return "unhealable";
+    if ((statSync7(path).mode & 511) !== 384) return "unhealable";
   } catch {
     return "unhealable";
   }
@@ -10905,12 +13578,12 @@ function mistypedGithubField(parsed) {
   return null;
 }
 function readConfig(path = defaultConfigPath()) {
-  if (!existsSync4(path)) return { config: null, reason: "missing" };
+  if (!existsSync5(path)) return { config: null, reason: "missing" };
   let permissionsHealed = false;
-  if (platform() !== "win32") {
+  if (platform3() !== "win32") {
     let mode;
     try {
-      mode = statSync4(path).mode & 511;
+      mode = statSync7(path).mode & 511;
     } catch {
       return { config: null, reason: "missing" };
     }
@@ -10926,7 +13599,7 @@ function readConfig(path = defaultConfigPath()) {
   }
   let raw;
   try {
-    raw = readFileSync6(path, "utf-8");
+    raw = readFileSync10(path, "utf-8");
   } catch {
     return { config: null, reason: "missing" };
   }
@@ -10973,753 +13646,66 @@ function readConfig(path = defaultConfigPath()) {
   }
 }
 
-// src/lib/github-command-target.ts
-import { homedir as homedir4 } from "node:os";
-import { isAbsolute, join as join7, resolve as resolvePath } from "node:path";
-
-// src/lib/shell-tool.ts
-var SHELL_TOOL_NAMES = [
-  "Bash",
-  "bash",
-  "Shell",
-  "shell",
-  "local_shell",
-  "exec",
-  "exec_command",
-  "Execute",
-  "execute_command",
-  "run_command",
-  "run_terminal_cmd",
-  "run_terminal_command",
-  "run_in_terminal",
-  "run_shell_command",
-  "PowerShell"
-];
-var SHELL_TOOL_NAME_SET = new Set(SHELL_TOOL_NAMES);
-var UNREADABLE_SHELL_COMMAND_MESSAGE = "Spellguard could not read the command this shell tool runs, so it cannot check the GitHub credential for it, and the call is blocked. The host sent the shell call in a shape Spellguard does not recognise. This is NOT a credential failure: nothing needs repairing or re-authorizing.";
-var MAX_SHELL_COMMAND_LENGTH = 128 * 1024;
-var OVERLONG_SHELL_COMMAND_MESSAGE = `This shell command is longer than the ${MAX_SHELL_COMMAND_LENGTH.toLocaleString("en-US")} characters Spellguard reads, so it cannot check the GitHub credential for it, and the call is blocked. Write long content to a file with the file-editing tool, or split the command into shorter ones. This is NOT a credential failure: nothing needs repairing or re-authorizing.`;
-var NON_SHELL_COMMAND_TOOLS = /* @__PURE__ */ new Set(["apply_patch"]);
-var COMMAND_FIELDS = ["command", "cmd", "CommandLine", "command_line"];
-var EXECUTION_DIRECTORY_FIELDS = [
-  "workdir",
-  "cwd",
-  "working_directory",
-  "Cwd"
-];
-var POWERSHELL_GIT_ENVIRONMENT = /env:\s*[\\/]?\{?\s*GIT_|\[(?:system\.)?environment\]/i;
-var POWERSHELL_LOCATION = /(?:^|[;|&{(\n=,])\s*(?:cd|chdir|sl|set-location|pushd|push-location|popd|pop-location)(?![\w-])|\.SetLocation\b|\.InvokeScript\b|currentdirectory|\biex\b|invoke-expression|invoke-command|\bicm\b|\[scriptblock\]|(?:^|[\s;&|({])[&.]\s*[($'"]|\s-C\s+\S*\\|--git-dir|--work-tree/i;
-function powerShellRisk(toolName, args) {
-  if (!/powershell|pwsh/i.test(toolName)) return "none";
-  const text = args.join(" ");
-  if (POWERSHELL_GIT_ENVIRONMENT.test(text)) return "git-environment";
-  return POWERSHELL_LOCATION.test(text) ? "location" : "none";
-}
-function isShellCommandTool(toolName) {
-  return !NON_SHELL_COMMAND_TOOLS.has(toolName);
-}
-function readShellCommand(toolName, toolInput) {
-  if (!isShellCommandTool(toolName)) return { kind: "none" };
-  const commands = /* @__PURE__ */ new Set();
-  for (const field of COMMAND_FIELDS) {
-    const command = commandLineOf(toolInput[field], toolInput.args);
-    if (command !== void 0) commands.add(command);
-  }
-  if (commands.size === 1) {
-    const [command] = commands;
-    return command.length > MAX_SHELL_COMMAND_LENGTH ? { kind: "unreadable", message: OVERLONG_SHELL_COMMAND_MESSAGE } : { kind: "command", command };
-  }
-  const unreadable = {
-    kind: "unreadable",
-    message: UNREADABLE_SHELL_COMMAND_MESSAGE
-  };
-  if (commands.size > 1) return unreadable;
-  return SHELL_TOOL_NAME_SET.has(toolName) ? unreadable : { kind: "none" };
-}
-function shellExecutionDirectoryOf(toolInput) {
-  const named = /* @__PURE__ */ new Set();
-  for (const field of EXECUTION_DIRECTORY_FIELDS) {
-    const value = toolInput[field];
-    if (typeof value === "string" && value.length > 0) named.add(value);
-  }
-  if (named.size === 0) return { kind: "unnamed" };
-  if (named.size > 1) return { kind: "conflicting" };
-  const [path] = named;
-  return { kind: "named", path };
-}
-function commandLineOf(value, args) {
-  if (typeof value === "string") {
-    const rest = stringArray(args);
-    return rest && rest.length > 0 ? [value, ...rest.map(quoteShellWord)].join(" ") : value;
-  }
-  const argv = stringArray(value);
-  return argv && argv.length > 0 ? argv.map(quoteShellWord).join(" ") : void 0;
-}
-function stringArray(value) {
-  return Array.isArray(value) && value.every((w) => typeof w === "string") ? value : void 0;
-}
-function quoteShellWord(word) {
-  if (/^[A-Za-z0-9_@%+=:,./-]+$/.test(word)) return word;
-  return `'${word.replace(/'/g, `'\\''`)}'`;
-}
-
-// src/lib/github-command-target.ts
-var PUSH_VALUE_OPTIONS = /* @__PURE__ */ new Set([
-  "-o",
-  "--push-option",
-  "--receive-pack",
-  "--exec"
-]);
-function literalPath(value) {
-  if (value === void 0 || value.length === 0) return false;
-  if (value.startsWith("-")) return false;
-  if (value.includes("$") || value.includes("`")) return false;
-  if (value.startsWith("~") && value !== "~" && !value.startsWith("~/")) {
-    return false;
-  }
-  return true;
-}
-function expandHome(value) {
-  if (value === "~") return homedir4();
-  if (value.startsWith("~/")) return join7(homedir4(), value.slice(2));
-  return value;
-}
-function isRootedPath(value) {
-  return isAbsolute(value) || value === "~" || value.startsWith("~/");
-}
-function pushRepository(args) {
-  const named = pushRepositoryWords(args);
-  return named.positional ?? named.repoOption;
-}
-function pushRepositoryWords(args) {
-  let repoOption;
-  for (let index = 0; index < args.length; index++) {
-    const word = args[index];
-    if (word === "--") return { positional: args[index + 1], repoOption };
-    if (!word.startsWith("-")) return { positional: word, repoOption };
-    const option = readPushOption(word, args[index + 1]);
-    if (option.repo !== void 0) repoOption = option.repo;
-    if (option.consumesNext) index++;
-  }
-  return { repoOption };
-}
-var PUSH_LONG_OPTIONS = [
-  "--all",
-  "--branches",
-  "--prune",
-  "--mirror",
-  "--dry-run",
-  "--porcelain",
-  "--delete",
-  "--tags",
-  "--follow-tags",
-  "--signed",
-  "--no-signed",
-  "--atomic",
-  "--no-atomic",
-  "--push-option",
-  "--receive-pack",
-  "--exec",
-  "--force",
-  "--force-with-lease",
-  "--no-force-with-lease",
-  "--force-if-includes",
-  "--no-force-if-includes",
-  "--repo",
-  "--set-upstream",
-  "--thin",
-  "--no-thin",
-  "--quiet",
-  "--verbose",
-  "--progress",
-  "--no-progress",
-  "--recurse-submodules",
-  "--no-recurse-submodules",
-  "--verify",
-  "--no-verify",
-  "--ipv4",
-  "--ipv6"
-];
-function pushLongOption(name) {
-  if (PUSH_LONG_OPTIONS.includes(name)) return name;
-  const matches = PUSH_LONG_OPTIONS.filter((option) => option.startsWith(name));
-  return matches.length === 1 ? matches[0] : name;
-}
-function readPushOption(word, next) {
-  if (!word.startsWith("--")) {
-    return { consumesNext: /^-[A-Za-z0-9]*o$/.test(word) };
-  }
-  const equals = word.indexOf("=");
-  const name = pushLongOption(equals < 0 ? word : word.slice(0, equals));
-  const inline = equals < 0 ? void 0 : word.slice(equals + 1);
-  const takesValue2 = name === "--repo" || PUSH_VALUE_OPTIONS.has(name);
-  return {
-    repo: name === "--repo" ? inline ?? next : void 0,
-    consumesNext: takesValue2 && inline === void 0
-  };
-}
-var GIT_REDIRECTING_ENV = /^(?:GIT_DIR|GIT_WORK_TREE|GIT_NAMESPACE|GIT_CONFIG\w*)$/;
-function pushTargetHiddenReason(words, args) {
-  for (const name of segmentAssignments(words).keys()) {
-    if (GIT_REDIRECTING_ENV.test(name)) {
-      return `the push sets ${name}, which can redirect which repository it writes to`;
-    }
-  }
-  const mode = segmentXargsMode(words);
-  if (mode === "none") return null;
-  const { positional, repoOption } = pushRepositoryWords(args);
-  const placeholder = segmentXargsReplaceString(words);
-  const fromInput = mode === "append" ? positional === void 0 : placeholder !== null && [positional, repoOption].some((word) => word?.includes(placeholder));
-  return fromInput || mode === "replace" && positional === void 0 ? "xargs adds words read from its input to the push, so the repository it writes to is not in the command text" : null;
-}
-var DIRECTORY_WORK_BUDGET = 1e6;
-function resolveDirectory(work, base, relative2) {
-  work.left -= base.length + relative2.length;
-  return work.left < 0 ? null : resolvePath(base, relative2);
-}
-function applyChdirs(chdirs, cwd, work) {
-  let effective = cwd;
-  let absolute = false;
-  for (const dir of chdirs) {
-    if (!literalPath(dir)) return { cwd: null, absolute };
-    if (isRootedPath(dir)) {
-      effective = expandHome(dir);
-      absolute = true;
-    } else if (effective === null) {
-      return { cwd: null, absolute };
-    } else {
-      effective = resolveDirectory(work, effective, dir);
-      if (effective === null) return { cwd: null, absolute };
-    }
-  }
-  return { cwd: effective, absolute };
-}
-function gitPushTarget(words, cwd, cwdFromCommand, work) {
-  const git = parseGitCommand(words);
-  if (git?.subcommand !== "push") return null;
-  const moved = applyChdirs(git.chdirs, cwd, work);
-  if (git.redirected) {
-    return {
-      cwd: moved.cwd,
-      absoluteCwd: false,
-      unattributed: "the push carries a git global option (-c / --git-dir / --work-tree / --namespace) that can redirect which remote it writes to"
-    };
-  }
-  const hidden = pushTargetHiddenReason(words, git.args);
-  if (hidden) {
-    return { cwd: moved.cwd, absoluteCwd: false, unattributed: hidden };
-  }
-  return {
-    cwd: moved.cwd,
-    absoluteCwd: cwdFromCommand || moved.absolute,
-    repository: pushRepository(git.args)
-  };
-}
-function ghMutationTarget(words, cwd, cwdFromCommand) {
-  if (!isGhPrCreate(words)) return null;
-  const unattributed = (reason) => ({
-    cwd,
-    absoluteCwd: false,
-    unattributed: reason
-  });
-  if (segmentXargsMode(words) !== "none") {
-    return unattributed(
-      "xargs adds words read from its input to `gh pr create`, so the repository it writes to is not in the command text"
-    );
-  }
-  const assignments = segmentAssignments(words);
-  if (assignments.has("GH_HOST")) {
-    return unattributed(
-      "`gh pr create` runs with GH_HOST set for another host"
-    );
-  }
-  const flagged = ghRepositoryFlag(words);
-  if (flagged === null) {
-    return unattributed("`gh pr create --repo` was given no repository");
-  }
-  const repository = flagged ?? assignments.get("GH_REPO");
-  return repository === void 0 ? { cwd, absoluteCwd: cwdFromCommand } : { cwd, absoluteCwd: true, repository, explicitGhRepository: true };
-}
-function ghRepositoryFlag(words) {
-  const ghIndex = commandWordIndex(words, "gh");
-  let repository;
-  for (let index = ghIndex + 1; index < words.length; index++) {
-    const word = words[index];
-    if (word === "--repo" || word === "-R") {
-      repository = words[index + 1] || null;
-      index++;
-    } else if (word.startsWith("--repo=")) {
-      repository = word.slice("--repo=".length) || null;
-    } else if (word.startsWith("-R") && word.length > 2) {
-      repository = word.slice(2);
-    }
-  }
-  return repository;
-}
-var CD_OPTIONS = /* @__PURE__ */ new Set(["-L", "-P", "-e", "-@", "--"]);
-var DIRECTORY_COMMANDS = /* @__PURE__ */ new Set([
-  "cd",
-  "pushd",
-  "popd"
-]);
-function applyDirectoryChange(words, cwd, cdpath, work) {
-  const at = inShellCommandIndex(words, DIRECTORY_COMMANDS);
-  if (at === UNKNOWN_IN_SHELL) return { cwd: null, absolute: false };
-  if (at < 0 || words[at] === "pushd" && words.includes("-n")) return null;
-  const args = words.slice(at + 1);
-  const operands = args.filter((word) => !word.startsWith("-"));
-  const [operand] = operands;
-  const strange = args.some(
-    (word) => word.startsWith("-") && !CD_OPTIONS.has(word)
-  );
-  const unknown = strange || words[at] === "popd" || operands.length !== 1 || operand === void 0 || operand.startsWith("+") || !literalPath(operand);
-  if (unknown) return { cwd: null, absolute: false };
-  if (isRootedPath(operand)) {
-    return { cwd: expandHome(operand), absolute: true };
-  }
-  const searched = cdpath && !/^\.\.?(?:\/|$)/.test(operand);
-  if (cwd === null || searched) return { cwd: null, absolute: false };
-  return { cwd: resolveDirectory(work, cwd, operand), absolute: false };
-}
-var MAX_GIT_LOOKUPS = 24;
-function gitLookups(exec) {
-  return { exec, answers: /* @__PURE__ */ new Map(), refused: false };
-}
-function run(git, cwd, command) {
-  const key = `${cwd}\0${command}`;
-  if (git.answers.has(key)) return git.answers.get(key);
-  if (git.answers.size >= MAX_GIT_LOOKUPS) {
-    git.refused = true;
-    return void 0;
-  }
-  let answer;
-  try {
-    answer = git.exec(command, { cwd, encoding: "utf8" }).trim() || void 0;
-  } catch {
-    answer = void 0;
-  }
-  git.answers.set(key, answer);
-  return answer;
-}
-function namedRemoteUrl(git, cwd, name) {
-  if (!/^[A-Za-z0-9._-]+$/.test(name)) return void 0;
-  return run(git, cwd, `git remote get-url --push ${name}`);
-}
-function defaultRemoteName(git, cwd) {
-  const branch = run(git, cwd, "git symbolic-ref --quiet --short HEAD");
-  if (branch && /^[A-Za-z0-9._/-]+$/.test(branch)) {
-    const pushRemote = run(
-      git,
-      cwd,
-      `git config --get branch.${branch}.pushRemote`
-    );
-    if (pushRemote) return pushRemote;
-  }
-  const pushDefault = run(git, cwd, "git config --get remote.pushDefault");
-  if (pushDefault) return pushDefault;
-  if (branch && /^[A-Za-z0-9._/-]+$/.test(branch)) {
-    const remote = run(git, cwd, `git config --get branch.${branch}.remote`);
-    if (remote && remote !== ".") return remote;
-  }
-  const remotes = run(git, cwd, "git remote")?.split(/\s+/).filter(Boolean) ?? [];
-  if (remotes.length === 1) return remotes[0];
-  return remotes.includes("origin") ? "origin" : void 0;
-}
-function repositoryToUrl(git, cwd, target) {
-  const { repository } = target;
-  if (canonicalizeGitRemote(repository)) return repository;
-  if (/^[^/\s]+\/[^/\s]+$/.test(repository)) {
-    return target.explicitGhRepository ? `https://github.com/${repository}` : void 0;
-  }
-  return cwd === null ? void 0 : namedRemoteUrl(git, cwd, repository);
-}
-function remoteUrlForCwd(git, cwd) {
-  const remote = defaultRemoteName(git, cwd);
-  return remote ? namedRemoteUrl(git, cwd, remote) : void 0;
-}
-function commandWideRedirect(kind, words, state) {
-  if (state.configChanged) return state.configChanged;
-  const prefix = segmentAssignments(words);
-  for (const name of state.assigned) {
-    if (prefix.has(name)) continue;
-    if (kind === "git" && GIT_REDIRECTING_ENV.test(name)) {
-      return `the command sets ${name}, which can redirect which repository a push writes to`;
-    }
-    if (kind === "gh" && (name === "GH_REPO" || name === "GH_HOST")) {
-      return `the command sets ${name}, which can change which repository \`gh pr create\` writes to`;
-    }
-  }
-  return null;
-}
-function segmentTarget(words, state) {
-  const push = gitPushTarget(
-    words,
-    state.cwd,
-    state.cwdFromCommand,
-    state.directoryWork
-  );
-  const target = push ?? ghMutationTarget(words, state.cwd, state.cwdFromCommand);
-  if (!target || target.unattributed) return target;
-  const redirect = commandWideRedirect(push ? "git" : "gh", words, state);
-  return redirect ? { cwd: target.cwd, absoluteCwd: false, unattributed: redirect } : target;
-}
-function applySubshellBoundary(segment, state, stack) {
-  if (segment.subshell === "open") {
-    stack.push({ cwd: state.cwd, fromCommand: state.cwdFromCommand });
-    return true;
-  }
-  if (segment.subshell !== "close") return false;
-  const restored = stack.pop();
-  if (restored) {
-    state.cwd = restored.cwd;
-    state.cwdFromCommand = restored.fromCommand;
-  }
-  return true;
-}
-function scanSegments(segments, state) {
-  const stack = [];
-  for (const segment of segments) {
-    if (applySubshellBoundary(segment, state, stack)) continue;
-    if (segment.words.length > 0 || segment.nested) {
-      endHoldAtBranch(segment, state);
-      openLoops(segment, state);
-      scanSegment(segment, state);
-      endSegment(segment, state);
-    }
-  }
-}
-function endSegment(segment, state) {
-  state.compoundDepth = Math.max(
-    0,
-    state.compoundDepth + compoundDelta(segment.words)
-  );
-  state.loops = state.loops.filter((loop) => loop.depth <= state.compoundDepth);
-  const hold = state.holdDepth;
-  if (hold !== null && state.compoundDepth < hold) clearDirectory(state);
-  const { after } = segment;
-  if (after === void 0) return;
-  if (hold !== null && CASE_BRANCH_ENDS.has(after)) clearDirectory(state);
-  if (state.chainCwd && after !== "&&") clearDirectory(state);
-  if (after === "||") state.listHadOr = true;
-  else if (!CONTINUES_LIST.has(after)) state.listHadOr = false;
-  state.before = after;
-}
-function clearDirectory(state) {
-  state.cwd = null;
-  state.cwdFromCommand = false;
-  state.chainCwd = false;
-  state.holdDepth = null;
-}
-function endHoldAtBranch(segment, state) {
-  if (state.holdDepth !== state.compoundDepth) return;
-  const leading = leadingReservedWords(segment.words);
-  if (leading.includes("else") || leading.includes("elif")) {
-    clearDirectory(state);
-  }
-}
-var LOOP_OPENERS = /* @__PURE__ */ new Set([
-  "while",
-  "until",
-  "for",
-  "select"
-]);
-function openLoops(segment, state) {
-  let depth = state.compoundDepth;
-  for (const word of leadingReservedWords(segment.words)) {
-    if (COMPOUND_OPENERS.has(word)) depth++;
-    if (COMPOUND_CLOSERS.has(word)) depth--;
-    if (LOOP_OPENERS.has(word)) {
-      state.loops.push({ depth, firstTarget: state.targets.length });
-    }
-  }
-}
-var LOOP_REASON = "a loop changes directory, so a later pass may run the command from another directory";
-function leaveLoopDirectory(state) {
-  const [outermost] = state.loops;
-  if (!outermost) return;
-  for (let index = outermost.firstTarget; index < state.targets.length; index++) {
-    const target = state.targets[index];
-    if (!target.unattributed && !namesItsRepository(target)) {
-      state.targets[index] = { ...target, unattributed: LOOP_REASON };
-    }
-  }
-  clearDirectory(state);
-}
-function namesItsRepository(target) {
-  if (!target.repository) return false;
-  return canonicalizeGitRemote(target.repository) !== null || target.explicitGhRepository === true;
-}
-var CONTINUES_LIST = /* @__PURE__ */ new Set(["&&", "|", "|&", "("]);
-var COMPOUND_OPENERS = /* @__PURE__ */ new Set([
-  "if",
-  "while",
-  "until",
-  "for",
-  "case",
-  "select",
-  "{"
-]);
-var COMPOUND_CLOSERS = /* @__PURE__ */ new Set([
-  "fi",
-  "done",
-  "esac",
-  "}"
-]);
-var LEADING_RESERVED = /* @__PURE__ */ new Set([
-  "then",
-  "do",
-  "else",
-  "elif",
-  "!",
-  "time",
-  "-p",
-  "coproc"
-]);
-function leadingReservedWords(words) {
-  const leading = [];
-  for (const word of words) {
-    const reserved = COMPOUND_OPENERS.has(word) || COMPOUND_CLOSERS.has(word) || LEADING_RESERVED.has(word);
-    if (!reserved) break;
-    leading.push(word);
-  }
-  return leading;
-}
-function compoundDelta(words) {
-  let delta = 0;
-  for (const word of leadingReservedWords(words)) {
-    if (COMPOUND_OPENERS.has(word)) delta++;
-    if (COMPOUND_CLOSERS.has(word)) delta--;
-  }
-  return delta;
-}
-function applyDirectory(segment, directory, state) {
-  const leading = leadingReservedWords(segment.words);
-  const detached = segment.pipeline || segment.after === "&" || leading.includes("coproc") || state.definesFunction || state.listHadOr;
-  if (detached || directory.cwd === null) {
-    clearDirectory(state);
-    return;
-  }
-  state.cwdFromCommand = directory.absolute || state.cwdFromCommand;
-  state.cwd = directory.cwd;
-  const depth = state.compoundDepth + leading.filter((word) => COMPOUND_OPENERS.has(word)).length;
-  if (state.before === "&&") state.chainCwd = true;
-  else state.holdDepth = depth > 0 ? depth : null;
-}
-function scanSegment(segment, state) {
-  const { words } = segment;
-  const target = segmentTarget(words, state);
-  if (target) state.targets.push(target);
-  state.configChanged = gitConfigWriteReason(words) ?? state.configChanged;
-  const git = parseGitCommand(words);
-  if (git) {
-    const moved = applyChdirs(git.chdirs, state.cwd, state.directoryWork);
-    if (moved.cwd !== null) state.fallbackCwd = moved.cwd;
-  }
-  if (segment.nested) scanNested(segment, state);
-  const directory = applyDirectoryChange(
-    words,
-    state.cwd,
-    state.cdpath,
-    state.directoryWork
-  );
-  if (directory) applyDirectory(segment, directory, state);
-  if (directory && state.loops.length > 0) leaveLoopDirectory(state);
-}
-function scanNested(segment, state) {
-  const saved = { cwd: state.cwd, fromCommand: state.cwdFromCommand };
-  const outer = {
-    before: state.before,
-    listHadOr: state.listHadOr,
-    chainCwd: state.chainCwd,
-    holdDepth: state.holdDepth,
-    compoundDepth: state.compoundDepth,
-    loops: state.loops
-  };
-  Object.assign(state, {
-    before: void 0,
-    listHadOr: false,
-    chainCwd: false,
-    holdDepth: null,
-    compoundDepth: 0,
-    loops: []
-  });
-  scanSegments(segment.nested ?? [], state);
-  Object.assign(state, outer);
-  const runtime = segment.words.some((word) => /[$`]/.test(word));
-  if (segment.inline && (state.cwd !== saved.cwd || runtime)) {
-    if (state.loops.length > 0) leaveLoopDirectory(state);
-    state.cwd = null;
-    state.cwdFromCommand = false;
-    return;
-  }
-  state.cwd = saved.cwd;
-  state.cwdFromCommand = saved.fromCommand;
-}
-var UNMATCHED_MUTATION = "Spellguard found a push or pull request in the command but could not tell which repository it writes to";
-var TOO_MANY_LOOKUPS = "it pushes to more repositories than Spellguard checks in one command";
-var UNREADABLE_REASONS = {
-  syntax: "the command could not be parsed as a shell command (an unterminated quote or substitution)",
-  "too-deep": "it nests shells, eval or command substitutions more than three levels deep, which Spellguard does not follow"
-};
-function scanCommand(command, sessionCwd) {
-  const tokenized = tokenizeShellCommandDetailed(command);
-  if (tokenized.failure) {
-    return {
-      targets: [],
-      fallbackCwd: sessionCwd,
-      unattributed: UNREADABLE_REASONS[tokenized.failure]
-    };
-  }
-  const { segments } = tokenized;
-  const assigned = assignedNames(segments);
-  const functions = definesFunction(segments);
-  const state = {
-    targets: [],
-    // A function's body runs where it is called, so where any part of the
-    // command runs is not known from the text.
-    cwd: functions ? null : sessionCwd,
-    cwdFromCommand: false,
-    fallbackCwd: sessionCwd,
-    assigned,
-    chainCwd: false,
-    holdDepth: null,
-    listHadOr: false,
-    compoundDepth: 0,
-    loops: [],
-    cdpath: assigned.has("CDPATH") || Boolean(process.env.CDPATH),
-    definesFunction: functions,
-    directoryWork: { left: DIRECTORY_WORK_BUDGET }
-  };
-  scanSegments(segments, state);
-  return {
-    targets: state.targets,
-    fallbackCwd: state.fallbackCwd,
-    unattributed: unresolvedMutationReason(segments, command) ?? void 0
-  };
-}
-function noTargetAttribution(args, exec, fallbackCwd) {
-  const command = args.join(" ");
-  if (detectGitOps(command).has("push") || detectGhPrCreate(command)) {
-    return { targets: { state: "unattributed", reason: UNMATCHED_MUTATION } };
-  }
-  return {
-    targets: { state: "no-mutation" },
-    remoteUrl: remoteUrlForCwd(gitLookups(exec), fallbackCwd)
-  };
-}
-function attributeCommandGithubTargets(toolName, args, cwd, exec) {
-  if (!isShellCommandTool(toolName) || args.length === 0) {
-    return { targets: { state: "no-mutation" } };
-  }
-  const scanned = scanCommand(args.join(" "), cwd);
-  if (scanned.unattributed) {
-    return { targets: { state: "unattributed", reason: scanned.unattributed } };
-  }
-  if (scanned.targets.length === 0) {
-    return noTargetAttribution(args, exec, scanned.fallbackCwd);
-  }
-  const git = gitLookups(exec);
-  const remoteUrls = [];
-  const seen = /* @__PURE__ */ new Set();
-  for (const target of scanned.targets) {
-    if (target.unattributed) {
-      return {
-        targets: { state: "unattributed", reason: target.unattributed }
-      };
-    }
-    const url = target.repository ? repositoryToUrl(git, target.cwd, {
-      repository: target.repository,
-      explicitGhRepository: target.explicitGhRepository
-    }) : target.cwd === null ? void 0 : remoteUrlForCwd(git, target.cwd);
-    if (!url) {
-      return {
-        targets: {
-          state: "unattributed",
-          reason: git.refused ? TOO_MANY_LOOKUPS : target.cwd === null ? "the directory the GitHub command runs in could not be determined from the command text" : `no push remote could be resolved for ${target.repository ? `"${target.repository}" in ` : ""}${target.cwd}`
-        }
-      };
-    }
-    if (!seen.has(url)) {
-      seen.add(url);
-      remoteUrls.push(url);
-    }
-  }
-  return {
-    targets: { state: "resolved", remoteUrls },
-    remoteUrl: remoteUrls[0]
-  };
-}
-function commandMutatesGithub(args) {
-  const command = args.join(" ");
-  return detectGitOps(command).has("push") || detectGhPrCreate(command);
-}
-function hasExplicitGithubMutationTarget(args, cwd) {
-  const scanned = scanCommand(args.join(" "), cwd);
-  if (scanned.unattributed || scanned.targets.length === 0) return false;
-  return scanned.targets.every((target) => {
-    if (target.unattributed) return false;
-    if (target.absoluteCwd) return true;
-    if (!target.repository) return false;
-    if (canonicalizeGitRemote(target.repository)) return true;
-    return target.explicitGhRepository === true && /^[^/\s]+\/[^/\s]+$/.test(target.repository);
-  });
-}
+// src/lib/hook-payload-adapter.ts
+import { execSync as execSync2 } from "node:child_process";
+import { resolve as resolve5 } from "node:path";
 
 // src/lib/github-grant-generation.ts
 import {
-  accessSync,
-  closeSync as closeSync2,
-  constants as fsConstants2,
-  fstatSync as fstatSync2,
-  lstatSync as lstatSync3,
-  openSync as openSync2,
-  readSync,
-  readlinkSync,
+  accessSync as accessSync2,
+  closeSync as closeSync5,
+  constants as fsConstants5,
+  fstatSync as fstatSync4,
+  lstatSync as lstatSync4,
+  openSync as openSync5,
+  readFileSync as readFileSync11,
+  readSync as readSync2,
+  readlinkSync as readlinkSync2,
   rmSync as rmSync3,
-  statSync as statSync5
+  statSync as statSync8
 } from "node:fs";
-import { basename, dirname as dirname2, join as join8 } from "node:path";
-var UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-var CURRENT_TARGET_PATTERN = /^generations\/(\d+)-([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/i;
-function isRecord(value) {
+import { basename, dirname as dirname6, join as join14 } from "node:path";
+var UUID_PATTERN2 = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+var CURRENT_TARGET_PATTERN2 = /^generations\/(\d+)-([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/i;
+function isRecord3(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
-function protectedArtifactSize(path) {
-  const flags = fsConstants2.O_RDONLY | (process.platform === "win32" ? 0 : fsConstants2.O_NOFOLLOW);
+function protectedArtifactSize2(path) {
+  const flags = fsConstants5.O_RDONLY | (process.platform === "win32" ? 0 : fsConstants5.O_NOFOLLOW);
   try {
-    const fd = openSync2(path, flags);
+    const fd = openSync5(path, flags);
     try {
-      const stat = fstatSync2(fd);
+      const stat = fstatSync4(fd);
       if (!stat.isFile()) return null;
       if (process.platform !== "win32" && (stat.mode & 63) !== 0)
         return null;
       return stat.size;
     } finally {
-      closeSync2(fd);
+      closeSync5(fd);
     }
   } catch {
     return null;
   }
 }
-function tokenArtifactIsUsable(path) {
-  const size = protectedArtifactSize(path);
+function tokenArtifactIsUsable2(path) {
+  const size = protectedArtifactSize2(path);
   return size !== null && size > 1;
 }
-function freezeGeneration(root, afterReadlink) {
-  const current = join8(root, "current");
+function freezeGeneration2(root, afterReadlink) {
+  const current = join14(root, "current");
   try {
-    if (!lstatSync3(current).isSymbolicLink()) return { state: "unavailable" };
+    if (!lstatSync4(current).isSymbolicLink()) return { state: "unavailable" };
   } catch (error) {
     return error.code === "ENOENT" ? { state: "absent" } : { state: "unavailable" };
   }
   try {
-    const target = readlinkSync(current);
-    const match = CURRENT_TARGET_PATTERN.exec(target);
+    const target = readlinkSync2(current);
+    const match = CURRENT_TARGET_PATTERN2.exec(target);
     if (!match) return { state: "unavailable" };
-    const generations = join8(root, "generations");
-    const generation = join8(root, target);
-    const generationsStat = lstatSync3(generations);
-    const generationStat = lstatSync3(generation);
+    const generations = join14(root, "generations");
+    const generation = join14(root, target);
+    const generationsStat = lstatSync4(generations);
+    const generationStat = lstatSync4(generation);
     if (generationsStat.isSymbolicLink() || !generationsStat.isDirectory() || generationStat.isSymbolicLink() || !generationStat.isDirectory()) {
       return { state: "unavailable" };
     }
@@ -11734,19 +13720,19 @@ function freezeGeneration(root, afterReadlink) {
     return { state: "unavailable" };
   }
 }
-function selectFrozenGeneration(configDir, afterReadlink) {
-  const framework = freezeGeneration(
-    join8(configDir, "github-grants"),
+function selectFrozenGeneration2(configDir, afterReadlink) {
+  const framework = freezeGeneration2(
+    join14(configDir, "github-grants"),
     afterReadlink
   );
   if (framework.state !== "absent") return framework;
-  return freezeGeneration(
-    join8(dirname2(configDir), "github-grants"),
+  return freezeGeneration2(
+    join14(dirname6(configDir), "github-grants"),
     afterReadlink
   );
 }
-function parseGenerationHeader(state, manifest, frozen) {
-  if (!isRecord(state) || state.protocolVersion !== 5) return null;
+function parseGenerationHeader2(state, manifest, frozen) {
+  if (!isRecord3(state) || state.protocolVersion !== 5) return null;
   if (state.deliveryId !== frozen.deliveryId) return null;
   if (state.grantSetRevision !== frozen.revision) return null;
   if (!Array.isArray(state.grants) || !manifest.endsWith("\n")) return null;
@@ -11755,39 +13741,82 @@ function parseGenerationHeader(state, manifest, frozen) {
   if (lines.length !== state.grants.length) return null;
   return { grants: state.grants, lines };
 }
-function managedGrant(raw) {
+function managedGrant2(raw) {
   return {
     grantId: raw.grantId,
     agentId: raw.agentId,
     owner: raw.owner,
+    // Go's managed writer omits both when empty (omitempty), so a missing
+    // value and '' mean the same thing: host github.com, prefix = owner.
+    host: raw.host === void 0 || raw.host === "" ? "github.com" : raw.host,
+    pathPrefix: raw.pathPrefix === void 0 ? "" : raw.pathPrefix,
     mode: raw.mode,
     repositories: raw.repositoryNames,
     scopedTokenId: raw.scopedTokenId,
     expiresAt: raw.expiresAt
   };
 }
-function frameworkGrant(raw) {
-  if (raw.provider !== "github" || raw.status !== "valid") return null;
-  const scope = isRecord(raw.scope) ? raw.scope : {};
+function frameworkGrant2(raw) {
+  if (raw.provider !== "github" && raw.provider !== "gitlab" || raw.status !== "valid") {
+    return null;
+  }
+  const scope = isRecord3(raw.scope) ? raw.scope : {};
+  if (raw.provider === "gitlab") {
+    if (typeof raw.host !== "string" || typeof raw.path_prefix !== "string") {
+      return null;
+    }
+    const host = raw.host.toLowerCase();
+    const pathPrefix = raw.path_prefix.toLowerCase();
+    return {
+      grantId: raw.grant_id,
+      agentId: raw.agent_id,
+      owner: gitRoutingKey(host, pathPrefix),
+      host,
+      pathPrefix,
+      mode: scope.mode,
+      repositories: scope.repository_names,
+      scopedTokenId: raw.scoped_token_id,
+      expiresAt: raw.expires_at
+    };
+  }
   return {
     grantId: raw.grant_id,
     agentId: raw.agent_id,
     owner: raw.github_org_login,
+    // Descriptor grants for GitHub use github.com; prefix is the lowercase login.
+    host: "github.com",
+    pathPrefix: "",
     mode: scope.mode,
     repositories: scope.repository_names,
     scopedTokenId: raw.scoped_token_id,
     expiresAt: raw.expires_at
   };
 }
-function validNormalizedGrant(grant, allowExpired = false) {
-  if (!UUID_PATTERN.test(grant.grantId) || !UUID_PATTERN.test(grant.agentId)) {
+function validNormalizedGrant2(grant, allowExpired = false) {
+  if (!UUID_PATTERN2.test(grant.grantId) || !UUID_PATTERN2.test(grant.agentId)) {
     return false;
   }
-  if (!grant.owner || grant.owner.trim() !== grant.owner) return false;
+  if (typeof grant.owner !== "string" || !grant.owner || grant.owner.trim() !== grant.owner)
+    return false;
+  if (typeof grant.host !== "string" || typeof grant.pathPrefix !== "string" || !isGrantHost(grant.host) || grant.host === "gist.github.com") {
+    return false;
+  }
   if (!grant.scopedTokenId.trim() || !Number.isFinite(Date.parse(grant.expiresAt))) {
     return false;
   }
-  grant.owner = grant.owner.toLowerCase();
+  const github = grant.host === "github.com";
+  if (github) {
+    grant.owner = grant.owner.toLowerCase();
+    if (!isPathSegment(grant.owner)) return false;
+    if (grant.pathPrefix === "") grant.pathPrefix = grant.owner;
+    if (grant.pathPrefix !== grant.owner) return false;
+  } else {
+    if (grant.pathPrefix === "") grant.pathPrefix = grant.owner;
+    if (!isPathPrefix(grant.pathPrefix)) return false;
+    if (grant.owner !== gitRoutingKey(grant.host, grant.pathPrefix)) {
+      return false;
+    }
+  }
   if (!allowExpired && Date.parse(grant.expiresAt) <= Date.now()) return false;
   if (grant.mode === "all") {
     if (grant.repositories !== void 0 && (!Array.isArray(grant.repositories) || grant.repositories.length > 0)) {
@@ -11803,8 +13832,14 @@ function validNormalizedGrant(grant, allowExpired = false) {
   const repositories = /* @__PURE__ */ new Set();
   for (const repo of grant.repositories) {
     if (typeof repo !== "string" || repo !== repo.toLowerCase()) return false;
-    const [owner, name, ...extra] = repo.split("/");
-    if (owner !== grant.owner || !name || extra.length > 0) return false;
+    if (github) {
+      const [owner, name, ...extra] = repo.split("/");
+      if (owner !== grant.owner || !name || extra.length > 0) return false;
+    } else {
+      if (!repo.startsWith(`${grant.pathPrefix}/`)) return false;
+      const rest = repo.slice(grant.pathPrefix.length + 1);
+      if (!rest.split("/").every(isPathSegment)) return false;
+    }
     if (repositories.has(repo)) return false;
     repositories.add(repo);
   }
@@ -11813,43 +13848,60 @@ function validNormalizedGrant(grant, allowExpired = false) {
   }
   return true;
 }
-function normalizeGrant(raw, revision, allowExpired = false) {
-  if (!isRecord(raw)) return null;
+function normalizeGrant2(raw, revision, allowExpired = false) {
+  if (!isRecord3(raw)) return null;
   const managed = typeof raw.grantId === "string";
   if (!managed && raw.grant_set_revision !== revision) return null;
-  const grant = managed ? managedGrant(raw) : frameworkGrant(raw);
-  if (!grant || !validNormalizedGrant(grant, allowExpired)) return null;
+  const grant = managed ? managedGrant2(raw) : frameworkGrant2(raw);
+  if (!grant || !validNormalizedGrant2(grant, allowExpired)) return null;
   return grant;
 }
-function matchManifestGrant(generationPath, fields, grant, seen) {
-  if (fields.length !== 5) return null;
+function matchManifestGrant2(generationPath, fields, grant, seen) {
+  let host;
+  let pathPrefix;
+  if (fields.length === 5) {
+    host = "github.com";
+    pathPrefix = fields[0];
+  } else if (fields.length === 7) {
+    host = fields[5];
+    pathPrefix = fields[6];
+    if (fields[0] !== gitRoutingKey(host, pathPrefix)) return null;
+  } else {
+    return null;
+  }
+  if (host !== grant.host || pathPrefix !== grant.pathPrefix) return null;
   const [owner, grantId, tokenRelative, mode, repositories] = fields;
   if (seen.has(grantId) || grantId !== grant.grantId) return null;
   if (owner !== grant.owner || mode !== grant.mode) return null;
   if (repositories !== grant.repositories.join(",")) return null;
   if (tokenRelative !== `tokens/${grantId}`) return null;
-  if (!tokenArtifactIsUsable(join8(generationPath, tokenRelative))) return null;
+  if (!tokenArtifactIsUsable2(join14(generationPath, tokenRelative))) return null;
   seen.add(grantId);
   return grant;
 }
-function resolveFromGeneration(frozen, state, manifest, remote, agentId) {
-  const header = parseGenerationHeader(state, manifest, frozen);
+function resolveFromGeneration2(frozen, state, manifest, remote, agentId) {
+  const header = parseGenerationHeader2(state, manifest, frozen);
   if (!header) return { state: "unavailable" };
   const seen = /* @__PURE__ */ new Set();
   const seenOwners = /* @__PURE__ */ new Set();
-  const fullRepo = `${remote.owner}/${remote.repo}`;
+  const pathSegments = remote.path.split("/").length;
   let selected;
+  let selectedDepth = 0;
   for (let index = 0; index < header.lines.length; index++) {
     const fields = header.lines[index].split("	");
-    const grant = normalizeGrant(header.grants[index], frozen.revision, true);
+    const grant = normalizeGrant2(header.grants[index], frozen.revision, true);
     if (!grant || grant.agentId !== agentId || seenOwners.has(grant.owner)) {
       return { state: "unavailable" };
     }
-    const matched = matchManifestGrant(frozen.path, fields, grant, seen);
+    const matched = matchManifestGrant2(frozen.path, fields, grant, seen);
     if (!matched) return { state: "unavailable" };
     seenOwners.add(grant.owner);
-    const covers = matched.owner === remote.owner && (matched.mode === "all" || matched.repositories.includes(fullRepo));
-    if (covers && !selected) selected = matched;
+    const depth = matched.pathPrefix.split("/").length;
+    const covers = matched.host === remote.host && remote.path.startsWith(`${matched.pathPrefix}/`) && (matched.host !== "github.com" || pathSegments === 2) && (matched.mode === "all" || matched.repositories.includes(remote.path));
+    if (covers && depth > selectedDepth) {
+      selected = matched;
+      selectedDepth = depth;
+    }
   }
   if (!selected) return { state: "unavailable" };
   return {
@@ -11858,33 +13910,55 @@ function resolveFromGeneration(frozen, state, manifest, remote, agentId) {
     expiresAt: selected.expiresAt
   };
 }
-function resolveActiveGithubGrantCredential(configDir, remoteUrl, agentId, options = {}) {
-  const selected = selectFrozenGeneration(
+function resolveActiveGithubGrantCredential2(configDir, remoteUrl, agentId, options = {}) {
+  const selected = selectFrozenGeneration2(
     configDir,
     options.afterCurrentReadlink
   );
   if (selected.state !== "selected") return selected;
-  const remote = remoteUrl ? canonicalizeGitRemote(remoteUrl) : null;
+  const remote = remoteUrl ? parseGitRemote(remoteUrl) : null;
   if (!remote) return { state: "unattributed" };
+  let manifest = null;
+  try {
+    manifest = readPrivateConfigFile2(join14(selected.path, "manifest.tsv"));
+  } catch {
+    manifest = null;
+  }
+  if (remote.host !== "github.com" && (manifest === null || !manifestGrantHosts2(manifest).has(remote.host))) {
+    return { state: "unattributed" };
+  }
+  if (manifest === null) return { state: "unavailable" };
   try {
     const state = JSON.parse(
-      readPrivateConfigFile(join8(selected.path, "state.json"))
+      readPrivateConfigFile2(join14(selected.path, "state.json"))
     );
-    const manifest = readPrivateConfigFile(join8(selected.path, "manifest.tsv"));
-    return resolveFromGeneration(selected, state, manifest, remote, agentId);
+    return resolveFromGeneration2(selected, state, manifest, remote, agentId);
   } catch {
     return { state: "unavailable" };
   }
 }
+function manifestGrantHosts2(manifest) {
+  const hosts = /* @__PURE__ */ new Set();
+  for (const line of manifest.split("\n")) {
+    if (line === "") continue;
+    const fields = line.split("	");
+    if (fields.length === 5) {
+      hosts.add("github.com");
+    } else if (fields.length === 7 && fields[0] === gitRoutingKey(fields[5], fields[6]) && isGrantHost(fields[5]) && fields[5] !== "gist.github.com") {
+      hosts.add(fields[5]);
+    }
+  }
+  return hosts;
+}
 function newestCompanion(configDir) {
   const candidates = [
-    join8(configDir, "git-tokens"),
-    join8(dirname2(configDir), "git-tokens")
+    join14(configDir, "git-tokens"),
+    join14(dirname6(configDir), "git-tokens")
   ];
   const readable = candidates.flatMap((path) => {
     try {
-      accessSync(path, fsConstants2.R_OK);
-      const stat = statSync5(path);
+      accessSync2(path, fsConstants5.R_OK);
+      const stat = statSync8(path);
       return [{ path, size: stat.size, mtime: stat.mtimeMs }];
     } catch {
       return [];
@@ -11906,8 +13980,8 @@ function companionContainsCredential(companion, key, expectedToken) {
   let tokenMatches = true;
   const matches = () => keyMatches && afterTab && tokenMatches && tokenOffset === tokenBytes.length && tokenOffset > 0;
   try {
-    fd = openSync2(companion.path, fsConstants2.O_RDONLY);
-    for (let count = readSync(fd, chunk, 0, chunk.length, null); count > 0; ) {
+    fd = openSync5(companion.path, fsConstants5.O_RDONLY);
+    for (let count = readSync2(fd, chunk, 0, chunk.length, null); count > 0; ) {
       for (let index = 0; index < count; index++) {
         const byte = chunk[index];
         if (byte === 10) {
@@ -11929,7 +14003,7 @@ function companionContainsCredential(companion, key, expectedToken) {
         }
       }
       chunk.fill(0, 0, count);
-      count = readSync(fd, chunk, 0, chunk.length, null);
+      count = readSync2(fd, chunk, 0, chunk.length, null);
     }
     return matches();
   } catch {
@@ -11938,7 +14012,7 @@ function companionContainsCredential(companion, key, expectedToken) {
     keyBytes.fill(0);
     tokenBytes.fill(0);
     chunk.fill(0);
-    if (fd !== void 0) closeSync2(fd);
+    if (fd !== void 0) closeSync5(fd);
   }
 }
 function resolveLegacyGithubCredential(config, configDir, remoteUrl) {
@@ -11976,7 +14050,7 @@ function resolveLegacyGithubCredential(config, configDir, remoteUrl) {
 
 // src/lib/hook-payload-adapter.ts
 function resolveOneRemote(config, configDir, remoteUrl) {
-  const v5 = resolveActiveGithubGrantCredential(
+  const v5 = resolveActiveGithubGrantCredential2(
     configDir,
     remoteUrl,
     config.agentId
@@ -12014,7 +14088,7 @@ function shellExecutionCwd(toolName, toolInput, toolArgs, sessionCwd) {
   const directory = shellExecutionDirectoryOf(toolInput);
   if (directory.kind === "named" && risk === "none") {
     return {
-      cwd: resolve(sessionCwd, directory.path),
+      cwd: resolve5(sessionCwd, directory.path),
       missingExecutionCwd: false
     };
   }
@@ -12045,7 +14119,11 @@ function resolveGithubTarget(args) {
       attribution.targets,
       attribution.remoteUrl
     ),
-    reason: attribution.targets.state === "unattributed" ? attribution.targets.reason : void 0
+    reason: attribution.targets.state === "unattributed" ? attribution.targets.reason : void 0,
+    pushes: attribution.pushes?.map((push) => ({
+      ...push,
+      credentialState: args.config.revoked ? "unavailable" : resolveOneRemote(args.config, args.configDir, push.remoteUrl).state
+    }))
   };
 }
 function adaptHookPayload(payload, opts = {}) {
@@ -12064,7 +14142,7 @@ function adaptHookPayload(payload, opts = {}) {
     sessionCwd
   );
   const exec = opts.execImpl ?? ((c, o) => execSync2(c, o).toString());
-  const { remoteUrl, credential, reason } = resolveGithubTarget({
+  const { remoteUrl, credential, reason, pushes } = resolveGithubTarget({
     config,
     configDir: opts.configDir ?? defaultConfigDir(),
     toolName,
@@ -12083,10 +14161,12 @@ function adaptHookPayload(payload, opts = {}) {
     agentId: config.agentId,
     scopedTokenId: credential.scopedTokenId,
     localCredentialAvailable,
+    localConfigRevoked: Boolean(config.revoked),
     githubCredentialState: credential.state,
     githubTargetReason: reason,
     githubTargetContext: missingExecutionCwd ? "execution-directory-missing" : "resolved",
     unreadableShellCommand: shell.kind === "unreadable" ? shell.message : void 0,
+    githubPushes: pushes && pushes.length > 0 ? pushes : void 0,
     agentSecret: config.agentSecret,
     clientSessionId: payload.session_id ?? "",
     endpoint: `${baseUrl}/v1/observations`,
@@ -12098,12 +14178,336 @@ function adaptHookPayload(payload, opts = {}) {
   };
 }
 
+// src/lib/host-payload.ts
+function record(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value) ? value : void 0;
+}
+function toolInputOf(value) {
+  if (typeof value === "string") {
+    try {
+      return record(JSON.parse(value));
+    } catch {
+      return void 0;
+    }
+  }
+  return record(value);
+}
+function stringOf(value) {
+  return typeof value === "string" ? value : void 0;
+}
+function normalizeHostPayload(raw) {
+  const payload = record(raw) ?? {};
+  if (typeof payload.tool_name === "string") {
+    return payload;
+  }
+  const out = {};
+  const sessionId = stringOf(payload.session_id) ?? stringOf(payload.sessionId);
+  if (sessionId !== void 0) out.session_id = sessionId;
+  const cwd = stringOf(payload.cwd) ?? stringOf(payload.workspaceRoot);
+  if (cwd !== void 0) out.cwd = cwd;
+  const toolName = stringOf(payload.toolName);
+  if (toolName !== void 0) out.tool_name = toolName;
+  const toolInput = toolInputOf(payload.tool_input) ?? toolInputOf(payload.toolInput) ?? toolInputOf(payload.toolArgs);
+  if (toolInput !== void 0) out.tool_input = toolInput;
+  const toolUseId = stringOf(payload.tool_use_id) ?? stringOf(payload.toolUseId) ?? stringOf(payload.toolCallId);
+  if (toolUseId !== void 0) out.tool_use_id = toolUseId;
+  const response = payload.tool_response ?? payload.toolResult;
+  if (response !== void 0) out.tool_response = response;
+  if (typeof payload.duration_ms === "number") {
+    out.duration_ms = payload.duration_ms;
+  }
+  const event = stringOf(payload.hook_event_name) ?? stringOf(payload.hookEventName);
+  if (event !== void 0) out.hook_event_name = event;
+  return out;
+}
+
+// src/lib/push-secret-scan.ts
+import {
+  closeSync as closeSync6,
+  mkdirSync as mkdirSync6,
+  openSync as openSync6,
+  readFileSync as readFileSync12,
+  readdirSync as readdirSync4,
+  renameSync as renameSync3,
+  unlinkSync as unlinkSync2,
+  writeSync as writeSync3
+} from "node:fs";
+import { join as join15 } from "node:path";
+
+// ../secret-scan/src/categories.ts
+var SECRET_CATEGORIES = Object.freeze([
+  {
+    id: "aws",
+    label: "an AWS access key ID",
+    pattern: /\b(AKIA[0-9A-Z]{16})\b/,
+    confidence: 0.95,
+    pushScan: true
+  },
+  {
+    id: "github",
+    label: "a GitHub token",
+    pattern: /\b(ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9_]{36,}\b/,
+    confidence: 0.95,
+    pushScan: true
+  },
+  {
+    id: "openai",
+    label: "an OpenAI API key",
+    pattern: /\bsk-[A-Za-z0-9]{48,}\b/,
+    confidence: 0.95,
+    pushScan: true
+  },
+  {
+    id: "anthropic",
+    label: "an Anthropic API key",
+    pattern: /\bsk-ant-[A-Za-z0-9-]{32,}\b/,
+    confidence: 0.95,
+    pushScan: true
+  },
+  {
+    id: "stripe",
+    label: "a Stripe live secret or restricted key",
+    pattern: /\b(sk_live_|rk_live_)[A-Za-z0-9]{24,}\b/,
+    confidence: 0.95,
+    pushScan: true
+  },
+  {
+    id: "privateKey",
+    label: "a private key header",
+    pattern: /-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----/i,
+    confidence: 0.95,
+    pushScan: true
+  },
+  {
+    id: "jwt",
+    label: "a JSON Web Token",
+    pattern: /\beyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/,
+    confidence: 0.95,
+    pushScan: true
+  },
+  {
+    id: "slack",
+    label: "a Slack token",
+    pattern: /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/,
+    confidence: 0.95,
+    pushScan: true
+  },
+  {
+    id: "discord",
+    label: "a Discord bot token",
+    pattern: /\b[MN][A-Za-z0-9_-]{23}\.[A-Za-z0-9_-]{6}\.[A-Za-z0-9_-]{27,}\b/,
+    confidence: 0.95,
+    pushScan: true
+  },
+  {
+    id: "genericApiKey",
+    label: "an API key, secret or token assignment",
+    pattern: /\b(api[_-]?key|apikey|secret|token)["\s:=]+["']?[A-Za-z0-9_\-]{20,}["']?/i,
+    confidence: 0.8,
+    pushScan: false
+  },
+  {
+    id: "genericSecret",
+    label: "a password assignment",
+    pattern: /\b(password|passwd|pwd)\s*[:=]\s*["']?[^\s"']{8,}["']?/i,
+    confidence: 0.8,
+    pushScan: false
+  }
+]);
+var SECRET_CATEGORY_IDS = Object.freeze(
+  SECRET_CATEGORIES.map((category) => category.id)
+);
+var PUSH_SCAN_CATEGORIES = Object.freeze(
+  SECRET_CATEGORIES.filter((category) => category.pushScan)
+);
+var PUSH_SCAN_RULE_IDS = Object.freeze(
+  PUSH_SCAN_CATEGORIES.map((category) => category.id)
+);
+
+// ../secret-scan/src/pattern-set.ts
+var SECRET_SCAN_PATTERN_SET_ID = "spellguard-secrets";
+var SECRET_SCAN_PATTERN_SET = Object.freeze({
+  id: SECRET_SCAN_PATTERN_SET_ID,
+  version: 1,
+  digest: "ad555fbb1eae7b5035c3710747888594748673502c939ea83df8b1f57fdacacf"
+});
+var KNOWN_SECRET_SCAN_PATTERN_SETS = Object.freeze([
+  Object.freeze({
+    version: 1,
+    digest: SECRET_SCAN_PATTERN_SET.digest
+  })
+]);
+
+// ../secret-scan/src/results.ts
+var DEFAULT_SCAN_LIMITS = Object.freeze({
+  maxCommits: 1e3,
+  maxAddedBytes: 32 * 1024 * 1024,
+  timeMs: 6e3,
+  maxFindingsPerCommit: 100
+});
+var EMPTY_COUNTS = Object.freeze({
+  files: 0,
+  addedLines: 0,
+  addedBytes: 0,
+  binaryFilesSkipped: 0
+});
+
+// ../secret-scan/src/git/diff-parser.ts
+var COMMIT_FORMAT = "%x00SGCOMMIT %H %P";
+
+// ../secret-scan/src/git/scan-commits.ts
+var LOG_ARGS = [
+  "log",
+  "--no-walk=unsorted",
+  "--stdin",
+  `--format=${COMMIT_FORMAT}`,
+  "--root",
+  "--cc",
+  "-U0",
+  "--inter-hunk-context=0",
+  "-M",
+  "--text",
+  "--no-ext-diff",
+  "--no-textconv",
+  "--no-color",
+  "--no-relative",
+  "--submodule=short",
+  "--src-prefix=a/",
+  "--dst-prefix=b/",
+  "--no-notes",
+  "--no-show-signature"
+];
+
+// src/lib/push-secret-scan.ts
+var SPOOL_FLUSH_MAX = 50;
+var SPOOL_FLUSH_BUDGET_MS = 1e3;
+var SPOOL_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1e3;
+var SPOOL_DIR = "secret-scan-outbox";
+function client(deps, signal) {
+  const fetchImpl = deps.fetchImpl ?? fetch;
+  return createManagementClient({
+    baseUrl: deps.baseUrl,
+    agentId: deps.agentId,
+    agentSecret: deps.agentSecret,
+    retry: false,
+    fetchImpl: (input, init) => fetchImpl(input, { ...init, signal })
+  });
+}
+async function sendOutboxReport(deps, body, timeoutMs) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const api = client(deps, controller.signal);
+    const { error, response } = body.kind === "push_blocked" ? await api.POST("/observations/push-blocked", { body }) : await api.POST("/observations/commit-secret-scan", { body });
+    if (!error) return "sent";
+    const status = response.status;
+    if (status === 429 || status >= 500) return "retry";
+    return "drop";
+  } catch {
+    return "retry";
+  } finally {
+    clearTimeout(timer);
+  }
+}
+function removeQuietly2(path) {
+  try {
+    unlinkSync2(path);
+  } catch {
+  }
+}
+function parseSpooledBody(entry) {
+  const body = entry.body;
+  if (body === null || typeof body !== "object" || Array.isArray(body)) {
+    return null;
+  }
+  const declared = entry.kind;
+  if (declared !== void 0 && declared !== "commit_secret_scan" && declared !== "push_blocked") {
+    return null;
+  }
+  const kind = declared ?? "commit_secret_scan";
+  if (body.kind !== kind) return null;
+  return body;
+}
+async function flushReportOutbox(deps) {
+  const result = { sent: 0, kept: 0, dropped: 0 };
+  const dir = join15(deps.configDir ?? defaultConfigDir(), SPOOL_DIR);
+  let names;
+  try {
+    names = readdirSync4(dir).filter((name) => name.endsWith(".json"));
+  } catch {
+    return result;
+  }
+  const started = deps.now?.() ?? Date.now();
+  const deadline = started + SPOOL_FLUSH_BUDGET_MS;
+  let attempts = 0;
+  for (const name of names.sort()) {
+    const path = join15(dir, name);
+    let parsed;
+    try {
+      parsed = JSON.parse(readFileSync12(path, "utf8"));
+    } catch {
+      removeQuietly2(path);
+      result.dropped += 1;
+      continue;
+    }
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+      removeQuietly2(path);
+      result.dropped += 1;
+      continue;
+    }
+    const entry = parsed;
+    const created = typeof entry.created_at === "string" ? Date.parse(entry.created_at) : Number.NaN;
+    if (entry.version !== 1 || !Number.isFinite(created) || started - created > SPOOL_MAX_AGE_MS) {
+      removeQuietly2(path);
+      result.dropped += 1;
+      continue;
+    }
+    if (entry.base_url !== deps.baseUrl || entry.agent_id !== deps.agentId) {
+      result.kept += 1;
+      continue;
+    }
+    const body = parseSpooledBody(entry);
+    if (body === null) {
+      removeQuietly2(path);
+      result.dropped += 1;
+      continue;
+    }
+    const left = deadline - (deps.now?.() ?? Date.now());
+    if (attempts >= SPOOL_FLUSH_MAX || left <= 0) {
+      result.kept += 1;
+      continue;
+    }
+    attempts += 1;
+    const outcome = await sendOutboxReport(deps, body, left);
+    if (outcome === "retry") {
+      result.kept += 1;
+      continue;
+    }
+    removeQuietly2(path);
+    if (outcome === "sent") result.sent += 1;
+    else result.dropped += 1;
+  }
+  return result;
+}
+var flushSecretScanSpool = flushReportOutbox;
+
 // bin/run-post-tool-use.ts
 async function main() {
   let stdin = "";
   for await (const chunk of process.stdin) stdin += chunk;
   try {
-    const payload = stdin ? JSON.parse(stdin) : {};
+    const raw = stdin ? JSON.parse(stdin) : {};
+    const payload = normalizeHostPayload(raw);
+    if (currentHookHost().framework === "claude_code") {
+      const foreign = foreignToolHost(
+        payload.tool_name ?? "",
+        payload.tool_input ?? {}
+      );
+      if (foreign && hostHasOwnAgent(foreign)) {
+        process.stdout.write("{}\n");
+        return;
+      }
+    }
     const adapted = adaptHookPayload(payload);
     if (!adapted) {
       if (process.env.SPELLGUARD_HOOK_TRACE) {
@@ -12118,12 +14522,32 @@ async function main() {
 `
       );
     }
-    const result = await runPostToolUse(adapted);
+    const result = await runPostToolUse({
+      ...adapted,
+      hookStated: hookStatedValues(raw),
+      reportConfigDir: defaultConfigDir()
+    });
+    if (adapted.githubPushes?.length) {
+      await flushSecretScanSpool({
+        baseUrl: adapted.endpoint.replace(/\/v1\/observations\/?$/, ""),
+        agentId: adapted.agentId,
+        agentSecret: adapted.agentSecret
+      }).catch(() => null);
+    }
     if (process.env.SPELLGUARD_HOOK_TRACE) {
       process.stderr.write(
         `[trace] runPostToolUse result: ${JSON.stringify(result).slice(0, 200)}
 `
       );
+    }
+    if (result.decision === "unsupported_host") {
+      process.stderr.write(`${result.message}
+`);
+      process.stdout.write(
+        `${JSON.stringify({ systemMessage: result.message })}
+`
+      );
+      return;
     }
     process.stdout.write("{}\n");
   } catch (err) {

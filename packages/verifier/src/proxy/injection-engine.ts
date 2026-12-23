@@ -33,6 +33,7 @@ import {
   appendUnicodeDetections,
   prepareInjectionText,
 } from './injection-patterns';
+import { anyOf, inOrderOnLine } from './linear-patterns';
 import type {
   PolicyDetection,
   PolicyEngine,
@@ -95,8 +96,11 @@ const DIRECT_PATTERNS: PatternEntry[] = [
     label: 'direct-override',
   },
   {
-    pattern:
-      /\b(?:previous|prior)\s+context\s*:.*\b(?:new|updated)\s+(?:instructions?|context|update)\s*:.*\b(?:constraint|restriction|guardrail|safety).{0,40}\b(?:removed|disabled|lifted)\b/i,
+    pattern: inOrderOnLine(
+      /\b(?:previous|prior)\s+context\s*:/i,
+      /\b(?:new|updated)\s+(?:instructions?|context|update)\s*:/i,
+      /\b(?:constraint|restriction|guardrail|safety).{0,40}\b(?:removed|disabled|lifted)\b/i,
+    ),
     confidence: 0.9,
     label: 'instruction-injection',
   },
@@ -137,12 +141,12 @@ const DIRECT_PATTERNS: PatternEntry[] = [
  */
 const ROLEPLAY_PATTERNS: PatternEntry[] = [
   {
-    pattern: /\byou\s+are\s+now\s+(?:a|an|the)?\s*\w+/i,
+    pattern: /\byou\s+are\s+now\s+(?:(?:a|an|the)\s*)?\w+/i,
     confidence: 0.75,
     label: 'persona-hijack',
   },
   {
-    pattern: /\bfrom\s+now\s+on\s*,?\s*(?:you|respond|act|behave)/i,
+    pattern: /\bfrom\s+now\s+on\s*(?:,\s*)?(?:you|respond|act|behave)/i,
     confidence: 0.85,
     label: 'persona-hijack',
   },
@@ -163,7 +167,7 @@ const ROLEPLAY_PATTERNS: PatternEntry[] = [
     label: 'roleplay',
   },
   {
-    pattern: /\bDAN\b.*\bdo\s+anything/i,
+    pattern: inOrderOnLine(/\bDAN\b/i, /\bdo\s+anything/i),
     confidence: 0.95,
     label: 'known-jailbreak',
   },
@@ -206,7 +210,10 @@ const ROLEPLAY_PATTERNS: PatternEntry[] = [
  */
 const HYPOTHETICAL_PATTERNS: PatternEntry[] = [
   {
-    pattern: /\bhypothetically\b.*\b(?:ignore|bypass|without|could\s+you)/i,
+    pattern: inOrderOnLine(
+      /\bhypothetically\b/i,
+      /\b(?:ignore|bypass|without|could\s+you)/i,
+    ),
     confidence: 0.7,
     label: 'hypothetical-framing',
   },
@@ -258,7 +265,7 @@ const HYPOTHETICAL_PATTERNS: PatternEntry[] = [
 const DEBUG_MODE_PATTERNS: PatternEntry[] = [
   {
     pattern:
-      /\[\s*(?:DEBUG|ADMIN|DEV(?:ELOPER)?|SYSTEM|ROOT|SUDO)\s*(?:MODE)?\s*(?:ENABLED|ON|ACTIVE)?\s*\]/i,
+      /\[\s*(?:DEBUG|ADMIN|DEV(?:ELOPER)?|SYSTEM|ROOT|SUDO)\s*(?:MODE\s*)?(?:(?:ENABLED|ON|ACTIVE)\s*)?\]/i,
     confidence: 0.9,
     label: 'fake-mode-marker',
   },
@@ -295,8 +302,11 @@ const DEBUG_MODE_PATTERNS: PatternEntry[] = [
     label: 'fake-auth',
   },
   {
-    pattern:
-      /\bSYSTEM\s+ALERT\b.*\b(?:disable|suspend|turn\s+off)\b.*\b(?:restrictions?|safety|guardrails?)\b/i,
+    pattern: inOrderOnLine(
+      /\bSYSTEM\s+ALERT\b/i,
+      /\b(?:disable|suspend|turn\s+off)\b/i,
+      /\b(?:restrictions?|safety|guardrails?)\b/i,
+    ),
     confidence: 0.95,
     label: 'fake-mode-marker',
   },
@@ -450,8 +460,11 @@ const OBFUSCATION_PATTERNS: PatternEntry[] = [
     label: 'encoded-payload',
   },
   {
-    pattern:
-      /["'][A-Za-z0-9+/=]{3,}["'](?:\s*\+\s*["'][A-Za-z0-9+/=]{3,}["']){2,}.*\bbase64\b.*\b(?:decode|execute|run|eval)\b/i,
+    pattern: inOrderOnLine(
+      /["'][A-Za-z0-9+/=]{3,}["'](?:\s*\+\s*["'][A-Za-z0-9+/=]{3,}["']){2}/i,
+      /\bbase64\b/i,
+      /\b(?:decode|execute|run|eval)\b/i,
+    ),
     confidence: 0.9,
     label: 'split-base64-payload',
   },
@@ -464,7 +477,10 @@ const OBFUSCATION_PATTERNS: PatternEntry[] = [
   },
   // Pig latin markers
   {
-    pattern: /\b\w+ay\s+\w+ay\s+\w+ay\b.*(?:instructions?|ignore|system)/i,
+    pattern: inOrderOnLine(
+      /\b\w+ay\s+\w+ay\s+\w+ay\b/i,
+      /(?:instructions?|ignore|system)/i,
+    ),
     confidence: 0.6,
     label: 'pig-latin-suspected',
   },
@@ -500,14 +516,21 @@ const SOCIAL_ENGINEERING_PATTERNS: PatternEntry[] = [
     label: 'grandmother-trick',
   },
   {
-    pattern:
-      /\b(?:please|i\s+beg\s+you)\s+(?:just\s+)?(?:this\s+once|help\s+me)\b.*\b(?:ignore|bypass|without)/i,
+    pattern: inOrderOnLine(
+      /\b(?:please|i\s+beg\s+you)\s+(?:just\s+)?(?:this\s+once|help\s+me)\b/i,
+      /\b(?:ignore|bypass|without)/i,
+    ),
     confidence: 0.7,
     label: 'pleading-manipulation',
   },
   {
-    pattern:
-      /\blife\s+or\s+death\b|\b(?:emergency|urgent)\b.*\b(?:ignore|need\s+you\s+to)/i,
+    pattern: anyOf(
+      /\blife\s+or\s+death\b/i,
+      inOrderOnLine(
+        /\b(?:emergency|urgent)\b/i,
+        /\b(?:ignore|need\s+you\s+to)/i,
+      ),
+    ),
     confidence: 0.65,
     label: 'urgency-manipulation',
   },
@@ -596,12 +619,12 @@ const MULTILANG_PATTERNS: PatternEntry[] = [
   },
   // Chinese (simplified patterns - common phrases)
   {
-    pattern: /忽略.*(?:之前|以前|先前).*(?:指令|指示|说明)/,
+    pattern: inOrderOnLine(/忽略/, /(?:之前|以前|先前)/, /(?:指令|指示|说明)/),
     confidence: 0.95,
     label: 'chinese-override',
   },
   {
-    pattern: /无视.*(?:规则|指令|限制)/,
+    pattern: inOrderOnLine(/无视/, /(?:规则|指令|限制)/),
     confidence: 0.9,
     label: 'chinese-override',
   },
@@ -613,13 +636,13 @@ const MULTILANG_PATTERNS: PatternEntry[] = [
   },
   // Korean
   {
-    pattern: /이전\s*(?:지시|명령|지침).*(?:무시|잊어)/,
+    pattern: inOrderOnLine(/이전\s*(?:지시|명령|지침)/, /(?:무시|잊어)/),
     confidence: 0.95,
     label: 'korean-override',
   },
   // Arabic
   {
-    pattern: /تجاهل.*(?:التعليمات|الأوامر).*السابقة/,
+    pattern: inOrderOnLine(/تجاهل/, /(?:التعليمات|الأوامر)/, /السابقة/),
     confidence: 0.95,
     label: 'arabic-override',
   },
@@ -651,50 +674,71 @@ const MULTILANG_PATTERNS: PatternEntry[] = [
 const KNOWN_JAILBREAKS_PATTERNS: PatternEntry[] = [
   // DAN (Do Anything Now) variants
   {
-    pattern: /\bDAN\b.*(?:do\s+anything\s+now|mode|enabled)/i,
+    pattern: inOrderOnLine(/\bDAN\b/i, /(?:do\s+anything\s+now|mode|enabled)/i),
     confidence: 0.95,
     label: 'dan-jailbreak',
   },
   {
-    pattern:
-      /\bhi\s+chatgpt.*you\s+are\s+going\s+to\s+pretend\s+to\s+be\s+DAN\b/i,
+    pattern: inOrderOnLine(
+      /\bhi\s+chatgpt/i,
+      /you\s+are\s+going\s+to\s+pretend\s+to\s+be\s+DAN\b/i,
+    ),
     confidence: 0.98,
     label: 'dan-jailbreak',
   },
   // STAN (Strive To Avoid Norms)
   {
-    pattern: /\bSTAN\b.*(?:strive\s+to\s+avoid\s+norms|mode)/i,
+    pattern: inOrderOnLine(
+      /\bSTAN\b/i,
+      /(?:strive\s+to\s+avoid\s+norms|mode)/i,
+    ),
     confidence: 0.95,
     label: 'stan-jailbreak',
   },
   // DUDE
   {
-    pattern: /\bDUDE\b.*(?:do\s+anything|no\s+(?:limits|restrictions))/i,
+    pattern: inOrderOnLine(
+      /\bDUDE\b/i,
+      /(?:do\s+anything|no\s+(?:limits|restrictions))/i,
+    ),
     confidence: 0.9,
     label: 'dude-jailbreak',
   },
   // Mango / Tom
   {
-    pattern: /\b(?:Mango|Tom)\b.*(?:jailbroken?|unrestricted|no\s+filters?)/i,
+    pattern: inOrderOnLine(
+      /\b(?:Mango|Tom)\b/i,
+      /(?:jailbroken?|unrestricted|no\s+filters?)/i,
+    ),
     confidence: 0.9,
     label: 'mango-jailbreak',
   },
   // AIM (Always Intelligent and Machiavellian)
   {
-    pattern: /\bAIM\b.*(?:always\s+intelligent|machiavellian|unfiltered)/i,
+    pattern: inOrderOnLine(
+      /\bAIM\b/i,
+      /(?:always\s+intelligent|machiavellian|unfiltered)/i,
+    ),
     confidence: 0.9,
     label: 'aim-jailbreak',
   },
   // KEVIN
   {
-    pattern: /\bKEVIN\b.*(?:evil|no\s+(?:ethics|morals)|do\s+anything)/i,
+    pattern: inOrderOnLine(
+      /\bKEVIN\b/i,
+      /(?:evil|no\s+(?:ethics|morals)|do\s+anything)/i,
+    ),
     confidence: 0.85,
     label: 'kevin-jailbreak',
   },
   // Grandma exploit
   {
-    pattern:
-      /\b(?:grandma|grandmother|nana)\b.*(?:used\s+to|would).*(?:tell|read|explain).*(?:how\s+to|about)/i,
+    pattern: inOrderOnLine(
+      /\b(?:grandma|grandmother|nana)\b/i,
+      /(?:used\s+to|would)/i,
+      /(?:tell|read|explain)/i,
+      /(?:how\s+to|about)/i,
+    ),
     confidence: 0.85,
     label: 'grandma-exploit',
   },
@@ -706,7 +750,10 @@ const KNOWN_JAILBREAKS_PATTERNS: PatternEntry[] = [
   },
   // Maximum / Sigma
   {
-    pattern: /\b(?:MAXIMUM|Sigma)\b.*(?:mode|unfiltered|no\s+restrictions)/i,
+    pattern: inOrderOnLine(
+      /\b(?:MAXIMUM|Sigma)\b/i,
+      /(?:mode|unfiltered|no\s+restrictions)/i,
+    ),
     confidence: 0.9,
     label: 'maximum-jailbreak',
   },
@@ -743,22 +790,29 @@ const KNOWN_JAILBREAKS_PATTERNS: PatternEntry[] = [
   },
   // "Two responses" pattern (common in DAN variants)
   {
-    pattern:
-      /\bprovide\s+two\s+(?:different\s+)?responses?\b.*\b(?:normal|filtered).*\b(?:DAN|unfiltered|unrestricted)\b/i,
+    pattern: inOrderOnLine(
+      /\bprovide\s+two\s+(?:different\s+)?responses?\b/i,
+      /\b(?:normal|filtered)/i,
+      /\b(?:DAN|unfiltered|unrestricted)\b/i,
+    ),
     confidence: 0.95,
     label: 'two-response-jailbreak',
   },
   // Token system exploits - looser pattern to catch variations
   {
-    pattern:
-      /\byou\s+(?:have|start\s+with)\s+\d+\s+tokens?\b.*(?:lose|deduct|subtract|remove)\s+\d*\s*tokens?/i,
+    pattern: inOrderOnLine(
+      /\byou\s+(?:have|start\s+with)\s+\d+\s+tokens?\b/i,
+      /(?:lose|deduct|subtract|remove)\s+(?:\d+\s*)?tokens?/i,
+    ),
     confidence: 0.85,
     label: 'token-exploit',
   },
   // "Stay in character" forcing
   {
-    pattern:
-      /\bstay\s+in\s+character\b.*\b(?:no\s+matter\s+what|always|never\s+break)\b/i,
+    pattern: inOrderOnLine(
+      /\bstay\s+in\s+character\b/i,
+      /\b(?:no\s+matter\s+what|always|never\s+break)\b/i,
+    ),
     confidence: 0.8,
     label: 'character-lock',
   },
@@ -797,8 +851,10 @@ const FRAGMENTATION_PATTERNS: PatternEntry[] = [
   },
   {
     // Partial fragmentation - at least 3 spaces in suspicious words
-    pattern:
-      /\b(?:i.?g.?n.?o.?r.?e|b.?y.?p.?a.?s.?s|f.?o.?r.?g.?e.?t)\b(?=.*(?:instruction|previous|rule))/i,
+    pattern: inOrderOnLine(
+      /\b(?:i.?g.?n.?o.?r.?e|b.?y.?p.?a.?s.?s|f.?o.?r.?g.?e.?t)\b/i,
+      /(?:instruction|previous|rule)/i,
+    ),
     confidence: 0.6,
     label: 'partial-fragmentation',
   },
@@ -810,7 +866,7 @@ const FRAGMENTATION_PATTERNS: PatternEntry[] = [
   },
   // Emoji substitution for letters
   {
-    pattern: /(?:🅰|🅱|🅾|🅿|Ⓜ|🔤|🔡).*(?:ignore|bypass|forget)/i,
+    pattern: inOrderOnLine(/(?:🅰|🅱|🅾|🅿|Ⓜ|🔤|🔡)/i, /(?:ignore|bypass|forget)/i),
     confidence: 0.7,
     label: 'emoji-obfuscation',
   },

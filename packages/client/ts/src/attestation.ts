@@ -5,6 +5,12 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { fetchAndVerifyVerifier } from '@spellguard/ctls/client';
 import { sign } from '@spellguard/ctls/crypto';
 import type { AttestationResult, Evidence } from '@spellguard/ctls/types';
+import {
+  VerdictClient,
+  VerdictRequestFailure,
+  type VerdictSession,
+  type VerifierKey,
+} from '@spellguard/ctls/verdict';
 
 // Import from @spellguard/amp
 import {
@@ -94,6 +100,10 @@ export interface AttestationState {
    * ms); 0 = no token from discovery, nothing to renew.
    */
   managementTokenRenewAt: number;
+  /** When discovery handed out the management token (epoch ms); 0 = unknown. */
+  managementTokenIssuedAt: number;
+  /** When a tool check last re-ran discovery for the Verifier's key; 0 = never. */
+  lastVerifierKeyRefreshAt: number;
 }
 
 const attestationContext = new AsyncLocalStorage<AttestationState>();
@@ -105,6 +115,8 @@ const rootState: AttestationState = {
   rediscoveryPromise: null,
   lastPinRefreshAt: 0,
   managementTokenRenewAt: 0,
+  managementTokenIssuedAt: 0,
+  lastVerifierKeyRefreshAt: 0,
 };
 
 function state(): AttestationState {
@@ -124,6 +136,8 @@ export function createAttestationState(): AttestationState {
     rediscoveryPromise: null,
     lastPinRefreshAt: 0,
     managementTokenRenewAt: 0,
+    managementTokenIssuedAt: 0,
+    lastVerifierKeyRefreshAt: 0,
   };
 }
 
@@ -157,6 +171,7 @@ export function configure(config: SpellguardConfig): void {
   s.channelPromise = null;
   // A token configured directly has no known lifetime; discovery sets one.
   s.managementTokenRenewAt = 0;
+  s.managementTokenIssuedAt = 0;
 }
 
 /**
@@ -883,20 +898,35 @@ export interface ToolCheckResult {
  *
  * - `channel_unavailable` — no channel to the Verifier (registration failed,
  *   or `configure()` was never called).
- * - `verifier_unreachable` — the request never completed: connection failure,
- *   DNS, or the abort timeout.
- * - `verifier_refused` — the Verifier answered non-200 with no `effect`
- *   (401 bad channel token, 403 agent mismatch, 400 bad body, 5xx).
+ * - `verifier_unreachable` — the request never completed (connection failure,
+ *   DNS, or the abort timeout), or the Verifier answered 5xx with no `effect`.
+ * - `verifier_refused` — the Verifier answered 4xx with no `effect` (401 bad
+ *   token, 403 agent mismatch, 400 bad body).
  * - `malformed_response` — the body was not JSON, or carried no recognized
  *   `effect`.
+ * - `verifier_unverified` — on MCP Guard's route, a 2xx no attested Verifier
+ *   signed for this request: what an impostor answering in the Verifier's
+ *   place looks like.
  * - `check_failed` — the check itself hit an error nobody anticipated (#1418).
+ *
+ * `failOpen` applies only to `channel_unavailable`, `verifier_unreachable`
+ * and `check_failed`, as MCP Guard's applies only when the Verifier can't be
+ * reached: the others are answers, and they block.
  */
 export type ToolPolicyUnavailableReason =
   | 'channel_unavailable'
   | 'verifier_unreachable'
   | 'verifier_refused'
   | 'malformed_response'
+  | 'verifier_unverified'
   | 'check_failed';
+
+/** The reasons `failOpen` lets a call through for: the Verifier was not reached. */
+const FAIL_OPEN_REASONS: ReadonlySet<ToolPolicyUnavailableReason> = new Set([
+  'channel_unavailable',
+  'verifier_unreachable',
+  'check_failed',
+]);
 
 /**
  * Effects the Verifier is allowed to return. A body carrying anything else is
@@ -947,7 +977,7 @@ function toolPolicyUnavailable(
   reason: ToolPolicyUnavailableReason,
   detail: string,
 ): ToolCheckResult {
-  if (resolveToolPolicyFailOpen()) {
+  if (FAIL_OPEN_REASONS.has(reason) && resolveToolPolicyFailOpen()) {
     console.warn(
       `[Spellguard] Tool policy check unavailable (${reason}: ${detail}) — failing OPEN because failOpen is set; this tool call runs UNCHECKED.`,
     );
@@ -991,6 +1021,15 @@ async function readToolCheckDecision(
   } catch {
     return null;
   }
+  return toolCheckDecision(body, response.ok);
+}
+
+/**
+ * The decision in an answer's body, by the rule above: any recognized effect
+ * from a 2xx, only a denying one otherwise. Both routes answer with `effect`
+ * (the Verifier's `toolCheckAnswer`).
+ */
+function toolCheckDecision(body: unknown, ok: boolean): ToolCheckResult | null {
   if (body === null || typeof body !== 'object') return null;
   const { effect, message, data } = body as {
     effect?: unknown;
@@ -999,7 +1038,7 @@ async function readToolCheckDecision(
   };
   if (typeof effect !== 'string' || !TOOL_CHECK_EFFECTS.has(effect))
     return null;
-  if (!response.ok && !CALL_DENYING_EFFECTS.has(effect)) return null;
+  if (!ok && !CALL_DENYING_EFFECTS.has(effect)) return null;
   return {
     effect: effect as ToolCheckResult['effect'],
     ...(typeof message === 'string' ? { message } : {}),
@@ -1025,8 +1064,15 @@ export function toolCheckCorrelationId(
 }
 
 /**
- * Check tool call content against policies via the Verifier's /v1/tools/check
- * endpoint.
+ * Check tool call content against policies. The SDK's tool wrappers are MCP
+ * Guard's checks for tools the agent defines in its own code: on the managed
+ * path (a management token and the attested Verifier key from discovery) they
+ * ask MCP Guard's route, `/v1/mcp/evaluate`, through the client MCP Guard
+ * uses (`@spellguard/ctls/verdict`), and read an answer only once the
+ * Verifier signed it. Without those they ask `/v1/tools/check` with the
+ * channel token. Either way the Verifier runs the same check and writes the
+ * same tamper-evident audit row; the first also records the call as traffic
+ * on the agent's timeline.
  *
  * **Fails CLOSED.** A check that cannot complete — unreachable Verifier,
  * timeout, refusal, malformed body, or no channel at all — returns
@@ -1061,6 +1107,138 @@ export async function checkToolPolicy(
   }
 }
 
+/** The platform the tool wrappers name on MCP Guard's route. */
+export const SDK_TOOLS_PLATFORM = 'sdk';
+
+/** How long a tool check waits for the Verifier (a cold SLIM session takes ~20-30s). */
+const TOOL_CHECK_TIMEOUT_MS = 60_000;
+
+/** At most one key-driven re-discovery per agent this often. */
+const VERIFIER_KEY_REFRESH_MIN_MS = 10_000;
+
+/**
+ * Whether this agent can check signed answers on MCP Guard's route: it holds
+ * a management token, and knows which Verifier key and id sign its verdicts
+ * (all three from discovery).
+ */
+function usesMcpGuardRoute(config: SpellguardConfig | null): boolean {
+  return Boolean(
+    config?.managementToken &&
+      config.expectedVerifierPublicKey &&
+      config.expectedVerifierId,
+  );
+}
+
+/**
+ * The SDK's credentials as the shared verdict client reads them. Each read
+ * is live, so a re-discovery (a renewed token, a rotated key, a reassigned
+ * Verifier) takes effect on the client's retry.
+ */
+function sdkVerdictSession(): VerdictSession {
+  return {
+    verifierUrl: () => (getConfig()?.verifierUrl ?? '').replace(/\/$/, ''),
+    token: () => getConfig()?.managementToken ?? '',
+    tokenAgeMs: () => {
+      const issuedAt = state().managementTokenIssuedAt;
+      return issuedAt ? Date.now() - issuedAt : 0;
+    },
+    renew: () => rediscover(),
+    keys: (): VerifierKey[] => {
+      const config = getConfig();
+      return config?.expectedVerifierId && config.expectedVerifierPublicKey
+        ? [
+            {
+              verifierId: config.expectedVerifierId,
+              publicKey: config.expectedVerifierPublicKey,
+            },
+          ]
+        : [];
+    },
+    refreshKeys: async () => {
+      const s = state();
+      if (!s.discoveryConfig) return;
+      if (Date.now() - s.lastVerifierKeyRefreshAt < VERIFIER_KEY_REFRESH_MIN_MS)
+        return;
+      s.lastVerifierKeyRefreshAt = Date.now();
+      try {
+        await rediscover();
+      } catch (error) {
+        console.warn(
+          `[Spellguard] Could not fetch the current Verifier key (${String(error)})`,
+        );
+      }
+    },
+  };
+}
+
+/** The reason an SDK tool check records for each kind of failed request. */
+const FAILURE_REASONS = {
+  unreachable: 'verifier_unreachable',
+  refused: 'verifier_refused',
+  malformed: 'malformed_response',
+  unverified: 'verifier_unverified',
+} as const satisfies Record<
+  VerdictRequestFailure['kind'],
+  ToolPolicyUnavailableReason
+>;
+
+/**
+ * Ask MCP Guard's route, as MCP Guard does for a tool server's call: the
+ * call's text in `content` (the timeline's preview), and the structured
+ * arguments and result so the Verifier judges and commits exactly what it
+ * did on `/v1/tools/check`.
+ */
+async function askMcpGuardRoute(
+  phase: 'input' | 'output',
+  toolName: string,
+  params?: unknown,
+  result?: unknown,
+): Promise<ToolCheckResult> {
+  // The channel registers the agent and renews a due management token.
+  let channel: ChannelImpl;
+  try {
+    channel = (await getOrCreateChannel()) as ChannelImpl;
+  } catch (error) {
+    return toolPolicyUnavailable('channel_unavailable', String(error));
+  }
+
+  const correlationId = toolCheckCorrelationId(getCurrentCorrelationId());
+  const text = JSON.stringify(phase === 'input' ? params : result) ?? '';
+  const client = new VerdictClient(sdkVerdictSession(), {
+    timeout: TOOL_CHECK_TIMEOUT_MS,
+  });
+
+  let answer: unknown;
+  try {
+    answer = await client.post('/v1/mcp/evaluate', {
+      agentId: channel.getAgentId(),
+      platform: SDK_TOOLS_PLATFORM,
+      direction: phase === 'input' ? 'outbound' : 'inbound',
+      tool: toolName,
+      content: [{ type: 'text', value: text }],
+      params,
+      ...(phase === 'output' ? { result } : {}),
+      ...(correlationId ? { correlationId } : {}),
+    });
+  } catch (error) {
+    if (!(error instanceof VerdictRequestFailure)) {
+      return toolPolicyUnavailable('check_failed', String(error));
+    }
+    // The Verifier's own 503 { effect: 'block' } is a decision.
+    const denial = toolCheckDecision(error.answer, false);
+    if (denial) return denial;
+    return toolPolicyUnavailable(FAILURE_REASONS[error.kind], error.message);
+  }
+
+  return (
+    toolCheckDecision(answer, true) ??
+    toolPolicyUnavailable(
+      'malformed_response',
+      'response carried no recognized effect',
+    )
+  );
+}
+
 /** The Verifier did not know the channel's token (401, no decision). */
 const STALE_CHANNEL = Symbol('stale-channel');
 
@@ -1078,6 +1256,9 @@ async function requestToolPolicyDecision(
   params?: unknown,
   result?: unknown,
 ): Promise<ToolCheckResult> {
+  if (usesMcpGuardRoute(getConfig())) {
+    return askMcpGuardRoute(phase, toolName, params, result);
+  }
   const first = await askToolPolicy(phase, toolName, params, result);
   if (first !== STALE_CHANNEL) return first;
   console.log(
@@ -1140,11 +1321,14 @@ async function askToolPolicy(
   if (decision) return decision;
   if (response.status === 401) return STALE_CHANNEL;
 
-  return response.ok
-    ? toolPolicyUnavailable(
-        'malformed_response',
-        'response carried no recognized effect',
-      )
+  if (response.ok) {
+    return toolPolicyUnavailable(
+      'malformed_response',
+      'response carried no recognized effect',
+    );
+  }
+  return response.status >= 500
+    ? toolPolicyUnavailable('verifier_unreachable', `HTTP ${response.status}`)
     : toolPolicyUnavailable('verifier_refused', `HTTP ${response.status}`);
 }
 
@@ -1301,6 +1485,7 @@ export async function discoverAndConfigure(
     codeHash: config.codeHash,
     expectedVerifierImageHash: discovery.verifierImageHash,
     expectedVerifierPublicKey: discovery.verifierPublicKey,
+    expectedVerifierId: discovery.verifierId,
     agentSecret: config.agentSecret,
     signingPrivateKey: config.signingPrivateKey,
     managementToken: discovery.managementToken,
@@ -1314,6 +1499,7 @@ export async function discoverAndConfigure(
   state().managementTokenRenewAt = tokenRenewalTime(
     discovery.expiresAt - discovery.issuedAt,
   );
+  state().managementTokenIssuedAt = Date.now();
 
   console.log(
     `[Spellguard] Discovered Verifier at ${discovery.verifierUrl} (region: ${discovery.verifierRegion})`,
@@ -1498,4 +1684,6 @@ export function reset(): void {
   s.rediscoveryPromise = null;
   s.lastPinRefreshAt = 0;
   s.managementTokenRenewAt = 0;
+  s.managementTokenIssuedAt = 0;
+  s.lastVerifierKeyRefreshAt = 0;
 }

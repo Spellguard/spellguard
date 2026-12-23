@@ -19,7 +19,6 @@ import {
 } from '@spellguard/ctls';
 
 import { decryptPayload } from '../crypto/encrypt';
-import { encryptForManagement } from '../crypto/management-encrypt';
 import { beginDelivery, endDelivery } from '../recycle-guard';
 
 // Import from @spellguard/amp
@@ -55,6 +54,11 @@ import { isValidCorrelationId } from '../session/keys';
 import { deniedLabel, recordParts } from '../session/recording';
 import { type SessionServices, openAgentSession } from '../session/runtime';
 import { normalizeAgentUrl } from '../url-normalize';
+import {
+  commitUnarchived,
+  noteArchiveWrite,
+  prepareArchive,
+} from './archive-seal';
 import {
   handleQuarantine,
   resolveResponseLevel,
@@ -273,7 +277,11 @@ async function archiveMessage(
   options?: { encryptedEnvelope?: string },
 ): Promise<string | null> {
   try {
-    return await archiveToBackend(message, commitment, options);
+    const write = archiveToBackend(message, commitment, options);
+    // A raw object (no envelope) is stored under another key, which no
+    // archive ref names.
+    if (options?.encryptedEnvelope) noteArchiveWrite(commitment, write);
+    return await write;
   } catch (error) {
     console.error(
       `[UnilateralRouter] Failed to archive to ${getArchiveBackendName()}: ${error}`,
@@ -452,6 +460,13 @@ async function routeUnilateralImpl(
       a2aAgentUrl,
       false,
     );
+    // Not archived, so for a sealed organization the plain hash goes:
+    // keyed, or unverifiable (internal design notes).
+    await commitUnarchived({
+      commitment: outboundCommitment,
+      content: outboundMessage.encryptedPayload,
+      parties: [{ agentId: request.sender }],
+    });
 
     reportUnilateralEvent(
       outboundCommitment,
@@ -490,6 +505,13 @@ async function routeUnilateralImpl(
         a2aAgentUrl,
         false,
       );
+      // Not archived, so for a sealed organization the plain hash goes:
+      // keyed, or unverifiable (internal design notes).
+      await commitUnarchived({
+        commitment: outboundCommitment,
+        content: outboundMessage.encryptedPayload,
+        parties: [{ agentId: request.sender, policies: senderConfig }],
+      });
 
       reportUnilateralEvent(
         outboundCommitment,
@@ -536,6 +558,13 @@ async function routeUnilateralImpl(
         a2aAgentUrl,
         false,
       );
+      // Not archived, so for a sealed organization the plain hash goes:
+      // keyed, or unverifiable (internal design notes).
+      await commitUnarchived({
+        commitment: outboundCommitment,
+        content: outboundMessage.encryptedPayload,
+        parties: [{ agentId: request.sender, policies: senderConfig }],
+      });
 
       reportUnilateralEvent(
         outboundCommitment,
@@ -600,6 +629,15 @@ async function routeUnilateralImpl(
   // Step 5: Run management-configured outbound policy checks BEFORE sending
   const outboundPolicyChecks: PolicyCheckResult[] = [];
   const senderPolicies = await getAgentPolicies(request.sender);
+  // The organizations a delivered exchange belongs to: the local sender's,
+  // and a managed recipient's when the A2A URL is one of ours. A sealed one
+  // gets v4 or nothing, whichever side it is on.
+  const unilateralParties = () => [
+    { agentId: request.sender, policies: senderPolicies },
+    ...(recipientAgentId
+      ? [{ agentId: recipientAgentId, policies: recipientConfig }]
+      : []),
+  ];
   if (!senderPolicies && process.env.MANAGEMENT_URL) {
     // MANAGEMENT_URL set but fetch returned null → server unreachable, fail
     // closed. (When MANAGEMENT_URL is unset, policy enforcement is disabled
@@ -620,6 +658,13 @@ async function routeUnilateralImpl(
       a2aAgentUrl,
       false,
     );
+    // Not archived, so for a sealed organization the plain hash goes:
+    // keyed, or unverifiable (internal design notes).
+    await commitUnarchived({
+      commitment: outboundCommitment,
+      content: outboundMessage.encryptedPayload,
+      parties: [{ agentId: request.sender, policies: senderPolicies }],
+    });
 
     reportUnilateralEvent(
       outboundCommitment,
@@ -648,12 +693,15 @@ async function routeUnilateralImpl(
   )
     ? correlationId
     : undefined;
+  // A managed recipient that is sealed (or unknown) seals the sender's
+  // session too, as on the bilateral path.
   const senderSession = senderPolicies
     ? await openAgentSession(
         sessionServices,
         request.sender,
         stamped,
         senderPolicies,
+        recipientAgentId ? [recipientConfig] : [],
       )
     : undefined;
   if (senderPolicies) {
@@ -739,6 +787,13 @@ async function routeUnilateralImpl(
       a2aAgentUrl,
       false,
     );
+    // Not archived, so for a sealed organization the plain hash goes:
+    // keyed, or unverifiable (internal design notes).
+    await commitUnarchived({
+      commitment: outboundCommitment,
+      content: outboundMessage.encryptedPayload,
+      parties: [{ agentId: request.sender, policies: senderPolicies }],
+    });
 
     reportUnilateralEvent(
       outboundCommitment,
@@ -803,10 +858,13 @@ async function routeUnilateralImpl(
     sendResult.success || sendResult.httpStatus !== undefined;
   outboundCommitment.httpStatus = sendResult.httpStatus;
 
-  // Step 8: Log and archive outbound commitment
-  // Encrypt outbound content for management retrieval
-  const outboundEnvelope = await encryptForManagement(
-    JSON.stringify({
+  // Step 8: Log and archive outbound commitment. Sealed to the parties in
+  // `unilateralParties()` — the local sender's organization and, when the A2A
+  // URL resolves to a managed recipient, that recipient's organization too
+  // (internal design notes).
+  const outboundArchive = await prepareArchive({
+    commitment: outboundCommitment,
+    plaintext: JSON.stringify({
       sender: request.sender,
       recipient: a2aAgentUrl,
       content: outboundContentForSend,
@@ -814,14 +872,18 @@ async function routeUnilateralImpl(
       direction: 'outbound',
       attestationLevel: 'unilateral',
     }),
-  );
-  const outboundArchiveOpts = outboundEnvelope
-    ? { encryptedEnvelope: outboundEnvelope }
-    : undefined;
+    parties: unilateralParties(),
+  });
 
   const [outboundLogResult, outboundArchiveResult] = await Promise.allSettled([
     logCommitment(outboundCommitment),
-    archiveMessage(outboundMessage, outboundCommitment, outboundArchiveOpts),
+    outboundArchive.kind === 'write'
+      ? archiveMessage(
+          outboundMessage,
+          outboundCommitment,
+          outboundArchive.options,
+        )
+      : Promise.resolve(null),
   ]);
 
   const outboundCommitmentId =
@@ -971,8 +1033,9 @@ async function routeUnilateralImpl(
     }
 
     // Log and archive the inbound commitment (for audit trail)
-    const deniedInboundEnvelope = await encryptForManagement(
-      JSON.stringify({
+    const deniedInboundArchive = await prepareArchive({
+      commitment: inboundCommitment,
+      plaintext: JSON.stringify({
         sender: a2aAgentUrl,
         recipient: request.sender,
         content: inboundPayloadStr,
@@ -980,14 +1043,18 @@ async function routeUnilateralImpl(
         direction: 'inbound',
         attestationLevel: 'unilateral',
       }),
-    );
-    const deniedInboundOpts = deniedInboundEnvelope
-      ? { encryptedEnvelope: deniedInboundEnvelope }
-      : undefined;
+      parties: unilateralParties(),
+    });
 
     await Promise.allSettled([
       logCommitment(inboundCommitment),
-      archiveMessage(inboundMessage, inboundCommitment, deniedInboundOpts),
+      deniedInboundArchive.kind === 'write'
+        ? archiveMessage(
+            inboundMessage,
+            inboundCommitment,
+            deniedInboundArchive.options,
+          )
+        : Promise.resolve(null),
     ]);
 
     reportUnilateralEvent(
@@ -1015,9 +1082,9 @@ async function routeUnilateralImpl(
   }
 
   // Step 11: Log and archive inbound commitment
-  // Encrypt inbound response content for management retrieval
-  const inboundEnvelope = await encryptForManagement(
-    JSON.stringify({
+  const inboundArchive = await prepareArchive({
+    commitment: inboundCommitment,
+    plaintext: JSON.stringify({
       sender: a2aAgentUrl,
       recipient: request.sender,
       content: inboundPayloadStr,
@@ -1025,14 +1092,18 @@ async function routeUnilateralImpl(
       direction: 'inbound',
       attestationLevel: 'unilateral',
     }),
-  );
-  const inboundArchiveOpts = inboundEnvelope
-    ? { encryptedEnvelope: inboundEnvelope }
-    : undefined;
+    parties: unilateralParties(),
+  });
 
   const [inboundLogResult, inboundArchiveResult] = await Promise.allSettled([
     logCommitment(inboundCommitment),
-    archiveMessage(inboundMessage, inboundCommitment, inboundArchiveOpts),
+    inboundArchive.kind === 'write'
+      ? archiveMessage(
+          inboundMessage,
+          inboundCommitment,
+          inboundArchive.options,
+        )
+      : Promise.resolve(null),
   ]);
 
   const inboundCommitmentId =

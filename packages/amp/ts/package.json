@@ -1,6 +1,6 @@
 {
   "name": "@spellguard/amp",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Auditable Messaging Protocol - Commitment generation, routing, and pluggable logging backends",
   "type": "module",
   "main": "./dist/index.js",

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { execFileSync, execSync } from 'node:child_process';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 /**
  * PostToolUse hook — emits `commit` observations after `git commit` Bash calls.
  *
@@ -30,27 +32,41 @@ import { execFileSync, execSync } from 'node:child_process';
  * `ON CONFLICT DO UPDATE`), and the daemon path catches commits made
  * outside an active Claude Code session.
  */
-import { homedir } from 'node:os';
-import { join } from 'node:path';
-import { consumeBashCommandStart } from '../lib/bash-command-timing';
-import { captureBashEdits } from '../lib/bash-edit-capture';
-import { isClaudeCodeShellTool } from '../lib/claude-code-shell-tools';
-import { emitCommitObservation } from '../lib/commit-observation-emitter';
-import { openEditStore } from '../lib/edit-store';
+import type { HookStatedValues } from '@spellguard/agent-control';
+import {
+  type ToolInput,
+  recordEditFromToolUse,
+} from '@spellguard/coding-agent-core/hooks/post-tool-use-edit';
+import { consumeBashCommandStart } from '@spellguard/coding-agent-core/lib/bash-command-timing';
+import { captureBashEdits } from '@spellguard/coding-agent-core/lib/bash-edit-capture';
+import {
+  commitArrival,
+  findReflogEntry,
+} from '@spellguard/coding-agent-core/lib/commit-arrival';
+import {
+  emitCommitObservation,
+  sessionTaskId,
+} from '@spellguard/coding-agent-core/lib/commit-observation-emitter';
+import { grantedGitlabRepository } from '@spellguard/coding-agent-core/lib/commit-report-repository';
+import { openEditStore } from '@spellguard/coding-agent-core/lib/edit-store';
 import {
   detectGitOps,
   detectTreeMaterializingGitOp,
   isAmendCommit,
-} from '../lib/git-command-parser';
-import { canonicalizeGitRemote } from '../lib/git-remote-canonicalizer';
-import { resolveGitRoot } from '../lib/git-root';
-import { parseShowDiff } from '../lib/git-show-parser';
-import { ObservationQueue } from '../lib/observation-emitter';
+} from '@spellguard/coding-agent-core/lib/git-command-parser';
+import { canonicalizeGitRemote } from '@spellguard/coding-agent-core/lib/git-remote-canonicalizer';
+import { resolveGitRoot } from '@spellguard/coding-agent-core/lib/git-root';
+import { parseShowDiff } from '@spellguard/coding-agent-core/lib/git-show-parser';
+import { commitWorktree } from '@spellguard/coding-agent-core/lib/github-command-target';
+import { ObservationQueue } from '@spellguard/coding-agent-core/lib/observation-emitter';
 import {
   type ObserveResult,
   observeGitOperation,
-} from '../lib/observation-pipeline';
-import { type ToolInput, recordEditFromToolUse } from './post-tool-use-edit';
+} from '@spellguard/coding-agent-core/lib/observation-pipeline';
+import { resolveReflogPath } from '@spellguard/coding-agent-core/monitors/commit-watcher';
+import { AGENT_REPORT_PROFILE } from '../lib/agent-report-profile';
+import { currentHookHost, isHostShellTool } from '../lib/hook-host';
+import { detectHookHost, unsupportedHostMessage } from '../lib/host-detection';
 
 export interface PostToolUseInput {
   toolName: string;
@@ -83,6 +99,12 @@ export interface PostToolUseInput {
    */
   editsRootDir?: string;
   /**
+   * The environment the session was started with, for `SPELLGUARD_TASK_ID`
+   * (#2275). Defaults to this hook process's own, which it inherits from the
+   * framework process. Test-injectable.
+   */
+  env?: Record<string, string | undefined>;
+  /**
    * PostToolUse `duration_ms` for the Bash command, when Claude Code provides
    * it. FALLBACK source for the Bash-edit capture's command window — the primary
    * source is the PreToolUse-stamped command start (see `toolUseId`). `duration_ms`
@@ -96,19 +118,58 @@ export interface PostToolUseInput {
    * id when absent.
    */
   toolUseId?: string;
+  /**
+   * What the hook input stated for the session: the model and the permission
+   * mode (#2279). The agent report records them as `hook` values.
+   */
+  hookStated?: HookStatedValues;
+  /**
+   * The plugin's config directory, where the report key lives (#2279). The
+   * hook's entry point passes it; without it the report is sent unsigned and
+   * without an agent report.
+   */
+  reportConfigDir?: string;
 }
 
 export type PostToolUseDecision =
   | { decision: 'allow'; observation?: ObserveResult | null }
-  | { decision: 'skip' };
+  | { decision: 'skip' }
+  /**
+   * Another host (Grok Build, Devin Desktop) ran a commit through this
+   * plugin's hooks. It is not captured; `message` tells the user why (#2088).
+   */
+  | { decision: 'unsupported_host'; message: string };
+
+/**
+ * Commit capture runs for Claude Code's own shell tool only. Another host's
+ * shell tool (Grok Build's `Shell`, Devin Desktop's `exec`) reaches the hook
+ * too; its commits are not captured as this claude_code agent's, and the user
+ * is told so rather than left to wonder (#2088). Anything else is skipped.
+ */
+function decideNonClaudeShellCall(
+  input: PostToolUseInput,
+): PostToolUseDecision {
+  const host = detectHookHost(input.toolName, input.toolInput ?? {});
+  if (
+    host.kind === 'foreign' &&
+    detectGitOps(input.toolArgs.join(' ')).has('commit')
+  ) {
+    return {
+      decision: 'unsupported_host',
+      message: unsupportedHostMessage(host),
+    };
+  }
+  return { decision: 'skip' };
+}
 
 /**
  * Runtime PostToolUse entrypoint registered in `plugin.json`. Emits a `commit`
  * observation after a `git commit` Bash call completes successfully.
  */
 export async function runPostToolUse(
-  input: PostToolUseInput,
+  hookInput: PostToolUseInput,
 ): Promise<PostToolUseDecision> {
+  let input = hookInput;
   // Persist Edit/Write tool calls into the local edit store. We guard on
   // the tool name *before* opening the SQLite store so non-Edit/Write
   // tools (Read/Glob/Grep/Bash/etc.) don't pay the open cost. The store
@@ -119,15 +180,21 @@ export async function runPostToolUse(
   }
 
   // Claude Code's own shell tools, PowerShell included: a commit made through
-  // PowerShell was never captured here (#2104).
-  if (!isClaudeCodeShellTool(input.toolName) && input.toolName !== 'bash') {
-    return { decision: 'skip' };
+  // PowerShell was never captured here (#2104). Another host's shell tool is
+  // told its commits are not captured (#2088).
+  if (!isHostShellTool(input.toolName, input.toolArgs)) {
+    return decideNonClaudeShellCall(input);
   }
 
   const cmd = input.toolArgs.join(' ');
   // Any commit in the command, not only a first one: `git push && git commit`
   // commits too (#2081).
   const isCommit = detectGitOps(cmd).has('commit');
+  if (isCommit) {
+    const cwd = commitWorktree(cmd, input.cwd);
+    if (!cwd) return { decision: 'skip' };
+    if (cwd !== input.cwd) input = { ...input, cwd, remoteUrl: undefined };
+  }
 
   // Capture Bash-authored file changes into the edit store so diff-overlap can
   // attribute them (see captureBashEditsForCommand). Non-fatal — it never throws.
@@ -168,29 +235,43 @@ export async function runPostToolUse(
   if (!remoteUrl) return { decision: 'skip' };
 
   const canon = canonicalizeGitRemote(remoteUrl);
-  if (!canon || canon.isSsh) return { decision: 'skip' };
+  if (
+    canon
+      ? canon.isSsh
+      : !grantedGitlabRepository(
+          remoteUrl,
+          input.reportConfigDir,
+          input.agentId,
+        )
+  ) {
+    return { decision: 'skip' };
+  }
 
   const queue = input.queue ?? new ObservationQueue({ capacity: 100 });
   const baseUrl = input.endpoint.replace(/\/v1\/observations\/?$/, '');
 
-  const observation = await observeGitOperation(
-    {
-      operationType: 'commit',
-      remoteUrl,
-      agentId: input.agentId,
-      scopedTokenId: input.scopedTokenId,
-      clientSessionId: input.clientSessionId,
-      branch,
-      headSha: sha,
-      commitMessage: message,
-    },
-    {
-      spellguardBaseUrl: baseUrl,
-      agentId: input.agentId,
-      agentSecret: input.agentSecret,
-      queue,
-    },
-  );
+  // The legacy lightweight event only has GitHub owner/repo fields.
+  // GitLab uses the forge-aware commit report below.
+  const observation = canon
+    ? await observeGitOperation(
+        {
+          operationType: 'commit',
+          remoteUrl,
+          agentId: input.agentId,
+          scopedTokenId: input.scopedTokenId,
+          clientSessionId: input.clientSessionId,
+          branch,
+          headSha: sha,
+          commitMessage: message,
+        },
+        {
+          spellguardBaseUrl: baseUrl,
+          agentId: input.agentId,
+          agentSecret: input.agentSecret,
+          queue,
+        },
+      )
+    : null;
 
   // Drive the commit-attribution emit (POST /v1/observations/commit) so
   // the commits + commit_plugin_observations tables actually get written.
@@ -207,6 +288,10 @@ export async function runPostToolUse(
     const commitStore = openEditStore({ rootDir: editStoreRoot });
     try {
       const gitRoot = resolveGitRoot(input.cwd);
+      const authorEmail = tryGitFieldOptional(exec, input.cwd, '%ae');
+      const committerName = tryGitFieldOptional(exec, input.cwd, '%cn');
+      const committerEmail = tryGitFieldOptional(exec, input.cwd, '%ce');
+      const reflogPath = resolveReflogPath(gitRoot);
       await emitCommitObservation({
         store: commitStore,
         diffProvider: async (s: string) => {
@@ -237,10 +322,10 @@ export async function runPostToolUse(
           // a fixed delimiter that's unlikely to appear in any of them.
           authoredAt: tryGitField(exec, input.cwd, '%aI'),
           authorName: tryGitFieldOptional(exec, input.cwd, '%an'),
-          authorEmail: tryGitFieldOptional(exec, input.cwd, '%ae'),
+          authorEmail,
           committedAt: tryGitFieldOptional(exec, input.cwd, '%cI'),
-          committerName: tryGitFieldOptional(exec, input.cwd, '%cn'),
-          committerEmail: tryGitFieldOptional(exec, input.cwd, '%ce'),
+          committerName,
+          committerEmail,
           message,
           parentSha:
             tryGitFieldOptional(exec, input.cwd, '%P')?.split(' ')[0] ?? null,
@@ -249,10 +334,31 @@ export async function runPostToolUse(
               ?.split(' ')
               .filter((s) => s.length > 0) ?? [],
           workingDir: gitRoot,
+          // The reflog line that brought the commit here says whether this
+          // machine made it (#2283), read as the commit watcher reads it.
+          arrival: commitArrival(
+            reflogPath === null ? null : findReflogEntry(reflogPath, sha),
+            { authorEmail, committerName, committerEmail },
+          ),
         },
         sessionContext: {
           sessionId: input.clientSessionId,
           agentId: input.agentId,
+        },
+        plugin: currentHookHost().framework,
+        hookStated: input.hookStated,
+        configDir: input.reportConfigDir,
+        // Only Claude Code signs agent reports; a host this plugin acts for
+        // sends its commits without one.
+        reportProfile:
+          currentHookHost().framework === 'claude_code'
+            ? AGENT_REPORT_PROFILE
+            : undefined,
+        // #2275: the task this session was started for, read now from the
+        // session's own environment, so two tasks never share a reference.
+        request: {
+          context: 'session',
+          taskId: sessionTaskId(input.env ?? process.env),
         },
       });
     } finally {

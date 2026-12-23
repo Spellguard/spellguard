@@ -14,13 +14,13 @@
 import { readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { parse } from 'smol-toml';
 import {
   type McpServerScope,
   type McpServerSummary,
   boundMcpServers,
   summarizeMcpServer,
-} from './mcp-server-summary';
+} from '@spellguard/coding-agent-core/lib/mcp-server-summary';
+import { parse } from 'smol-toml';
 
 const MAX_CONFIG_BYTES = 4 * 1024 * 1024;
 

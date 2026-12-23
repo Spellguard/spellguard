@@ -145,7 +145,7 @@ export const POLICY_TYPE_REGISTRY = Object.freeze([
     engineFamily: 'exfiltration',
     authoringMode: 'dedicated',
     networkTraffic:
-      'Catalog `exfiltration-baseline` runs a pattern that takes quadratic time on one long line, which stalls the Verifier (#1849).',
+      'Catalog `exfiltration-baseline` blocks an ordinary body: npm registry JSON on one line reads as repeated records.',
   },
   {
     type: 'nsfw-blocker',

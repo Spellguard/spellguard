@@ -623,9 +623,13 @@ function _wrapResponse(response: unknown): AnyGenerateTextResult {
  * Drop-in replacement for ai-sdk `tool()` that wraps the execute function
  * with Spellguard tool policy checks.
  *
- * Accepts an extra `name` field (used to identify the tool when calling
- * the Verifier's /v1/tools/check endpoint). The `name` is stripped before
- * delegating to the ai-sdk `tool()`.
+ * The wrapper is MCP Guard for a tool the agent defines in its own code: each
+ * call is checked on MCP Guard's route with a signed answer (see
+ * `checkToolPolicy`), recorded in the audit log, and shown on the agent's
+ * timeline.
+ *
+ * Accepts an extra `name` field (the tool's name in the check and on the
+ * timeline). The `name` is stripped before delegating to the ai-sdk `tool()`.
  *
  * On input phase: block and redact both prevent execution.
  * On output phase: block prevents returning the result, redact returns null.

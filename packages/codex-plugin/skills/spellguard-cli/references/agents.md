@@ -202,6 +202,102 @@ Request same-revision GitHub grant bundle delivery retry
 - Destructive: no
 - Idempotent: no
 
+### spellguard agents gitlab-grants
+
+GitlabGrants commands
+
+- Arguments: none
+- Flags: none
+- Environment: none
+- Output formats: `table`, `json`, `yaml`
+- Result fields: none
+- Requires auth: no
+- Permissions: none
+- Risk level: `read`
+- May prompt: no
+- Read only: no
+- Mutates state: no
+- Destructive: no
+- Idempotent: no
+
+### spellguard agents gitlab-grants list
+
+List active GitLab repository grants for an agent
+
+- Arguments: `<agentId>`
+- Flags: none
+- Environment: `SPELLGUARD_TOKEN`, `SPELLGUARD_PROFILE`, `SPELLGUARD_ORG`, `SPELLGUARD_BASE_URL`
+- Output formats: `table`, `json`, `yaml`
+- Result fields: none
+- Requires auth: yes
+- Permissions: `org_role:member`, `org_role:admin`, `org_role:owner`
+- Risk level: `read`
+- May prompt: no
+- Read only: yes
+- Mutates state: no
+- Destructive: no
+- Idempotent: yes
+- Examples: `spellguard agents gitlab-grants list <agentId>`
+
+### spellguard agents gitlab-grants set
+
+Create or update an agent GitLab repository grant (owner/admin only)
+
+- Arguments: `<agentId>`, `<connectionId>`
+- Flags: --input (string) - JSON request body: a file path, or - to read stdin; --skeleton (bool) default: "false" - print a starter JSON request body for this command and exit
+- Environment: `SPELLGUARD_TOKEN`, `SPELLGUARD_PROFILE`, `SPELLGUARD_ORG`, `SPELLGUARD_BASE_URL`
+- Output formats: `table`, `json`, `yaml`
+- Result fields: none
+- Requires auth: yes
+- Permissions: `org_role:admin`, `org_role:owner`
+- Risk level: `write`
+- May prompt: yes
+- Read only: no
+- Mutates state: yes
+- Destructive: no
+- Idempotent: no
+- Input schema: `AgentGitlabGrantUpsertRequest` (run `spellguard agents gitlab-grants set --skeleton` for a starter body)
+- Examples: `spellguard agents gitlab-grants set <agentId> <connectionId> --input body.json`
+
+### spellguard agents gitlab-grants revoke
+
+Revoke an agent GitLab grant, revoking tokens and retaining the service account
+
+- Arguments: `<agentId>`, `<connectionId>`
+- Flags: none
+- Environment: `SPELLGUARD_TOKEN`, `SPELLGUARD_PROFILE`, `SPELLGUARD_ORG`, `SPELLGUARD_BASE_URL`
+- Output formats: `table`, `json`, `yaml`
+- Result fields: none
+- Requires auth: yes
+- Permissions: `org_role:admin`, `org_role:owner`
+- Risk level: `destructive`
+- May prompt: yes
+- Read only: no
+- Mutates state: yes
+- Destructive: yes
+- Idempotent: no
+- Examples: `spellguard agents gitlab-grants revoke <agentId> <connectionId>`
+
+### spellguard agents gitlab-grants rotate
+
+Rotate an agent GitLab service account token with 10-minute bounded overlap
+
+- Arguments: `<agentId>`, `<connectionId>`
+- Flags: --input (string) - JSON request body: a file path, or - to read stdin; --skeleton (bool) default: "false" - print a starter JSON request body for this command and exit
+- Environment: `SPELLGUARD_TOKEN`, `SPELLGUARD_PROFILE`, `SPELLGUARD_ORG`, `SPELLGUARD_BASE_URL`
+- Output formats: `table`, `json`, `yaml`
+- Result fields: none
+- Requires auth: yes
+- Permissions: `org_role:admin`, `org_role:owner`
+- Risk level: `write`
+- May prompt: yes
+- Read only: no
+- Mutates state: yes
+- Destructive: no
+- Idempotent: no
+- Input schema: `AgentGitlabGrantRotateRequest` (run `spellguard agents gitlab-grants rotate --skeleton` for a starter body)
+- Examples: `spellguard agents gitlab-grants rotate <agentId> <connectionId> --input body.json`
+
 ### spellguard agents get
 
 Get agent details (supports lookup by UUID or agent_id)

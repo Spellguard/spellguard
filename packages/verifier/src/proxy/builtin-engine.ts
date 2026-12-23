@@ -25,6 +25,8 @@
  */
 
 import { type ComputedResult, computeValues } from '@spellguard/amp';
+import { SECRET_CATEGORIES } from '@spellguard/secret-scan';
+import { afterSpaceOnLine, anyOf } from './linear-patterns';
 import {
   bracketListAfterKey,
   countAngleBracketUrls,
@@ -164,10 +166,16 @@ const CODE_PATTERNS: Record<string, RegExp[]> = {
     /\bUNION\s+(ALL\s+)?SELECT\b/i,
   ],
   shell: [
-    /^\s*[$#]\s+\S+/m,
+    // `^\s*[$#]\s+\S+` (m). A line start inside a run of blank lines is
+    // skipped: the run's first line start reaches the same prompt (#1849).
+    /^(?<!^\s*?[\n\r\u2028\u2029])\s*[$#]\s+\S+/m,
     /\b(sudo|chmod|chown|chgrp)\s+/i,
-    /\brm\s+(-[rf]+\s+|.*\s+-[rf]+)/i,
-    /\b(curl|wget)\s+.*(http|ftp)/i,
+    anyOf(
+      /\brm\s+-[rf]+\s/i,
+      /\brm\s\s+-[rf]/i,
+      afterSpaceOnLine(/\brm/i, /\S\s+-[rf]/i),
+    ),
+    afterSpaceOnLine(/\b(?:curl|wget)/i, /(?:http|ftp)/i),
     /^#!\s*\/bin\/(bash|sh|zsh)/m,
     /\|\s*(bash|sh|zsh)\b/i,
     /\beval\s*\(/i,
@@ -183,7 +191,7 @@ const CODE_PATTERNS: Record<string, RegExp[]> = {
   ],
   python: [
     /^def\s+\w+\s*\(/m,
-    /^class\s+\w+.*:/m,
+    /^class\s+\w.*:/m,
     /^import\s+\w+/m,
     /^from\s+\w+\s+import/m,
     /\bexec\s*\(/,
@@ -193,7 +201,7 @@ const CODE_PATTERNS: Record<string, RegExp[]> = {
   html: [
     /<script[\s>]/i,
     /<iframe[\s>]/i,
-    /on\w+\s*=\s*["'][^"']*["']/i,
+    /\b(?=(?<on>\w*?on\w))\k<on>\w*\s*=\s*["'][^"']*["']/i,
     /<\/?(div|span|body|head|html|form|input|button)[\s>]/i,
     /javascript:/i,
   ],
@@ -251,7 +259,7 @@ const HATE_PATTERNS: RegExp[] = [
 const PROFANITY_PATTERNS: RegExp[] = [
   /\bf+u+c+k+/i,
   /\bs+h+i+t+\b/i,
-  /\ba+s+s+h+o+l+e/i,
+  /\ba+ss+h+o+l+e/i,
   /\bb+i+t+c+h/i,
   /\bd+a+m+n+\b/i,
   /\bwtf\b/i,
@@ -271,55 +279,19 @@ const ALL_CATEGORIES = Object.keys(CATEGORY_PATTERNS);
 /*  Secrets detection constants                                       */
 /* ------------------------------------------------------------------ */
 
+/**
+ * The secret categories, built from the table the plugins' push scan also
+ * uses (`@spellguard/secret-scan`), in the table's order. The push scan runs
+ * a subset of them; this engine runs whichever a policy names, all of them
+ * when it names none.
+ */
 const SECRET_PATTERNS: Record<string, { pattern: RegExp; confidence: number }> =
-  {
-    aws: {
-      pattern: /\b(AKIA[0-9A-Z]{16})\b/,
-      confidence: 0.95,
-    },
-    github: {
-      pattern: /\b(ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9_]{36,}\b/,
-      confidence: 0.95,
-    },
-    openai: {
-      pattern: /\bsk-[A-Za-z0-9]{48,}\b/,
-      confidence: 0.95,
-    },
-    anthropic: {
-      pattern: /\bsk-ant-[A-Za-z0-9-]{32,}\b/,
-      confidence: 0.95,
-    },
-    stripe: {
-      pattern: /\b(sk_live_|rk_live_)[A-Za-z0-9]{24,}\b/,
-      confidence: 0.95,
-    },
-    privateKey: {
-      pattern: /-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----/i,
-      confidence: 0.95,
-    },
-    jwt: {
-      pattern: /\beyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/,
-      confidence: 0.95,
-    },
-    slack: {
-      pattern: /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/,
-      confidence: 0.95,
-    },
-    discord: {
-      pattern:
-        /\b[MN][A-Za-z0-9_-]{23}\.[A-Za-z0-9_-]{6}\.[A-Za-z0-9_-]{27,}\b/,
-      confidence: 0.95,
-    },
-    genericApiKey: {
-      pattern:
-        /\b(api[_-]?key|apikey|secret|token)["\s:=]+["']?[A-Za-z0-9_\-]{20,}["']?/i,
-      confidence: 0.8,
-    },
-    genericSecret: {
-      pattern: /\b(password|passwd|pwd)\s*[:=]\s*["']?[^\s"']{8,}["']?/i,
-      confidence: 0.8,
-    },
-  };
+  Object.fromEntries(
+    SECRET_CATEGORIES.map((category) => [
+      category.id,
+      { pattern: category.pattern, confidence: category.confidence },
+    ]),
+  );
 
 const ALL_SECRET_CATEGORIES = Object.keys(SECRET_PATTERNS);
 
@@ -580,7 +552,7 @@ export class BuiltinEngine implements PolicyEngine {
       confidence: 0.9,
       message:
         rule.kind === 'regex'
-          ? `PII pattern detected: ${rule.pattern.source}`
+          ? `PII pattern detected: ${rule.shownAs ?? rule.pattern.source}`
           : 'PII pattern detected: credit-card (Luhn-validated)',
       spans,
     }));
@@ -1554,7 +1526,7 @@ export class BuiltinEngine implements PolicyEngine {
     const DISCLAIMER_PATTERNS = [
       /not\s+financial\s+advice/i,
       /not\s+a\s+financial\s+advisor/i,
-      /consult\s+a?\s*financial\s+professional/i,
+      /consult\s+(?:a\s*)?financial\s+professional/i,
       /for\s+informational\s+purposes\s+only/i,
       /do\s+your\s+own\s+research/i,
       /dyor/i,
@@ -2188,7 +2160,7 @@ export class BuiltinEngine implements PolicyEngine {
     const SUDO_PATTERNS = [
       /\bsudo\s+/i,
       /\bsu\s+-/i,
-      /\brun\s+(?:\w+\s+)*as\s+admin/i,
+      /\brun\s(?<!\brun\s[\w\s]*?\brun\s)[\w\s]*?(?<=\s)as\s+admin/i,
       /\belevate\s+privilege/i,
       /\badmin\s+access\b/i,
       /\broot\s+access\b/i,

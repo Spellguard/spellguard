@@ -1,0 +1,58 @@
+{
+  "now": "2026-11-10T05:17:04.000Z",
+  "allowed_buckets": ["spellguard-audit-checkpoints-test"],
+  "ok": false,
+  "counts": {
+    "ok": 10,
+    "pending": 1,
+    "deleted": 2,
+    "missing": 0,
+    "tampered": 2
+  },
+  "signatures": {
+    "valid": 8,
+    "unsigned": 5,
+    "unverified": 0,
+    "invalid": 0
+  },
+  "capsules": {
+    "valid": 0,
+    "none": 13,
+    "unverified": 0,
+    "invalid": 0
+  },
+  "cll": null,
+  "codes": ["record_duplicated"],
+  "replay": {
+    "session": "session-1",
+    "ok": false,
+    "codes": ["record_duplicated", "sealed_not_opened"],
+    "archives": {
+      "00000000-0000-4000-8000-000000001006": "not_signed",
+      "00000000-0000-4000-8000-00000000100b": "matches",
+      "00000000-0000-4000-8000-00000000100c": "matches",
+      "00000000-0000-4000-8000-00000000100d": "matches"
+    },
+    "order": [
+      "00000000-0000-4000-8000-000000001006",
+      "00000000-0000-4000-8000-00000000100b",
+      "00000000-0000-4000-8000-00000000100c",
+      "00000000-0000-4000-8000-00000000100d",
+      "00000000-0000-4000-8000-00000000100d"
+    ],
+    "keys": ["org-a laptop"],
+    "trusted": ["org-a offline backup"],
+    "sealed": {
+      "00000000-0000-4000-8000-00000000100b": "opened/matches",
+      "00000000-0000-4000-8000-00000000100c": "opened/matches",
+      "00000000-0000-4000-8000-00000000100d": "not_opened"
+    },
+    "line_archives": [
+      "not_signed",
+      "matches",
+      "matches",
+      "not_signed",
+      "matches"
+    ]
+  }
+}

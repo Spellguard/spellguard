@@ -47,6 +47,7 @@ import { createVerifierApp } from './app';
 import { getExpectedImageHash } from './attestation/document';
 import { initManagementPublicKey } from './auth/management-jwt';
 import { initManagementEncryptionKey } from './crypto/management-encrypt';
+import { heartbeatBody } from './management/heartbeat';
 import {
   initManagementReporter,
   stopManagementReporter,
@@ -228,16 +229,7 @@ function registerWithManagement(externalUrl: string): void {
 
   async function sendHeartbeat(): Promise<void> {
     const bundle = getActiveProfile();
-    const body = JSON.stringify({
-      currentConnections: 0,
-      loadScore: 0,
-      cpuUsage: 0,
-      memoryUsage: 0,
-      timestamp: Date.now(),
-      signature: 'heartbeat',
-      // Echo profile/transport on every heartbeat so the dashboard
-      // picks up post-deploy profile flips without waiting for a
-      // re-registration.
+    const body = heartbeatBody({
       profile: bundle?.profile,
       transport: bundle?.transport.name,
     });

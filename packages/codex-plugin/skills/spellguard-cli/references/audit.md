@@ -95,6 +95,82 @@ List distinct sessions for an agent within a time range
 - Idempotent: yes
 - Examples: `spellguard audit agent-sessions <agentId> --from 2026-01-01T00:00:00Z --to 2026-02-01T00:00:00Z`, `spellguard audit agent-sessions <agentId> --from 2026-01-01T00:00:00Z --to 2026-02-01T00:00:00Z --format json`
 
+### spellguard audit commit-records
+
+List the signed audit records of agents' reports of a commit or a pull request's commits, each with its statement and checkpoint
+
+- Arguments: none
+- Flags: --fields (string) - comma-separated extra fields to include: id, statement_format, statement, record, checkpointed_record, capsule, capsule_envelope; --forge (string) accepted: `github`, `gitlab` - code forge: github (default) or gitlab; --full (bool) default: "false" - return full field values instead of truncating long ones; --host (string) - forge hostname (default: github.com for github, gitlab.com for gitlab); --pr (int) default: "0" - a pull request number (or GitLab merge request iid): the commits it links (at most 500); give this or --sha; --repo (string) required - repository path: owner/name on github, or group/subgroup/project on gitlab (required); --sha (string) - one commit SHA; give this or --pr
+- Environment: `SPELLGUARD_TOKEN`, `SPELLGUARD_PROFILE`, `SPELLGUARD_ORG`, `SPELLGUARD_BASE_URL`
+- Output formats: `table`, `json`, `yaml`
+- Result fields: none
+- Requires auth: yes
+- Permissions: `org_role:admin`, `org_role:owner`
+- Risk level: `read`
+- May prompt: no
+- Read only: yes
+- Mutates state: no
+- Destructive: no
+- Idempotent: yes
+- Examples: `spellguard audit commit-records --repo acme/api --sha 9f2c4e1d0b7a65f3c2e1d0b7a65f3c2e1d0b7a65`, `spellguard audit commit-records --repo acme/api --pr 42 --format json`, `spellguard audit commit-records --forge gitlab --repo acme/platform/api --pr 12 --format json`
+
+### spellguard audit disclosures
+
+Disclosures commands
+
+- Arguments: none
+- Flags: none
+- Environment: none
+- Output formats: `table`, `json`, `yaml`
+- Result fields: none
+- Requires auth: no
+- Permissions: none
+- Risk level: `read`
+- May prompt: no
+- Read only: no
+- Mutates state: no
+- Destructive: no
+- Idempotent: no
+
+### spellguard audit disclosures list
+
+List a sealed record's disclosures to Spellguard support
+
+- Arguments: `<logId>`
+- Flags: --fields (string) - comma-separated top-level fields to include (default: the whole object); --full (bool) default: "false" - return full field values instead of truncating long ones
+- Environment: `SPELLGUARD_TOKEN`, `SPELLGUARD_PROFILE`, `SPELLGUARD_ORG`, `SPELLGUARD_BASE_URL`
+- Output formats: `table`, `json`, `yaml`
+- Result fields: none
+- Requires auth: yes
+- Permissions: `org_role:admin`
+- Risk level: `read`
+- May prompt: no
+- Read only: yes
+- Mutates state: no
+- Destructive: no
+- Idempotent: yes
+- Examples: `spellguard audit disclosures list <logId>`
+
+### spellguard audit disclosures revoke
+
+Revoke a disclosure to Spellguard support and delete its wrap
+
+- Arguments: `<logId>`, `<disclosureId>`
+- Flags: --input (string) - JSON request body: a file path, or - to read stdin; --skeleton (bool) default: "false" - print a starter JSON request body for this command and exit
+- Environment: `SPELLGUARD_TOKEN`, `SPELLGUARD_PROFILE`, `SPELLGUARD_ORG`, `SPELLGUARD_BASE_URL`
+- Output formats: `table`, `json`, `yaml`
+- Result fields: none
+- Requires auth: yes
+- Permissions: `org_role:owner`
+- Risk level: `destructive`
+- May prompt: yes
+- Read only: no
+- Mutates state: yes
+- Destructive: yes
+- Idempotent: no
+- Input schema: `RevokeAuditDisclosureRequest` (run `spellguard audit disclosures revoke --skeleton` for a starter body)
+- Examples: `spellguard audit disclosures revoke <logId> <disclosureId>`
+
 ### spellguard audit events
 
 Events commands
@@ -176,7 +252,7 @@ Record an audit review acknowledgement
 Export the organization's audit records and checkpoint links into a bundle for `spellguard audit verify`
 
 - Arguments: `<dir>`
-- Flags: --from-seq (int) default: "0" - only records listed by checkpoints from this sequence number; --link-ttl (duration) default: "168h0m0s" - how long the bundle's S3 links stay valid (max 168h); --no-pending (bool) default: "false" - leave out records not yet checkpointed; --session (string) - also link this session's archived messages, for `spellguard audit replay`; --since (string) - only records checkpointed at or after this time, RFC3339 (default: all); --to-seq (int) default: "0" - only records listed by checkpoints up to this sequence number
+- Flags: --forge (string) accepted: `github`, `gitlab` - with --repo: code forge, github (default) or gitlab; --from-seq (int) default: "0" - only records listed by checkpoints from this sequence number; --host (string) - with --repo: forge hostname (default: github.com for github, gitlab.com for gitlab); --link-ttl (duration) default: "168h0m0s" - how long the bundle's S3 links stay valid (max 168h); --no-pending (bool) default: "false" - leave out records not yet checkpointed; --pr (int) default: "0" - with --repo: the pull request number (or GitLab merge request iid) whose evidence to export; --repo (string) - export one change's evidence instead: owner/name on github, or group/subgroup/project on gitlab, with --pr or --sha; --session (string) - also link this session's archived messages, for `spellguard audit replay`; --sha (string) - with --repo: a commit; exports the one pull request Spellguard links it to, or the commit alone; --since (string) - only records checkpointed at or after this time, RFC3339 (default: all); --to-seq (int) default: "0" - only records listed by checkpoints up to this sequence number
 - Environment: `SPELLGUARD_TOKEN`, `SPELLGUARD_PROFILE`, `SPELLGUARD_ORG`, `SPELLGUARD_BASE_URL`
 - Output formats: `table`, `json`, `yaml`
 - Result fields: none
@@ -188,7 +264,7 @@ Export the organization's audit records and checkpoint links into a bundle for `
 - Mutates state: no
 - Destructive: no
 - Idempotent: yes
-- Examples: `spellguard audit export ./acme-audit`, `spellguard audit export ./acme-audit --since 2026-11-01T00:00:00Z`, `spellguard audit export ./acme-session --session 7d3c2a10-0b2e-4f39-9a3c-0c6d1f2e3a4b`
+- Examples: `spellguard audit export ./acme-audit`, `spellguard audit export ./acme-audit --since 2026-11-01T00:00:00Z`, `spellguard audit export ./acme-session --session 7d3c2a10-0b2e-4f39-9a3c-0c6d1f2e3a4b`, `spellguard audit export ./pr-42 --repo acme/api --pr 42`, `spellguard audit export ./mr-12 --forge gitlab --repo acme/platform/api --pr 12`
 
 ### spellguard audit logs
 
@@ -265,15 +341,53 @@ Org-wide audit logs in a time window
 - Idempotent: yes
 - Examples: `spellguard audit logs list --from 2026-01-01T00:00:00Z --to 2026-02-01T00:00:00Z`, `spellguard audit logs list --from 2026-01-01T00:00:00Z --to 2026-02-01T00:00:00Z --format json`
 
+### spellguard audit logs open
+
+Open a sealed archived message locally with your organization's key
+
+- Arguments: `<logId>`
+- Flags: --aws-profile (string) - with --kms: the AWS profile whose credentials assume the reader role (default: the AWS credential chain); --key (stringArray) default: "[]" - a private key file (PKCS #8 PEM X25519, or 64 hex); repeatable; --kms (bool) default: "false" - also open the record with your organization's AWS KMS keys: the CLI assumes each key's registered reader role for 15 minutes from your AWS credentials and decrypts through the registered key ARN only; --trust-key (stringArray) default: "[]" - also accept a record sealed to this key, such as a counterparty organization's: a key id, or ID=KEY_ARN for an AWS KMS key; repeatable
+- Environment: `SPELLGUARD_TOKEN`, `SPELLGUARD_PROFILE`, `SPELLGUARD_ORG`, `SPELLGUARD_BASE_URL`, `AWS_PROFILE`, `AWS_CONFIG_FILE`, `AWS_SHARED_CREDENTIALS_FILE`
+- Output formats: `table`, `json`, `yaml`
+- Result fields: `message` (object) - the archived message, `commitment` (string) - matches when the record's message_hash is the keyed commitment of this message; mismatch otherwise, `sealed_to` (array) - every key the record is sealed to, with its organization, type, KMS key ARN and whether this CLI trusts it, `origin` (string) - unverified: the bytes came from Spellguard, `envelope_sha256` (string) - SHA-256 of the archived message envelope, passed to `audit logs disclose --expect-sha256`, `checks` (array) - the row's opened policy checks, when present, `checks_sha256` (string) - SHA-256 of the policy-checks envelope, passed to `audit logs disclose --expect-checks-sha256`, `checks_state` (string) - state of the row's sealed policy checks: sealed, none, seal_failed, or missing
+- Requires auth: yes
+- Permissions: `org_role:member`
+- Risk level: `read`
+- May prompt: no
+- Read only: yes
+- Mutates state: no
+- Destructive: no
+- Idempotent: yes
+- Examples: `spellguard audit logs open 6c1e2f3a-0000-4000-8000-000000000001 --key ~/.config/acme/archive-1.key`, `spellguard audit logs open 6c1e2f3a-0000-4000-8000-000000000001 --kms --aws-profile acme-archive`
+
+### spellguard audit logs sealed
+
+Fetch a sealed archived message, as stored, to open locally
+
+- Arguments: `<logId>`
+- Flags: --fields (string) - comma-separated top-level fields to include (default: the whole object); --full (bool) default: "false" - return full field values instead of truncating long ones
+- Environment: `SPELLGUARD_TOKEN`, `SPELLGUARD_PROFILE`, `SPELLGUARD_ORG`, `SPELLGUARD_BASE_URL`
+- Output formats: `table`, `json`, `yaml`
+- Result fields: none
+- Requires auth: yes
+- Permissions: `org_role:member`
+- Risk level: `read`
+- May prompt: no
+- Read only: yes
+- Mutates state: no
+- Destructive: no
+- Idempotent: yes
+- Examples: `spellguard audit logs sealed <logId>`
+
 ### spellguard audit replay
 
 Walk one session's audit records in order: each decision, its signature, its checkpoint and its archived message
 
 - Arguments: `<dir>`
-- Flags: --allow-bucket (stringArray) default: "[]" - also trust this checkpoint bucket (repeatable); --session (string) - the session (correlation id) to replay (required)
-- Environment: `SPELLGUARD_PROFILE`, `SPELLGUARD_BASE_URL`
+- Flags: --allow-bucket (stringArray) default: "[]" - also trust this checkpoint bucket (repeatable); --aws-profile (string) - with --kms: the AWS profile whose credentials assume the reader role (default: the AWS credential chain); --key (stringArray) default: "[]" - a private key file (PKCS #8 PEM X25519, or 64 hex) to open sealed archives with; repeatable; --kms (bool) default: "false" - also open sealed archives with your organization's AWS KMS keys: the CLI assumes each key's registered reader role for 15 minutes from your AWS credentials and decrypts through the registered key ARN only; --session (string) - the session (correlation id) to replay (required); --show-content (bool) default: "false" - put each opened sealed message and its policy checks in the report; --trust-key (stringArray) default: "[]" - also accept sealed records sealed to this key, such as a counterparty organization's: a key id, or ID=KEY_ARN for an AWS KMS key; the keys pinned for the export's organization are trusted already; repeatable
+- Environment: `SPELLGUARD_PROFILE`, `SPELLGUARD_BASE_URL`, `AWS_PROFILE`, `AWS_CONFIG_FILE`, `AWS_SHARED_CREDENTIALS_FILE`
 - Output formats: `table`, `json`, `yaml`
-- Result fields: `ok` (boolean) - true when the export verified and no archived message changed, `records` (array) - the session's records in order, each with its decision, status, signature, checkpoint and archive state, `findings` (array) - each problem found, with its code
+- Result fields: `ok` (boolean) - true when the export verified, no archived message changed and, with --key or --kms, no archived message or policy checks were refused, changed or failed their keyed commitment (one sealed only to keys not given, or not sealed, is a warning), `records` (array) - the session's records in order, each with its decision, status, signature, checkpoint and archive state, and with --key or --kms its sealed state and its sealed policy checks' state, `findings` (array) - each problem found, with its code
 - Requires auth: no
 - Permissions: none
 - Risk level: `read`
@@ -282,7 +396,256 @@ Walk one session's audit records in order: each decision, its signature, its che
 - Mutates state: no
 - Destructive: no
 - Idempotent: yes
-- Examples: `spellguard audit replay ./acme-session --session 7d3c2a10-0b2e-4f39-9a3c-0c6d1f2e3a4b`
+- Examples: `spellguard audit replay ./acme-session --session 7d3c2a10-0b2e-4f39-9a3c-0c6d1f2e3a4b`, `spellguard audit replay ./acme-session --session 7d3c2a10-0b2e-4f39-9a3c-0c6d1f2e3a4b --key ~/.config/acme/archive-1.key`, `spellguard audit replay ./acme-session --session 7d3c2a10-0b2e-4f39-9a3c-0c6d1f2e3a4b --kms --aws-profile acme-archive`
+
+### spellguard audit seal
+
+Seal commands
+
+- Arguments: none
+- Flags: none
+- Environment: none
+- Output formats: `table`, `json`, `yaml`
+- Result fields: none
+- Requires auth: no
+- Permissions: none
+- Risk level: `read`
+- May prompt: no
+- Read only: no
+- Mutates state: no
+- Destructive: no
+- Idempotent: no
+
+### spellguard audit seal disable
+
+Stop sealing archived messages for the organization
+
+- Arguments: none
+- Flags: --input (string) - JSON request body: a file path, or - to read stdin; --skeleton (bool) default: "false" - print a starter JSON request body for this command and exit
+- Environment: `SPELLGUARD_TOKEN`, `SPELLGUARD_PROFILE`, `SPELLGUARD_ORG`, `SPELLGUARD_BASE_URL`
+- Output formats: `table`, `json`, `yaml`
+- Result fields: none
+- Requires auth: yes
+- Permissions: `org_role:owner`
+- Risk level: `destructive`
+- May prompt: yes
+- Read only: no
+- Mutates state: yes
+- Destructive: yes
+- Idempotent: no
+- Input schema: `DisableAuditSealRequest` (run `spellguard audit seal disable --skeleton` for a starter body)
+- Examples: `spellguard audit seal disable`
+
+### spellguard audit seal disclosures
+
+List every disclosure of the organization's sealed records to Spellguard support
+
+- Arguments: none
+- Flags: --fields (string) - comma-separated extra fields to include: id, downloads, lastDownloadedAt, supportKeyId, ownerKeyId, checksRef, revokedAt; --full (bool) default: "false" - return full field values instead of truncating long ones; --limit (int) default: "0" - page size for a single-page fetch (omit --limit and --offset to walk every page); --offset (int) default: "0" - item offset for a single-page fetch — page past a truncated walk
+- Environment: `SPELLGUARD_TOKEN`, `SPELLGUARD_PROFILE`, `SPELLGUARD_ORG`, `SPELLGUARD_BASE_URL`
+- Output formats: `table`, `json`, `yaml`
+- Result fields: none
+- Requires auth: yes
+- Permissions: `org_role:admin`, `org_role:owner`
+- Risk level: `read`
+- May prompt: no
+- Read only: yes
+- Mutates state: no
+- Destructive: no
+- Idempotent: yes
+- Examples: `spellguard audit seal disclosures`, `spellguard audit seal disclosures --format json`
+
+### spellguard audit seal enable
+
+Seal the organization's archived messages to its keys
+
+- Arguments: none
+- Flags: --acknowledge (string) - the acknowledgement the server asks for when the change leaves the organization sealed to a single key, typed exactly; --input (string) - JSON request body: a file path, or - to read stdin; --skeleton (bool) default: "false" - print a starter JSON request body for this command and exit
+- Environment: `SPELLGUARD_TOKEN`, `SPELLGUARD_PROFILE`, `SPELLGUARD_ORG`, `SPELLGUARD_BASE_URL`
+- Output formats: `table`, `json`, `yaml`
+- Result fields: none
+- Requires auth: yes
+- Permissions: `org_role:owner`
+- Risk level: `destructive`
+- May prompt: yes
+- Read only: no
+- Mutates state: yes
+- Destructive: yes
+- Idempotent: no
+- Input schema: `AuditSealAcknowledgementRequest` (run `spellguard audit seal enable --skeleton` for a starter body)
+- Examples: `spellguard audit seal enable`, `spellguard audit seal enable --acknowledge "<the text the server asks for>"`
+
+### spellguard audit seal events
+
+Show the history of the organization's archive key and mode changes
+
+- Arguments: none
+- Flags: --fields (string) - comma-separated extra fields to include: id, keyType, actorUserId, keySetVersion, acknowledged; --full (bool) default: "false" - return full field values instead of truncating long ones; --limit (int) default: "0" - page size for a single-page fetch (omit --limit and --offset to walk every page); --offset (int) default: "0" - item offset for a single-page fetch — page past a truncated walk
+- Environment: `SPELLGUARD_TOKEN`, `SPELLGUARD_PROFILE`, `SPELLGUARD_ORG`, `SPELLGUARD_BASE_URL`
+- Output formats: `table`, `json`, `yaml`
+- Result fields: none
+- Requires auth: yes
+- Permissions: `org_role:admin`, `org_role:owner`
+- Risk level: `read`
+- May prompt: no
+- Read only: yes
+- Mutates state: no
+- Destructive: no
+- Idempotent: yes
+- Examples: `spellguard audit seal events`, `spellguard audit seal events --format json`
+
+### spellguard audit seal keygen
+
+Create an archive seal key (X25519) in a new file; nothing leaves this machine
+
+- Arguments: none
+- Flags: --out (string) required - where to write the new private key; must not exist (required)
+- Environment: none
+- Output formats: `table`, `json`, `yaml`
+- Result fields: `key_id` (string) - the key's id: hex SHA-256 of its public key, `public_key` (string) - the 32-byte X25519 public key, hex, `path` (string) - the private key file
+- Requires auth: no
+- Permissions: none
+- Risk level: `write`
+- May prompt: no
+- Read only: no
+- Mutates state: yes
+- Destructive: no
+- Idempotent: no
+- Examples: `spellguard audit seal keygen --out ~/.config/acme/archive-1.key`
+
+### spellguard audit seal keys
+
+Keys commands
+
+- Arguments: none
+- Flags: none
+- Environment: none
+- Output formats: `table`, `json`, `yaml`
+- Result fields: none
+- Requires auth: no
+- Permissions: none
+- Risk level: `read`
+- May prompt: no
+- Read only: no
+- Mutates state: no
+- Destructive: no
+- Idempotent: no
+
+### spellguard audit seal keys add
+
+Register an archive seal public key for the organization
+
+- Arguments: none
+- Flags: --aws-profile (string) - with --kms: the AWS profile whose credentials assume the reader role (default: the AWS credential chain); --input (string) - JSON request body: a file path, or - to read stdin; --key (string) - the PRIVATE key file from `spellguard audit seal keygen` (PKCS #8 PEM X25519 only); only its public half is sent; --kms (string) - the full ARN of an AWS KMS key (RSA_4096, ENCRYPT_DECRYPT) to register instead of a key file; --label (string) required - a name for the key, such as laptop or offline backup (required); --reader-role (string) - with --kms: the full ARN of the IAM role whose credentials open records with the key; --skeleton (bool) default: "false" - print a starter JSON request body for this command and exit
+- Environment: `SPELLGUARD_TOKEN`, `SPELLGUARD_PROFILE`, `SPELLGUARD_ORG`, `SPELLGUARD_BASE_URL`
+- Output formats: `table`, `json`, `yaml`
+- Result fields: none
+- Requires auth: yes
+- Permissions: `org_role:owner`
+- Risk level: `write`
+- May prompt: yes
+- Read only: no
+- Mutates state: yes
+- Destructive: no
+- Idempotent: no
+- Input schema: `AddAuditSealKeyRequest` (run `spellguard audit seal keys add --skeleton` for a starter body)
+- Examples: `spellguard audit seal keys add --key ~/.config/acme/archive-1.key --label laptop`, `spellguard audit seal keys add --kms arn:aws:kms:us-east-1:111122223333:key/1f2e3d4c-5b6a-4978-8695-a4b3c2d1e0f9 --reader-role arn:aws:iam::111122223333:role/SpellguardArchiveReader-archive --label "aws kms"`
+
+### spellguard audit seal keys list
+
+List the organization's archive keys, active and revoked
+
+- Arguments: none
+- Flags: --fields (string) - comma-separated extra fields to include: keyArn, readerRoleArn, createdAt, revokedAt; --full (bool) default: "false" - return full field values instead of truncating long ones
+- Environment: `SPELLGUARD_TOKEN`, `SPELLGUARD_PROFILE`, `SPELLGUARD_ORG`, `SPELLGUARD_BASE_URL`
+- Output formats: `table`, `json`, `yaml`
+- Result fields: none
+- Requires auth: yes
+- Permissions: `org_role:member`
+- Risk level: `read`
+- May prompt: no
+- Read only: yes
+- Mutates state: no
+- Destructive: no
+- Idempotent: yes
+- Examples: `spellguard audit seal keys list`, `spellguard audit seal keys list --format json`
+
+### spellguard audit seal keys pin
+
+Trust an archive seal key registered from elsewhere, for `spellguard audit logs open`
+
+- Arguments: `<keyId>[=<keyArn>]`
+- Flags: --label (string) - a note for the trust file; --reader-role (string) - for an AWS KMS key: the IAM role whose credentials open records with it
+- Environment: none
+- Output formats: `table`, `json`, `yaml`
+- Result fields: `pinned` (string) - the key id pinned, `type` (string) - x25519 (a key file) or aws-kms-rsa (an AWS KMS key), `key_arn` (string) - an AWS KMS key's ARN, which the key id is trusted only with
+- Requires auth: yes
+- Permissions: `org_role:member`
+- Risk level: `write`
+- May prompt: no
+- Read only: no
+- Mutates state: yes
+- Destructive: no
+- Idempotent: no
+- Examples: `spellguard audit seal keys pin 3f9a0c1e7b2d55a4c0e19f3b8a6d2c2140aa1e0c9b7d3f25e81c6a4b0d9e7f13 --label "offline backup"`, `spellguard audit seal keys pin 610595a8b877dd06211ecf1251513cab03e1d8b278953dbec53fca5992672289=arn:aws:kms:us-east-1:111122223333:key/1f2e3d4c-5b6a-4978-8695-a4b3c2d1e0f9 --reader-role arn:aws:iam::111122223333:role/SpellguardArchiveReader-archive`
+
+### spellguard audit seal keys revoke
+
+Revoke an archive seal key
+
+- Arguments: `<keyId>`
+- Flags: --acknowledge (string) - the acknowledgement the server asks for when the change leaves the organization sealed to a single key, typed exactly; --input (string) - JSON request body: a file path, or - to read stdin; --skeleton (bool) default: "false" - print a starter JSON request body for this command and exit
+- Environment: `SPELLGUARD_TOKEN`, `SPELLGUARD_PROFILE`, `SPELLGUARD_ORG`, `SPELLGUARD_BASE_URL`
+- Output formats: `table`, `json`, `yaml`
+- Result fields: none
+- Requires auth: yes
+- Permissions: `org_role:owner`
+- Risk level: `destructive`
+- May prompt: yes
+- Read only: no
+- Mutates state: yes
+- Destructive: yes
+- Idempotent: no
+- Input schema: `AuditSealAcknowledgementRequest` (run `spellguard audit seal keys revoke --skeleton` for a starter body)
+- Examples: `spellguard audit seal keys revoke <keyId>`
+
+### spellguard audit seal kms-template
+
+Get the CloudFormation template that creates an AWS KMS archive key and its reader role
+
+- Arguments: none
+- Flags: --region (string) - the AWS region for the quick-create link (default us-east-1); --stack-name (string) - the CloudFormation stack name, at most 40 characters (default spellguard-archive)
+- Environment: `SPELLGUARD_TOKEN`, `SPELLGUARD_PROFILE`, `SPELLGUARD_ORG`, `SPELLGUARD_BASE_URL`
+- Output formats: `table`, `json`, `yaml`
+- Result fields: none
+- Requires auth: yes
+- Permissions: `self`
+- Risk level: `read`
+- May prompt: no
+- Read only: yes
+- Mutates state: no
+- Destructive: no
+- Idempotent: yes
+- Examples: `spellguard audit seal kms-template --region us-east-1`, `spellguard audit seal kms-template --region eu-west-1 --stack-name archive-2027 --format json`
+
+### spellguard audit seal status
+
+Show the organization's archive seal mode and keys
+
+- Arguments: none
+- Flags: --fields (string) - comma-separated top-level fields to include (default: the whole object); --full (bool) default: "false" - return full field values instead of truncating long ones
+- Environment: `SPELLGUARD_TOKEN`, `SPELLGUARD_PROFILE`, `SPELLGUARD_ORG`, `SPELLGUARD_BASE_URL`
+- Output formats: `table`, `json`, `yaml`
+- Result fields: none
+- Requires auth: yes
+- Permissions: `org_role:admin`, `org_role:owner`
+- Risk level: `read`
+- May prompt: no
+- Read only: yes
+- Mutates state: no
+- Destructive: no
+- Idempotent: yes
+- Examples: `spellguard audit seal status`
 
 ### spellguard audit verify
 

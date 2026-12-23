@@ -24,8 +24,11 @@
       "failBehavior": "allow",
       "config": {
         "patterns": [
+          // An email address, with a guard after the first `\b` that keeps the
+          // scan linear on text like `a.a.a.…` (#1849); the same guard as the
+          // email rule in packages/verifier/src/proxy/pii-matcher.ts.
           {
-            "pattern": "\\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}\\b",
+            "pattern": "\\b(?=(?<!\\b[A-Za-z0-9._%+-]+?)|(?<=\\.[A-Za-z]{2,})(?![A-Za-z0-9.-]*?\\.[A-Za-z]{2,}\\b)(?<=@[A-Za-z0-9.-]+))[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}\\b",
             "label": "email"
           },
           {

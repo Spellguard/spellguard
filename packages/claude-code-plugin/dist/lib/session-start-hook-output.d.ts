@@ -1,4 +1,4 @@
-import type { RenderInput } from './render-message';
+import type { RenderInput } from '@spellguard/coding-agent-core/lib/render-message';
 /**
  * Build the `additionalContext` string a SessionStart hook should emit on
  * stdout so a user-actionable Spellguard status reaches the user.

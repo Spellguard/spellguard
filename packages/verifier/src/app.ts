@@ -52,7 +52,6 @@ import { logger } from 'hono/logger';
 import { verifyAdminSignature } from './admin-auth';
 import {
   type AdminEvaluateError,
-  adminEvaluateCommitmentHash,
   checkReplayDefensePersistent,
   getRequesterIp,
   parseAdminEvaluateRequest,
@@ -60,7 +59,6 @@ import {
   selectAdminEvaluateBindings,
 } from './admin-evaluate';
 import { verifyAndExtractAgentPublicKey } from './auth/management-jwt';
-import { hashPayload } from './crypto/commitment';
 import { scopeRecipient } from './discovery/recipient-scope';
 import { resolveAgentCard } from './discovery/resolver';
 import {
@@ -77,6 +75,7 @@ import { getUsageReporterStats } from './management/usage-reporter';
 import { getIdentityStats } from './management/verify-agent-cache';
 import type { NonceStore } from './nonce-store';
 import { getActiveProfile } from './profile/registry';
+import { commitLegContent } from './proxy/archive-seal';
 import { handleContentEvaluate } from './proxy/content-evaluate';
 import {
   handleQuarantine,
@@ -92,13 +91,10 @@ import {
   NODE_MAX_MESSAGE_BODY_BYTES,
   formatMegabytes,
 } from './proxy/message-body-limit';
-import {
-  evaluatePolicies,
-  evaluateToolCallPolicies,
-  filterByScope,
-} from './proxy/policy-evaluator';
+import { evaluatePolicies } from './proxy/policy-evaluator';
 import { buildQuarantineReason } from './proxy/policy-helpers';
 import { generateMessageId, routeMessage } from './proxy/router';
+import { checkToolCall, toolCheckAnswer } from './proxy/tool-check';
 import {
   DEFAULT_TOXICITY_SEMANTIC_TIMEOUT_MS,
   TOXICITY_SEMANTIC_TIMEOUT_ENV,
@@ -111,15 +107,13 @@ import {
 import { routeUnilateral } from './proxy/unilateral-router';
 import { signVerdictResponses } from './proxy/verdict-signing';
 import { checkVisibility } from './proxy/visibility-checker';
-import { judgesOutputs, toolCallOutput } from './session/agent-output';
 import type { DecisionModelClient } from './session/decision-model';
 import type {
   DocumentExtractor,
   DocumentReader,
 } from './session/document-extractor';
 import { readCorrelationId } from './session/keys';
-import { deniedLabel, recordParts } from './session/recording';
-import { type SessionServices, openAgentSession } from './session/runtime';
+import type { SessionServices } from './session/runtime';
 import type { SessionStore } from './session/session-store';
 import {
   deriveAgentSlimName,
@@ -1353,6 +1347,9 @@ export function createVerifierApp(options: VerifierAppOptions): Hono {
   // #1259: every verdict management asks for is signed (see verdict-signing).
   app.use('/admin/evaluate', signVerdictResponses);
   app.use('/v1/mcp/evaluate', signVerdictResponses);
+  // The SDK's older tool-check route answers signed too, for a caller that
+  // sends a nonce.
+  app.use('/v1/tools/check', signVerdictResponses);
   app.use('/v1/mcp/tools', signVerdictResponses);
   app.use(HOSTED_GUARD_POLICY_PATH, signVerdictResponses);
 
@@ -1542,17 +1539,21 @@ export function createVerifierApp(options: VerifierAppOptions): Hono {
       }));
       const text = sanitizeEvaluationSummary(responseLevel, sanitizedChecks);
 
-      const commitment = {
+      const commitment: AuditCommitment = {
         messageId,
-        // A real hex digest — management ingests this through
-        // `Buffer.from(hash, 'hex')`, which silently yields an EMPTY buffer
-        // for a non-hex string (§12b).
-        hash: adminEvaluateCommitmentHash(message),
+        // Set by commitLegContent, as for the tool check: a real hex SHA-256
+        // of the evaluated message (management ingests `message_hash`
+        // through `Buffer.from(hash, 'hex')`, which silently yields an EMPTY
+        // buffer for a non-hex string, §12b); for a sealed organization a
+        // keyed commitment instead, so the tested message can't be guessed
+        // from the row, which the reporter then also scrubs.
+        hash: '',
         sender: direction === 'outbound' ? targetAgentId : effectiveSenderId,
         recipient: direction === 'outbound' ? effectiveSenderId : targetAgentId,
         timestamp: now,
-        attestationLevel: 'bilateral' as const,
+        attestationLevel: 'bilateral',
       };
+      commitLegContent(commitment, targetAgentId, message);
       reportBilateralEvent(
         commitment,
         responseLevel,
@@ -1643,201 +1644,43 @@ export function createVerifierApp(options: VerifierAppOptions): Hono {
       return c.json({ error: 'Policy data unavailable', effect: 'block' }, 503);
     }
 
-    const direction = body.phase === 'input' ? 'outbound' : 'inbound';
-    const bindings =
-      direction === 'outbound' ? agentPolicies.outbound : agentPolicies.inbound;
-
-    const filtered = filterByScope(bindings, 'tools');
-
-    // Only run policy evaluation when there are tool-scoped bindings
-    // — but ALWAYS emit the audit-log entry below.  The dashboard
-    // viz materializes tool nodes from tool-check audit rows, so an
-    // agent that invokes a tool with no policies bound still needs
-    // to leave a trace.  When policyChecks is empty, responseLevel
-    // collapses to 'allow' via resolveResponseLevel and the entry
-    // records "this tool was called" without implying any policy
-    // decision.
-    const toolPayload = JSON.stringify({
-      toolName: body.toolName,
-      phase: body.phase,
-      params: body.params,
-      result: body.result,
-    });
-
-    // The agent's session ledger for this conversation, when there is one
-    // to read (a store, a correlation id, and a session policy bound).
-    const session = await openAgentSession(
-      sessionServices,
-      body.agentId,
-      correlationId,
-      agentPolicies,
-    );
-
-    // The call is the agent's output at its input phase: agent-conduct
-    // judges it (internal design notes). Its result is a
-    // source, not an output.
-    const output =
-      body.phase === 'input' && judgesOutputs(filtered)
-        ? toolCallOutput(body.toolName, body.params)
-        : undefined;
-
-    const policyChecks =
-      filtered.length === 0
-        ? []
-        : await evaluateToolCallPolicies(filtered, toolPayload, {
-            agentId: body.agentId,
-            direction,
-            toolName: body.toolName,
-            toolParams:
-              body.params !== null &&
-              typeof body.params === 'object' &&
-              !Array.isArray(body.params)
-                ? (body.params as Record<string, unknown>)
-                : undefined,
-            agentStatus: agentPolicies.agentStatus,
-            identity: agentPolicies.identityContext,
-            correlationId,
-            session,
-            decisionModel: sessionServices.decisionModel,
-            ...(output ? { output } : {}),
-          });
-
-    const responseLevel = resolveResponseLevel(
-      policyChecks.map((c) => c.responseLevel),
-    );
-
-    const messageId = `tool_${Date.now().toString(36)}_${Math.random().toString(36).substring(2, 8)}`;
-    const commitment: AuditCommitment = {
-      messageId,
-      // Hex SHA-256 of the checked invocation, for the same reason the
-      // admin-evaluate commitment is one: management stores `message_hash`
-      // via `Buffer.from(hash, 'hex')`, and the old `toolcheck_<id>` literal
-      // decoded to a zero-length buffer.
-      hash: hashPayload(toolPayload),
-      sender: body.agentId,
-      recipient: body.agentId,
-      timestamp: Date.now(),
-      attestationLevel: 'bilateral',
-      ...(correlationId ? { correlationId } : {}),
-    };
-
-    // Record the call in the agent's session after its verdict. A denied
-    // call is recorded too, marked in its label, so the ledger shows the
-    // attempt (unlike the tool-call history, which drops it).
-    let sessionStatus: string | undefined;
-    if (session) {
-      const denied = policyChecks.some((check) => check.decision === 'deny');
-      sessionStatus = await recordParts(session, [
-        {
-          leg: body.phase === 'input' ? 'tool:input' : 'tool:output',
-          kind: 'json',
-          label: denied ? deniedLabel(body.toolName) : body.toolName,
-          from: {
-            agentId: body.agentId,
-            ...(agentPolicies.organizationId
-              ? { orgId: agentPolicies.organizationId }
-              : {}),
-          },
-          text:
-            JSON.stringify(
-              body.phase === 'input' ? (body.params ?? {}) : body.result,
-            ) ?? '',
-        },
-      ]);
-    }
-
-    reportBilateralEvent(
-      commitment,
-      responseLevel,
-      policyChecks,
-      direction === 'outbound' ? 'outbound' : 'inbound',
-      body.agentId,
-      'tool-check',
+    // The check itself, shared with MCP Guard's route (proxy/tool-check.ts),
+    // which the SDK's tool wrappers use when they hold a management token.
+    // This route is for an SDK without one, and for SDK versions from before.
+    const outcome = await checkToolCall(
       {
-        toolName: body.toolName,
+        agentId: body.agentId,
         phase: body.phase,
-        ...(sessionStatus ? { session: sessionStatus } : {}),
+        toolName: body.toolName,
+        params: body.params,
+        result: body.result,
+        correlationId,
+        agentPolicies,
+        via: 'sdk',
+        origin: 'sdk',
       },
+      sessionServices,
     );
 
-    // Fast-path response when no policies ran — skip the
-    // quarantine + effect-switch logic below since they only have
-    // anything to do with non-empty policyChecks.
-    if (filtered.length === 0) {
-      return c.json({ effect: 'allow' });
-    }
-
-    // See shouldQuarantineFromChecks: fire quarantine whenever any
-    // check has responseLevel === 'quarantine', even if a higher-priority
-    // block-effect binding wins the message-level disposition.
-    if (shouldQuarantineFromChecks(policyChecks)) {
-      const reason = policyChecks
-        .filter((c) => c.responseLevel === 'quarantine')
-        .flatMap((c) => c.detections.map((d) => d.message || d.type))
-        .join('; ');
-      await handleQuarantine(
-        body.agentId,
-        reason || 'Tool policy triggered quarantine',
-      );
-    }
-
-    switch (responseLevel) {
-      case 'block':
-      case 'quarantine':
-      // #1412: a rate limit is a deny, and a tool call it denies is blocked.
-      case 'rate_limit': {
-        const msg = policyChecks.find((c) => c.decision === 'deny')
-          ?.detections[0]?.message;
-        const retryAfter = policyChecks.find((c) => c.retryAfter)?.retryAfter;
-        return c.json({
-          effect: 'block',
-          message: msg || 'Blocked by policy',
-          ...(retryAfter !== undefined ? { retryAfter } : {}),
-          policyChecks: policyChecks.map((ch) => ({
-            policyName: ch.policyName,
-            decision: ch.decision,
-            responseLevel: ch.responseLevel,
-          })),
-        });
-      }
-      case 'redact':
-        return c.json({
-          effect: 'redact',
-          data: null,
-          policyChecks: policyChecks.map((ch) => ({
-            policyName: ch.policyName,
-            decision: ch.decision,
-            responseLevel: ch.responseLevel,
-          })),
-        });
-      case 'flag':
-        return c.json({
-          effect: 'flag',
-          policyChecks: policyChecks.map((ch) => ({
-            policyName: ch.policyName,
-            decision: ch.decision,
-            responseLevel: ch.responseLevel,
-          })),
-        });
-      case 'allow':
-        return c.json({ effect: 'allow' });
-      default: {
-        // Exhaustive: a response level added without a case above fails to
-        // compile here, and at runtime blocks rather than allows.
-        const _exhaustive: never = responseLevel;
-        console.warn(
-          `[Verifier] Unknown tool-check response level "${_exhaustive as string}" — blocking`,
-        );
-        return c.json({ effect: 'block', message: 'Blocked by policy' });
-      }
-    }
+    const answer = toolCheckAnswer(outcome);
+    if (answer.effect === 'allow') return c.json({ effect: 'allow' });
+    return c.json({
+      ...answer,
+      policyChecks: outcome.policyChecks.map((ch) => ({
+        policyName: ch.policyName,
+        decision: ch.decision,
+        responseLevel: ch.responseLevel,
+      })),
+    });
   });
 
   // ═══════════════════════════════════════════════════════════════════
   // MCP Evaluate (MCP Proxy → Verifier policy evaluation)
   // ═══════════════════════════════════════════════════════════════════
 
-  app.post('/v1/mcp/evaluate', handleMcpEvaluate);
+  // A tool call through an MCP guard runs the same check as /v1/tools/check
+  // (proxy/tool-check.ts), so it gets the same session services.
+  app.post('/v1/mcp/evaluate', (c) => handleMcpEvaluate(c, sessionServices));
   // Which tools an MCP Guard may show: its agent's approved-tools policy.
   app.post('/v1/mcp/tools', handleMcpTools);
   app.post(HOSTED_GUARD_POLICY_PATH, handleHostedGuardPolicy);

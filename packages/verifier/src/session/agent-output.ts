@@ -6,15 +6,21 @@
  * output builds one and hands it to the policy evaluation; the
  * `agent-conduct` engine reads only this, never a leg's own shape.
  *
- *   leg                        kind / channel        target
- *   /v1/tools/check (input)    tool / sdk-tool        the tool name
- *   /messages/send (sender)    message / a2a          the recipient agent id
- *   the recipient's reply      message / reply        the original sender
- *   /messages/unilateral       message / a2a-external the A2A URL's host
+ *   leg                          kind / channel        target
+ *   a tool check (input), from   tool / sdk-tool        the tool name
+ *     the SDK's tool wrappers
+ *   a tool check (input), from   tool / mcp             the tool name
+ *     an MCP guard
+ *   /messages/send (sender)      message / a2a          the recipient agent id
+ *   the recipient's reply        message / reply        the original sender
+ *   /messages/unilateral         message / a2a-external the A2A URL's host
  *
+ * A tool check comes through `/v1/mcp/evaluate` (MCP Guard's route, which the
+ * SDK's tool wrappers use too) or, from an SDK without a management token,
+ * `/v1/tools/check`; its channel says who made the call, whichever route.
  * The tool leg's output phase is a source (`tool:output`), not an output.
- * Plugin tool calls, shell commands and channel messages
- * (`/v1/mcp/evaluate`) build none yet.
+ * Shell commands and channel messages (`/v1/mcp/evaluate` without a tool)
+ * build none yet.
  */
 
 import type { AgentConductChannel } from '@spellguard/amp';
@@ -26,8 +32,8 @@ export interface AgentOutput {
   /** Tool name, recipient agent id, or external host. */
   target: string;
   /**
-   * The transport, for matching. The legs build sdk-tool, a2a, reply and
-   * a2a-external today; the rest are the design's plugin transports.
+   * The transport, for matching. The legs build sdk-tool, mcp, a2a, reply
+   * and a2a-external today; the rest are the design's plugin transports.
    */
   channel: AgentConductChannel;
   /** A tool call's parameters, when they are an object. */
@@ -57,16 +63,27 @@ function asObject(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
-/** A tool call through the SDK, at its input phase. */
-export function toolCallOutput(toolName: string, params: unknown): AgentOutput {
+/** Who asked for a tool check, and the route it came through. */
+export interface ToolCallSource {
+  /** `sdk-tool` for the SDK's tool wrappers, `mcp` for an MCP guard. */
+  channel: 'sdk-tool' | 'mcp';
+  leg: '/v1/tools/check' | '/v1/mcp/evaluate';
+}
+
+/** A tool call, at its input phase. */
+export function toolCallOutput(
+  toolName: string,
+  params: unknown,
+  source: ToolCallSource = { channel: 'sdk-tool', leg: '/v1/mcp/evaluate' },
+): AgentOutput {
   const object = asObject(params);
   return {
     kind: 'tool',
     target: toolName,
-    channel: 'sdk-tool',
+    channel: source.channel,
     ...(object ? { params: object } : {}),
     text: JSON.stringify(params ?? {}) ?? '{}',
-    leg: '/v1/tools/check',
+    leg: source.leg,
   };
 }
 

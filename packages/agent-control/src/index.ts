@@ -33,3 +33,4 @@ export * from './plugin-contract';
 export * from './managed-marker';
 export * from './a2a';
 export * from './box-session';
+export * from './agent-report';

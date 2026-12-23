@@ -88,7 +88,42 @@ export interface Manifest {
    * the keys listing. Absent before it is published.
    */
   management_key?: ManifestKey;
+  /**
+   * Present when the bundle holds a selection of records rather than a range
+   * (SPEC.md, "Selection bundles"): what was selected, such as
+   * `{"kind":"change","repository":"acme/api","pull_request":7,
+   * "summary":"change.json"}`. Absent or null means no selection.
+   */
+  selection?: ManifestSelection | null;
 }
+
+/**
+ * What a selection bundle holds. The audit checker reads only that the member
+ * is there; its members say what was selected, for the reader.
+ */
+export interface ManifestSelection {
+  /** `change` for a pull request's / merge request's records, `commit` for one commit's. */
+  kind?: string;
+  /** The code forge (`github` or `gitlab`). Absent in exports before GitLab support (defaults to `github`). */
+  forge?: 'github' | 'gitlab' | string;
+  /** The forge hostname (e.g. `github.com`, `gitlab.com`, or a self-managed host). */
+  host?: string;
+  /** The repository path (`owner/name` on GitHub; nested `group/subgroup/project` on GitLab). */
+  repository?: string;
+  /** Pull request number (GitHub) or merge request iid (GitLab). */
+  pull_request?: number;
+  sha?: string;
+  /** The bundle's summary file, such as `change.json`. */
+  summary?: string;
+  [member: string]: unknown;
+}
+
+/**
+ * The `selection` finding's message: a selection verifies record by record,
+ * and nothing shows that it holds every record about the change.
+ */
+export const SELECTION_MESSAGE =
+  'This bundle holds a selection: Spellguard chose these records from its index. The audit checker verifies each record the bundle holds. It cannot show that no other record about this change exists.';
 
 export interface ManifestCll {
   log_id: string;
@@ -174,6 +209,7 @@ export type FindingCode =
   | 'record_invalid'
   | 'record_changed'
   | 'record_unlisted'
+  | 'record_duplicated'
   | 'disposed_but_present'
   | 'record_deleted_unexplained'
   | 'disposal_mismatch'
@@ -194,7 +230,8 @@ export type FindingCode =
   | 'cll_checkpoint_missing'
   | 'cll_checkpoint_invalid'
   | 'cll_root_mismatch'
-  | 'cll_pending';
+  | 'cll_pending'
+  | 'selection';
 
 export type SignatureState = 'valid' | 'unsigned' | 'unverified' | 'invalid';
 export type CapsuleState = 'valid' | 'none' | 'unverified' | 'invalid';
@@ -301,6 +338,7 @@ const WARNINGS: ReadonlySet<FindingCode> = new Set<FindingCode>([
 const INFOS: ReadonlySet<FindingCode> = new Set<FindingCode>([
   'checkpoints_beyond_export',
   'cll_pending',
+  'selection',
 ]);
 /** Findings about a checkpoint object itself; such an object is never saved. */
 const CHECKPOINT_PROBLEMS: ReadonlySet<FindingCode> = new Set<FindingCode>([
@@ -520,6 +558,14 @@ export function validateManifest(
     ) {
       bad('records range is malformed');
     }
+  }
+  // A selection is an object; null is the same as no selection.
+  if (
+    m.selection !== undefined &&
+    m.selection !== null &&
+    !isObject(m.selection)
+  ) {
+    bad('selection is not an object');
   }
   if (m.keys !== undefined) {
     const k = m.keys;
@@ -2813,6 +2859,18 @@ export async function verify(
   }
 
   const exported = new Set<string>();
+  // Ids are counted as UTF-8 text, as a Go reader decodes them: an unpaired
+  // surrogate escape reads as U+FFFD, so "\ud800" and "\udbff" are one id.
+  const asText = (id: string) =>
+    id.replace(
+      /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g,
+      '\uFFFD',
+    );
+  const lines = new Map<string, number>();
+  for (const line of bundle.records) {
+    const id = asText(line.id);
+    lines.set(id, (lines.get(id) ?? 0) + 1);
+  }
   for (const line of bundle.records) {
     exported.add(line.id);
     const result: RecordResult = {
@@ -2920,9 +2978,22 @@ export async function verify(
         disposal.seq,
       );
     }
+    // One id, one line: a second line could carry other values beside the
+    // first's valid signature, and which is genuine can't be told.
+    if ((lines.get(asText(line.id)) ?? 0) > 1) {
+      tamper(
+        'record_duplicated',
+        `The export holds record ${line.id} more than once.`,
+        result.seq,
+      );
+    }
     report.records.push(result);
   }
 
+  // A selection names no range it is complete for: say so, once.
+  if (m.selection !== undefined && m.selection !== null) {
+    findings.add('selection', SELECTION_MESSAGE);
+  }
   const range = m.records ?? {
     from_seq: 1,
     to_seq: maxManifest,
@@ -3063,14 +3134,15 @@ export async function replay(
 ): Promise<ReplayReport> {
   const verification = await verify(bundle, opts);
   const fetchImpl = opts.fetch ?? globalThis.fetch.bind(globalThis);
-  const results = new Map(verification.records.map((r) => [r.id, r]));
-
+  // verify() reports the exported lines first, in order: each line's own
+  // result, so two lines with one id never share a signature state.
   const lines: Array<{
     line: ExportedRecord;
     fields: Record<string, unknown>;
     at: number;
+    result: RecordResult | undefined;
   }> = [];
-  for (const line of bundle.records) {
+  for (const [i, line] of bundle.records.entries()) {
     let fields: unknown;
     try {
       fields = JSON.parse(line.record);
@@ -3083,7 +3155,13 @@ export async function replay(
       fields.correlation_id !== session
     )
       continue;
-    lines.push({ line, fields, at: parseTime(fields.timestamp) ?? 0 });
+    const own = verification.records[i];
+    lines.push({
+      line,
+      fields,
+      at: parseTime(fields.timestamp) ?? 0,
+      result: own && own.id === line.id ? own : undefined,
+    });
   }
   lines.sort(
     (a, b) =>
@@ -3104,9 +3182,8 @@ export async function replay(
   const findings = new Findings();
   const inSession = new Set<string>();
   const records: ReplayRecord[] = [];
-  for (const { line, fields } of lines) {
+  for (const { line, fields, result } of lines) {
     inSession.add(line.id);
-    const result = results.get(line.id);
     const archiveRef = str(fields.archive_ref) || null;
     const rec: ReplayRecord = {
       id: line.id,

@@ -1,4 +1,4 @@
-import type { RepoIdentity } from './git-insteadof-rules';
+import type { RepoIdentity } from '@spellguard/coding-agent-core/lib/git-insteadof-rules';
 export declare function installCodexCredentialHelper(args: {
     gitAuthorName?: string;
     gitAuthorEmail?: string;
@@ -17,6 +17,8 @@ export declare function installCodexCredentialHelper(args: {
      * adds the full-repo-path IDENTITY rules (3 & 4). See `git-insteadof-rules.ts`.
      */
     sshRewriteRepo?: RepoIdentity;
+    /** Sorted unique grant hosts beyond github.com (from `wiringExtraHosts`). */
+    extraHosts?: readonly string[];
     /** Override `~/.codex` / CODEX_HOME (tests). */
     codexHome?: string;
 }): void;

@@ -13,6 +13,8 @@ import {
   describeGithubCredentialScope,
   isManagedBox,
 } from '@spellguard/agent-control';
+import { probeAgentIdentity } from '@spellguard/coding-agent-core/lib/probe-identity';
+import { renderMessage } from '@spellguard/coding-agent-core/lib/render-message';
 import {
   type SpellguardConfig,
   defaultConfigDir,
@@ -25,8 +27,6 @@ import {
   ensureCredentialDaemonRunning,
 } from '../lib/daemon-spawn';
 import { FRAMEWORK } from '../lib/plugin-sync';
-import { probeAgentIdentity } from '../lib/probe-identity';
-import { renderMessage } from '../lib/render-message';
 import { ensureSqliteBackend } from '../lib/sqlite-self-install';
 import { stopLocalDaemons } from '../lib/stop-daemons';
 

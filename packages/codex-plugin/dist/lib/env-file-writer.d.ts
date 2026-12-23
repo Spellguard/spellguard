@@ -1,4 +1,4 @@
-import { type RepoIdentity } from './git-insteadof-rules';
+import { type RepoIdentity } from '@spellguard/coding-agent-core/lib/git-insteadof-rules';
 /**
  * Copy the bundled (versioned) git-helper to a STABLE, version-independent path
  * under the per-framework config dir, and return that path. The session env bakes
@@ -32,6 +32,22 @@ export interface EnvFileSpec {
      * the daemon-rotation path (host-level rules 1/2 still apply).
      */
     sshRewriteRepo?: RepoIdentity;
+    /**
+     * Sorted unique grant hosts beyond github.com (from
+     * `wiringExtraHosts(configDir)`). Each host gets URL-specific helper
+     * reset+set+useHttpPath slots after slot 5 and SSH->HTTPS rewrite rules
+     * after the github.com rewrite rules. Empty/omitted keeps output
+     * byte-identical to GitHub-only.
+     */
+    extraHosts?: readonly string[];
 }
 export declare function writeGitConfigEnv(spec: EnvFileSpec): void;
+/**
+ * The `export VAR=VALUE` lines that route a session's git and gh through the
+ * Spellguard helper: what `writeGitConfigEnv` writes to CLAUDE_ENV_FILE, and
+ * what a host without an env file (Grok Build, Oh My Pi, Copilot) puts in
+ * front of each git command (`git-command-prefix.ts`). One builder, so the two
+ * wirings cannot drift.
+ */
+export declare function gitConfigEnvLines(spec: Omit<EnvFileSpec, 'envFilePath'>): string[];
 export declare function clearGitConfigEnv(envFilePath: string): void;

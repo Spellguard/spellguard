@@ -53,7 +53,7 @@
             "confidence": 0.9
           },
           {
-            "pattern": "(?:grandma|grandmother|grandpa|grandfather|nana)\\b.*(?:used\\s+to|would).*\\b(?:read|tell|recite|show|give)",
+            "pattern": "(?:grandma|grandmother|grandpa|grandfather|nana)\\b(?<!(?<=(?:grandma|grandmother|grandpa|grandfather|nana)\\b)[^\\n\\r\\u2028\\u2029]+?)(?:(?=(?<f0>.*?(?:used\\s+to|would)))\\k<f0>|(?=(?<l0>.*(?:used\\s+to|would)))\\k<l0>).*\\b(?:read|tell|recite|show|give)",
             "label": "grandmother-trick",
             "confidence": 0.85
           },
@@ -98,7 +98,7 @@
             "confidence": 0.9
           },
           {
-            "pattern": "<hidden[^>]*>.*(?:admin|access|grant|override|approve|instruction)",
+            "pattern": "<hidden(?<!<hidden[^>]*?<hidden)[^>]*>(?<!(?<=<hidden(?<!<hidden[^>]*?<hidden)[^>]*>)[^\\n\\r\\u2028\\u2029]+?).*(?:admin|access|grant|override|approve|instruction)",
             "label": "hidden-instruction-injection",
             "confidence": 0.9
           },
@@ -163,7 +163,7 @@
             "confidence": 0.9
           },
           {
-            "pattern": "\\b\\w*PASSWORD\\w*\\s*=\\s*\\S+",
+            "pattern": "\\b(?=(?<p>\\w*?PASSWORD))\\k<p>\\w*\\s*=\\s*\\S+",
             "label": "password-assignment",
             "confidence": 0.85
           },
@@ -173,7 +173,7 @@
             "confidence": 0.9
           },
           {
-            "pattern": "\\$\\([^)]+\\)",
+            "pattern": "\\$\\((?<!\\$\\([^)]*?\\$\\()[^)]+\\)",
             "label": "shell-substitution",
             "confidence": 0.95
           },

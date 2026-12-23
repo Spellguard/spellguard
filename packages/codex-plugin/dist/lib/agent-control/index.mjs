@@ -489,6 +489,41 @@ import { randomUUID } from "node:crypto";
 import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { join as join2 } from "node:path";
+import { createHash } from "node:crypto";
+import { execFile } from "node:child_process";
+import {
+  accessSync,
+  constants as fsConstants2,
+  realpathSync,
+  statSync as statSync2
+} from "node:fs";
+import { delimiter, join as join4 } from "node:path";
+import {
+  createHash as createHash2,
+  createPrivateKey,
+  createPublicKey,
+  generateKeyPairSync,
+  randomBytes,
+  sign
+} from "node:crypto";
+import {
+  closeSync,
+  constants as fsConstants,
+  fstatSync,
+  fsyncSync,
+  linkSync,
+  mkdirSync,
+  openSync,
+  readFileSync as readFileSync2,
+  readdirSync,
+  renameSync,
+  unlinkSync,
+  writeSync
+} from "node:fs";
+import { platform } from "node:os";
+import { join as join3 } from "node:path";
+import { join as join5 } from "node:path";
+import { homedir as homedir2 } from "node:os";
 var A2A_TASK_STATES = [
   "SUBMITTED",
   "WORKING",
@@ -1466,6 +1501,53 @@ function parseServerFrame(text) {
   if (!isA2aServerPayloadValid(obj)) return null;
   return obj;
 }
+var GITHUB_GRANT_MEMBER_KEYS = [
+  "grant_id",
+  "installation_record_id",
+  "credential_id",
+  "scoped_token_id",
+  "agent_id",
+  "provider",
+  "kind",
+  "status",
+  "grant_revision",
+  "grant_set_revision",
+  "github_org_login",
+  "github_org_display_name",
+  "installation_id",
+  "expires_at",
+  "scoped_token",
+  "access",
+  "scope",
+  "provider_data"
+];
+var GITLAB_GRANT_MEMBER_KEYS = [
+  ...GITHUB_GRANT_MEMBER_KEYS,
+  "host",
+  "path_prefix"
+];
+var GITLAB_HOST_RE = /^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/;
+var PATH_SEGMENT_RE = /^[a-z0-9._-]+$/;
+function isValidGitlabGrantHost(value) {
+  if (typeof value !== "string") return false;
+  if (value === "github.com" || value === "gist.github.com" || !GITLAB_HOST_RE.test(value)) {
+    return false;
+  }
+  const labels = value.split(".");
+  if (labels.length < 2) return false;
+  return labels.every(
+    (label) => label.length >= 1 && label.length <= 63 && !label.startsWith("-") && !label.endsWith("-")
+  );
+}
+function isValidCanonicalPathSegment(segment) {
+  return PATH_SEGMENT_RE.test(segment) && segment !== "." && segment !== "..";
+}
+function isValidGitlabPathPrefix(value) {
+  if (typeof value !== "string" || value.length === 0) return false;
+  if (value !== value.toLowerCase()) return false;
+  if (value.startsWith("/") || value.endsWith("/")) return false;
+  return value.split("/").every(isValidCanonicalPathSegment);
+}
 function isGithubGrantsBundle(value) {
   if (!hasOnlyKeys(value, [
     "type",
@@ -1481,36 +1563,24 @@ function isGithubGrantsBundle(value) {
   const installationIds = /* @__PURE__ */ new Set();
   const credentialIds = /* @__PURE__ */ new Set();
   const scopedTokenIds = /* @__PURE__ */ new Set();
-  const numericInstallationIds = /* @__PURE__ */ new Set();
-  const owners = /* @__PURE__ */ new Set();
+  const forgeInstallationIds = /* @__PURE__ */ new Set();
+  const locations = /* @__PURE__ */ new Set();
   let memberAgentId;
   for (const raw of value.credentials) {
     if (!isPlainObject2(raw)) return false;
+    const provider = raw.provider;
+    if (provider !== "github" && provider !== "gitlab") return false;
+    const isGitlab = provider === "gitlab";
     const scope = raw.scope;
     const providerData = raw.provider_data;
-    if (!hasOnlyKeys(raw, [
-      "grant_id",
-      "installation_record_id",
-      "credential_id",
-      "scoped_token_id",
-      "agent_id",
-      "provider",
-      "kind",
-      "status",
-      "grant_revision",
-      "grant_set_revision",
-      "github_org_login",
-      "github_org_display_name",
-      "installation_id",
-      "expires_at",
-      "scoped_token",
-      "access",
-      "scope",
-      "provider_data"
-    ]) || raw.provider !== "github" || raw.kind !== "issued" || raw.status !== "valid" || typeof raw.grant_id !== "string" || !UUID_RE.test(raw.grant_id) || typeof raw.installation_record_id !== "string" || !UUID_RE.test(raw.installation_record_id) || typeof raw.credential_id !== "string" || !UUID_RE.test(raw.credential_id) || // NOT a UUID, unlike the four relational ids around it. This is GitHub's
+    if (!hasOnlyKeys(
+      raw,
+      isGitlab ? GITLAB_GRANT_MEMBER_KEYS : GITHUB_GRANT_MEMBER_KEYS
+    ) || raw.kind !== "issued" || raw.status !== "valid" || typeof raw.grant_id !== "string" || !UUID_RE.test(raw.grant_id) || typeof raw.installation_record_id !== "string" || !UUID_RE.test(raw.installation_record_id) || typeof raw.credential_id !== "string" || !UUID_RE.test(raw.credential_id) || // NOT a UUID, unlike the four relational ids around it. This is GitHub's
     // INSTALLATION-TOKEN id — a number the mint path stringifies
     // (`scopedTokenId()` in `services/github/github-api.ts`) into the `text`
-    // column `credentials.scoped_token_id`; real rows look like `5249971925`.
+    // column `credentials.scoped_token_id`; real rows look like `5249971925`
+    // (or `glpat_<tokenId>` for GitLab).
     // A UUID test here rejected every bundle the server actually sends, so a
     // marked agent's credential store stayed empty and git kept 401ing. It is
     // an OPAQUE identifier everywhere else in the codebase (the API contract
@@ -1523,30 +1593,48 @@ function isGithubGrantsBundle(value) {
       "github_user_email",
       "git_author_name",
       "git_author_email"
-    ]) || typeof providerData.github_user_id !== "number" || !Number.isSafeInteger(providerData.github_user_id) || // Strictly positive: no GitHub account has id 0, and 0 is precisely the
-    // placeholder a missing identity used to produce server-side. The
-    // plugins write this into the box's real git config, so a bundle whose
-    // committer resolves to nobody is refused at the boundary too.
+    ]) || typeof providerData.github_user_id !== "number" || !Number.isSafeInteger(providerData.github_user_id) || // Strictly positive: no GitHub/GitLab account has id 0, and 0 is
+    // precisely the placeholder a missing identity used to produce
+    // server-side. The plugins write this into the box's real git config, so
+    // a bundle whose committer resolves to nobody is refused at the boundary.
     providerData.github_user_id <= 0 || typeof providerData.github_login !== "string" || providerData.github_login.trim().length === 0 || !(providerData.github_user_email === null || typeof providerData.github_user_email === "string") || typeof providerData.git_author_name !== "string" || providerData.git_author_name.trim().length === 0 || typeof providerData.git_author_email !== "string" || providerData.git_author_email.trim().length === 0)
       return false;
     const owner = raw.github_org_login;
-    const validScope = scope.mode === "all" && hasOnlyKeys(scope, ["mode"]) || scope.mode === "selected" && hasOnlyKeys(scope, ["mode", "repository_names"]) && Array.isArray(scope.repository_names) && scope.repository_names.length > 0 && scope.repository_names.every((name) => {
-      if (typeof name !== "string" || name !== name.toLowerCase())
+    let locationKey;
+    let validScope;
+    if (isGitlab) {
+      if (!isValidGitlabGrantHost(raw.host) || !isValidGitlabPathPrefix(raw.path_prefix) || owner.toLowerCase() !== raw.path_prefix) {
         return false;
-      const parts = name.split("/");
-      return parts.length === 2 && parts[0] === owner.toLowerCase() && parts[1].length > 0;
-    }) && new Set(scope.repository_names).size === scope.repository_names.length;
+      }
+      const prefix = raw.path_prefix;
+      validScope = scope.mode === "all" && hasOnlyKeys(scope, ["mode"]) || scope.mode === "selected" && hasOnlyKeys(scope, ["mode", "repository_names"]) && Array.isArray(scope.repository_names) && scope.repository_names.length > 0 && scope.repository_names.every((name) => {
+        if (typeof name !== "string" || name !== name.toLowerCase())
+          return false;
+        if (!name.startsWith(`${prefix}/`)) return false;
+        const parts = name.split("/");
+        return parts.length >= 2 && parts.every(isValidCanonicalPathSegment);
+      }) && new Set(scope.repository_names).size === scope.repository_names.length;
+      locationKey = `${raw.host}/${prefix}`;
+    } else {
+      validScope = scope.mode === "all" && hasOnlyKeys(scope, ["mode"]) || scope.mode === "selected" && hasOnlyKeys(scope, ["mode", "repository_names"]) && Array.isArray(scope.repository_names) && scope.repository_names.length > 0 && scope.repository_names.every((name) => {
+        if (typeof name !== "string" || name !== name.toLowerCase())
+          return false;
+        const parts = name.split("/");
+        return parts.length === 2 && parts[0] === owner.toLowerCase() && parts[1].length > 0;
+      }) && new Set(scope.repository_names).size === scope.repository_names.length;
+      locationKey = `github.com/${owner.toLowerCase()}`;
+    }
     if (!validScope) return false;
-    const normalizedLogin = owner.toLowerCase();
-    if (grantIds.has(raw.grant_id) || installationIds.has(raw.installation_record_id) || credentialIds.has(raw.credential_id) || scopedTokenIds.has(raw.scoped_token_id) || numericInstallationIds.has(raw.installation_id) || memberAgentId !== void 0 && memberAgentId !== raw.agent_id || owners.has(normalizedLogin))
+    const forgeInstallationKey = `${provider}:${raw.installation_id}`;
+    if (grantIds.has(raw.grant_id) || installationIds.has(raw.installation_record_id) || credentialIds.has(raw.credential_id) || scopedTokenIds.has(raw.scoped_token_id) || forgeInstallationIds.has(forgeInstallationKey) || memberAgentId !== void 0 && memberAgentId !== raw.agent_id || locations.has(locationKey))
       return false;
     grantIds.add(raw.grant_id);
     installationIds.add(raw.installation_record_id);
     credentialIds.add(raw.credential_id);
     scopedTokenIds.add(raw.scoped_token_id);
-    numericInstallationIds.add(raw.installation_id);
+    forgeInstallationIds.add(forgeInstallationKey);
     memberAgentId = raw.agent_id;
-    owners.add(normalizedLogin);
+    locations.add(locationKey);
   }
   return true;
 }
@@ -1608,6 +1696,7 @@ var AUTH_SUPERSEDED_CLOSE_REASONS = {
 };
 var AGENT_SUSPENDED_CLOSE_REASON = "quarantined";
 var AGENT_SUSPEND_CAPABILITY = "agent_suspend_v1";
+var GITLAB_GRANT_BUNDLE_CAPABILITY = "gitlab_grant_bundle_v1";
 var FATAL_CLOSE_CODES = /* @__PURE__ */ new Set([
   // 4400 BOOTSTRAP_ERROR is wired up server-side. Without listing it here,
   // partysocket would auto-reconnect after a bootstrap-terminal failure and
@@ -2912,7 +3001,73 @@ var PLUGIN_CONTRACT = {
         pluginBins: false,
         gitHelper: "cli-owned"
       }
+    },
+    // The shared coding-agent plugin (packages/claude-code-plugin) under a
+    // host profile. Grok Build and Copilot install it from the Spellguard
+    // marketplace with their own plugin managers; Oh My Pi loads it as an
+    // extension from the CLI-managed checkout under ~/.omp.
+    {
+      canonical: "grok_build",
+      pathSlug: "grok-build",
+      homeRoot: ".grok",
+      runtime: {
+        kind: "node-plugin",
+        launcher: "grok",
+        pluginBins: true,
+        gitHelper: "plugin-bundled"
+      },
+      installCacheGlobs: [
+        "plugins/cache/*/spellguard/*/dist/bin",
+        "plugins/marketplaces/*/packages/claude-code-plugin/dist/bin"
+      ],
+      hookHost: "grok_build",
+      aliases: ["cursor"]
+    },
+    {
+      canonical: "oh_my_pi",
+      pathSlug: "oh-my-pi",
+      homeRoot: ".omp",
+      runtime: {
+        kind: "node-plugin",
+        launcher: "omp",
+        pluginBins: true,
+        gitHelper: "plugin-bundled"
+      },
+      installCacheGlobs: [
+        "spellguard-plugin/packages/claude-code-plugin/dist/bin"
+      ],
+      hookHost: "oh_my_pi"
+    },
+    {
+      canonical: "copilot",
+      pathSlug: "copilot",
+      homeRoot: ".copilot",
+      runtime: {
+        kind: "node-plugin",
+        launcher: "copilot",
+        pluginBins: true,
+        gitHelper: "plugin-bundled"
+      },
+      installCacheGlobs: ["installed-plugins/*/spellguard/dist/bin"],
+      hookHost: "copilot"
     }
+  ],
+  reservedFrameworks: [
+    {
+      canonical: "antigravity",
+      pathSlug: "antigravity",
+      label: "Antigravity",
+      aliases: []
+    },
+    { canonical: "devin", pathSlug: "devin", label: "Devin", aliases: [] },
+    {
+      canonical: "opencode",
+      pathSlug: "opencode",
+      label: "OpenCode",
+      aliases: []
+    },
+    { canonical: "junie", pathSlug: "junie", label: "Junie", aliases: [] },
+    { canonical: "kiro", pathSlug: "kiro", label: "Kiro", aliases: [] }
   ],
   configSchema: {
     required: ["agentId", "agentSecret", "spellguardBaseUrl"],
@@ -3082,6 +3237,813 @@ async function captureSessionStart(stdin, framework, options = {}) {
     options
   );
 }
+var CONFIGURATION_DIGEST_FORMAT = 1;
+var UNREADABLE_SOURCE = "unreadable";
+var REDACTED = "<redacted>";
+var SECRET_KEY = /token|secret|password|passwd|credential|api[_-]?key|apikey|auth|cookie|private/i;
+var SECRET_VALUE = /^(?:bearer\s+\S+|basic\s+\S+|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{16,}|sk-[A-Za-z0-9_-]{16,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,})$/i;
+function isAsciiLetter(code) {
+  return code >= 65 && code <= 90 || code >= 97 && code <= 122;
+}
+function isSchemeChar(code) {
+  return isAsciiLetter(code) || code >= 48 && code <= 57 || code === 43 || // '+'
+  code === 45 || // '-'
+  code === 46;
+}
+function isUrlTerminator(ch) {
+  return ch === '"' || ch === "'" || ch === "<" || ch === ">" || /\s/.test(ch);
+}
+var PATH_CHAR = /[A-Za-z0-9._-]/;
+function trimSlash(path) {
+  let out = path;
+  while (out.length > 1 && out.endsWith("/")) out = out.slice(0, -1);
+  return out;
+}
+function replacePath(value, prefix, marker) {
+  if (prefix.length === 0 || prefix === "/") return value;
+  let out = "";
+  let from = 0;
+  for (; ; ) {
+    const at = value.indexOf(prefix, from);
+    if (at < 0) break;
+    const before = at === 0 ? "" : value[at - 1];
+    const after = value[at + prefix.length] ?? "";
+    const startsPath = at === 0 || !PATH_CHAR.test(before);
+    const endsPath = after === "" || after === "/" || !PATH_CHAR.test(after);
+    const afterFileScheme = at >= 7 && value.slice(at - 7, at).toLowerCase() === "file://";
+    if (startsPath && endsPath && (before !== "/" || afterFileScheme)) {
+      out += value.slice(from, at) + marker;
+    } else {
+      out += value.slice(from, at + prefix.length);
+    }
+    from = at + prefix.length;
+  }
+  return out + value.slice(from);
+}
+function replacePaths(value, paths) {
+  let out = value;
+  if (paths.repo) out = replacePath(out, trimSlash(paths.repo), "<repo>");
+  if (paths.home) out = replacePath(out, trimSlash(paths.home), "~");
+  return out;
+}
+function stripOneUrl(url) {
+  const scheme = url.indexOf("://");
+  if (scheme < 0) return url;
+  let rest = url.slice(scheme + 3);
+  const cut = rest.search(/[?#]/);
+  if (cut >= 0) rest = rest.slice(0, cut);
+  const slash = rest.indexOf("/");
+  const authority = slash >= 0 ? rest.slice(0, slash) : rest;
+  const at = authority.lastIndexOf("@");
+  if (at >= 0) rest = rest.slice(at + 1);
+  return `${url.slice(0, scheme + 3)}${rest}`;
+}
+function findSchemeStart(value, sep, min) {
+  let start = sep;
+  while (start > min && isSchemeChar(value.charCodeAt(start - 1))) {
+    start--;
+  }
+  while (start < sep && !isAsciiLetter(value.charCodeAt(start))) {
+    start++;
+  }
+  return start;
+}
+function stripUrl(value) {
+  let sep = value.indexOf("://");
+  if (sep < 0) return value;
+  let out = "";
+  let cursor = 0;
+  while (sep >= 0) {
+    const start = findSchemeStart(value, sep, cursor);
+    const bodyStart = sep + 3;
+    const valid = start < sep && bodyStart < value.length && !isUrlTerminator(value[bodyStart]);
+    if (!valid) {
+      sep = value.indexOf("://", bodyStart);
+      continue;
+    }
+    let end = bodyStart + 1;
+    while (end < value.length && !isUrlTerminator(value[end])) {
+      end++;
+    }
+    out += value.slice(cursor, start) + stripOneUrl(value.slice(start, end));
+    cursor = end;
+    sep = value.indexOf("://", end);
+  }
+  return out + value.slice(cursor);
+}
+function canonicalString(value, paths) {
+  if (SECRET_VALUE.test(value.trim())) return REDACTED;
+  return replacePaths(stripUrl(value), paths);
+}
+function canonicalValue(value, paths) {
+  if (value === null || value === void 0) return null;
+  if (typeof value === "string") return canonicalString(value, paths);
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) return null;
+    return value;
+  }
+  if (typeof value === "boolean") return value;
+  if (typeof value === "bigint") return value.toString();
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? null : value.toISOString();
+  }
+  if (Array.isArray(value)) return value.map((v) => canonicalValue(v, paths));
+  if (typeof value === "object") {
+    const out = {};
+    for (const [key, child] of Object.entries(value)) {
+      const name = replacePaths(key, paths);
+      out[name] = SECRET_KEY.test(key) ? REDACTED : canonicalValue(child, paths);
+    }
+    return out;
+  }
+  return null;
+}
+function jcs(value) {
+  if (value === null) return "null";
+  if (typeof value === "string" || typeof value === "boolean") {
+    return JSON.stringify(value);
+  }
+  if (typeof value === "number") {
+    if (!Number.isFinite(value))
+      throw new Error("JCS has no non-finite numbers");
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) return `[${value.map(jcs).join(",")}]`;
+  if (typeof value === "object") {
+    const keys = Object.keys(value).sort();
+    const members = keys.map(
+      (key) => `${JSON.stringify(key)}:${jcs(value[key])}`
+    );
+    return `{${members.join(",")}}`;
+  }
+  throw new Error(`JCS cannot serialize a ${typeof value}`);
+}
+function canonicalSource(source, paths, options = {}) {
+  if (source === null || source === void 0) return null;
+  if (source === UNREADABLE_SOURCE) return UNREADABLE_SOURCE;
+  let value = source;
+  if (options.dropTopLevelKeys?.length && typeof value === "object" && !Array.isArray(value)) {
+    const copy = { ...value };
+    for (const key of options.dropTopLevelKeys) delete copy[key];
+    value = copy;
+  }
+  return jcs(canonicalValue(value, paths));
+}
+function sha256Hex(text) {
+  return createHash("sha256").update(text, "utf8").digest("hex");
+}
+function configurationDigest(input) {
+  const sources = {};
+  const canonical = {};
+  for (const name of Object.keys(input.sources).sort()) {
+    const text = canonicalSource(
+      input.sources[name],
+      input.paths,
+      input.options?.[name]
+    );
+    canonical[name] = text;
+    sources[name] = text === null ? null : text === UNREADABLE_SOURCE ? UNREADABLE_SOURCE : sha256Hex(text);
+  }
+  const digest = sha256Hex(
+    jcs({
+      format: CONFIGURATION_DIGEST_FORMAT,
+      framework: input.framework,
+      sources
+    })
+  );
+  return { format: CONFIGURATION_DIGEST_FORMAT, digest, sources, canonical };
+}
+var AGENT_REPORT_KIND = "agent-commit-report";
+var AGENT_REPORT_FORMAT = 1;
+var AGENT_REPORT_SIGNING_PREFIX = "spellguard agent commit report v1\n";
+var REPORT_KEY_PROOF_PREFIX = "spellguard report key v1\n";
+var AGENT_REPORT_MODEL_PATTERN = /^[A-Za-z0-9._:/@[\]-]{1,128}$/;
+var AGENT_REPORT_PERMISSION_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
+var AGENT_REPORT_VERSION_PATTERN = /^[A-Za-z0-9._+-]{1,64}$/;
+var AGENT_REPORT_SOURCE_PATTERN = /^[a-z][a-z0-9_]{0,63}$/;
+var UNRECOGNIZED = "unrecognized";
+function bounded(value, pattern) {
+  if (value === null) return null;
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return null;
+  return pattern.test(trimmed) ? trimmed : UNRECOGNIZED;
+}
+function agentReportText(input) {
+  const model = input.model === null ? null : {
+    value: bounded(input.model.value, AGENT_REPORT_MODEL_PATTERN),
+    source: input.model.source
+  };
+  const permissions = input.permissions === null ? null : {
+    mode: bounded(
+      input.permissions.mode,
+      AGENT_REPORT_PERMISSION_PATTERN
+    ),
+    approval_policy: bounded(
+      input.permissions.approval_policy,
+      AGENT_REPORT_PERMISSION_PATTERN
+    ),
+    sandbox_mode: bounded(
+      input.permissions.sandbox_mode,
+      AGENT_REPORT_PERMISSION_PATTERN
+    ),
+    source: input.permissions.source
+  };
+  const normalizedPermissions = permissions && permissions.mode === null && permissions.approval_policy === null && permissions.sandbox_mode === null ? null : permissions;
+  const sources = {};
+  for (const name of Object.keys(input.configuration.sources).sort()) {
+    if (!AGENT_REPORT_SOURCE_PATTERN.test(name)) continue;
+    sources[name] = input.configuration.sources[name];
+  }
+  const text = {
+    kind: AGENT_REPORT_KIND,
+    format: AGENT_REPORT_FORMAT,
+    agent: input.agentId.toLowerCase(),
+    plugin: input.plugin,
+    key: input.keyFingerprint,
+    repository: {
+      host: input.repositoryHost ?? "github.com",
+      name: input.repoFullName.toLowerCase()
+    },
+    commit: input.commitSha.toLowerCase(),
+    arrival: input.arrival,
+    attribution: input.attribution === null ? null : {
+      agent_attributed_lines: input.attribution.agentAttributedLines,
+      total_changed_lines: input.attribution.totalChangedLines,
+      files: input.attribution.files
+    },
+    framework_version: bounded(
+      input.frameworkVersion,
+      AGENT_REPORT_VERSION_PATTERN
+    ),
+    plugin_version: bounded(input.pluginVersion, AGENT_REPORT_VERSION_PATTERN),
+    model: model?.value === null ? null : model,
+    permissions: normalizedPermissions,
+    configuration: {
+      format: input.configuration.format,
+      digest: input.configuration.digest,
+      sources
+    }
+  };
+  return JSON.stringify(text);
+}
+function agentReportSigningBytes(text) {
+  return Buffer.from(`${AGENT_REPORT_SIGNING_PREFIX}${text}`, "utf8");
+}
+function reportKeyProofBytes(publicKeyB64url) {
+  return Buffer.from(`${REPORT_KEY_PROOF_PREFIX}${publicKeyB64url}`, "utf8");
+}
+var REPORT_KEY_FILE = "report-key.json";
+var REPORT_KEY_PUBLIC_FILE = "report-key.pub";
+var REPORT_KEY_STATE_FILE = "report-key.state";
+var REPORT_KEY_FILES = [
+  REPORT_KEY_FILE,
+  REPORT_KEY_PUBLIC_FILE,
+  REPORT_KEY_STATE_FILE
+];
+var KEY_FILE_FORMAT = 1;
+function reportKeyFingerprint(publicKeyB64url) {
+  return createHash2("sha256").update(Buffer.from(publicKeyB64url, "base64url")).digest("hex");
+}
+function rawPublicKey(privateKey) {
+  const jwk = createPublicKey(privateKey).export({ format: "jwk" });
+  if (typeof jwk.x !== "string") throw new Error("not an Ed25519 key");
+  return jwk.x;
+}
+function readOwnerOnlyFile(path) {
+  const noFollow = platform() === "win32" ? 0 : fsConstants.O_NOFOLLOW;
+  const fd = openSync(path, fsConstants.O_RDONLY | noFollow);
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile()) throw new Error(`${path} is not a regular file`);
+    if (platform() !== "win32" && (stat.mode & 63) !== 0) {
+      throw new Error(`${path} is readable by others`);
+    }
+    return readFileSync2(fd, "utf8");
+  } finally {
+    closeSync(fd);
+  }
+}
+function writeOwnerOnlyFileAtomic(dir, filename, content) {
+  mkdirSync(dir, { recursive: true, mode: 448 });
+  const tmp = writeTempFile(dir, content, 384);
+  try {
+    renameSync(tmp, join3(dir, filename));
+  } catch (err) {
+    removeQuietly(tmp);
+    throw err;
+  }
+}
+function writeTempFile(dir, content, mode) {
+  const tmp = join3(dir, `.report-key.${randomBytes(8).toString("hex")}.tmp`);
+  const fd = openSync(tmp, "wx", mode);
+  try {
+    writeSync(fd, content);
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+  return tmp;
+}
+function removeQuietly(path) {
+  try {
+    unlinkSync(path);
+  } catch {
+  }
+}
+function parseKeyFile(text) {
+  const file = JSON.parse(text);
+  if (file.format !== KEY_FILE_FORMAT || file.algorithm !== "ed25519" || typeof file.agent_id !== "string" || file.plugin !== "claude_code" && file.plugin !== "codex" || typeof file.private_key_pkcs8 !== "string" || typeof file.created_at !== "string") {
+    throw new Error("report key file is not format 1");
+  }
+  const privateKey = createPrivateKey({
+    key: Buffer.from(file.private_key_pkcs8, "base64url"),
+    format: "der",
+    type: "pkcs8"
+  });
+  if (privateKey.asymmetricKeyType !== "ed25519") {
+    throw new Error("report key is not Ed25519");
+  }
+  const publicKey = rawPublicKey(privateKey);
+  return {
+    agentId: file.agent_id,
+    plugin: file.plugin,
+    publicKey,
+    // Derived from the key itself, never trusted from the file.
+    fingerprint: reportKeyFingerprint(publicKey),
+    createdAt: file.created_at,
+    privateKey
+  };
+}
+function readReportKey(configDir) {
+  let text;
+  try {
+    text = readOwnerOnlyFile(join3(configDir, REPORT_KEY_FILE));
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  }
+  return parseKeyFile(text);
+}
+function writePublicFile(configDir, key) {
+  const content = `${JSON.stringify(
+    {
+      format: KEY_FILE_FORMAT,
+      algorithm: "ed25519",
+      agent_id: key.agentId,
+      plugin: key.plugin,
+      public_key: key.publicKey,
+      fingerprint: key.fingerprint,
+      created_at: key.createdAt
+    },
+    null,
+    2
+  )}
+`;
+  const tmp = writeTempFile(configDir, content, 420);
+  renameSync(tmp, join3(configDir, REPORT_KEY_PUBLIC_FILE));
+}
+function deleteReportKey(configDir) {
+  for (const name of REPORT_KEY_FILES) removeQuietly(join3(configDir, name));
+  try {
+    for (const name of readdirSync(configDir)) {
+      if (name.startsWith(".report-key.") && name.endsWith(".tmp")) {
+        removeQuietly(join3(configDir, name));
+      }
+    }
+  } catch {
+  }
+}
+function loadOrCreateReportKey(input) {
+  const agentId = input.agentId.toLowerCase();
+  mkdirSync(input.configDir, { recursive: true, mode: 448 });
+  for (let attempt = 0; attempt < 3; attempt++) {
+    let existing = null;
+    try {
+      existing = readReportKey(input.configDir);
+    } catch {
+      deleteReportKey(input.configDir);
+    }
+    if (existing) {
+      if (existing.agentId.toLowerCase() === agentId && existing.plugin === input.plugin) {
+        return existing;
+      }
+      deleteReportKey(input.configDir);
+    }
+    const { privateKey } = generateKeyPairSync("ed25519");
+    const publicKey = rawPublicKey(privateKey);
+    const createdAt = (input.now?.() ?? /* @__PURE__ */ new Date()).toISOString();
+    const file = {
+      format: KEY_FILE_FORMAT,
+      algorithm: "ed25519",
+      agent_id: agentId,
+      plugin: input.plugin,
+      private_key_pkcs8: privateKey.export({ format: "der", type: "pkcs8" }).toString("base64url"),
+      public_key: publicKey,
+      fingerprint: reportKeyFingerprint(publicKey),
+      created_at: createdAt
+    };
+    const tmp = writeTempFile(
+      input.configDir,
+      `${JSON.stringify(file, null, 2)}
+`,
+      384
+    );
+    try {
+      linkSync(tmp, join3(input.configDir, REPORT_KEY_FILE));
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+      continue;
+    } finally {
+      removeQuietly(tmp);
+    }
+    const key = {
+      agentId,
+      plugin: input.plugin,
+      publicKey,
+      fingerprint: file.fingerprint,
+      createdAt,
+      privateKey
+    };
+    writePublicFile(input.configDir, key);
+    return key;
+  }
+  throw new Error("report key could not be made");
+}
+function signAgentReport(key, text) {
+  return sign(null, agentReportSigningBytes(text), key.privateKey).toString(
+    "base64url"
+  );
+}
+function reportKeyProof(key) {
+  return sign(
+    null,
+    reportKeyProofBytes(key.publicKey),
+    key.privateKey
+  ).toString("base64url");
+}
+function readReportKeyState(configDir) {
+  try {
+    const parsed = JSON.parse(
+      readOwnerOnlyFile(join3(configDir, REPORT_KEY_STATE_FILE))
+    );
+    if (typeof parsed.fingerprint !== "string" || parsed.state !== "active" && parsed.state !== "pending" && parsed.state !== "retired" || typeof parsed.baseUrl !== "string" || typeof parsed.at !== "string") {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+function writeReportKeyState(configDir, registration) {
+  const tmp = writeTempFile(
+    configDir,
+    `${JSON.stringify(registration)}
+`,
+    384
+  );
+  renameSync(tmp, join3(configDir, REPORT_KEY_STATE_FILE));
+}
+var VERSION_IN_OUTPUT = /(\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.+-]+)?)/;
+var VERSION_TIMEOUT_MS = 3e3;
+var CACHE_FILE = "framework-version.json";
+function findOnPath(binary, pathValue = process.env.PATH) {
+  for (const dir of (pathValue ?? "").split(delimiter)) {
+    if (!dir) continue;
+    const candidate = join4(dir, binary);
+    try {
+      accessSync(candidate, fsConstants2.X_OK);
+      if (statSync2(candidate).isFile()) return candidate;
+    } catch {
+    }
+  }
+  return null;
+}
+function cacheKey(path, stat) {
+  return `${path}\0${stat.size}\0${stat.mtimeMs}`;
+}
+function readCache(file) {
+  try {
+    const parsed = JSON.parse(readOwnerOnlyFile(file));
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+function writeCache(cacheDir, cache) {
+  try {
+    writeOwnerOnlyFileAtomic(
+      cacheDir,
+      CACHE_FILE,
+      `${JSON.stringify(cache)}
+`
+    );
+  } catch {
+  }
+}
+function spawnVersion(path) {
+  return new Promise((resolve) => {
+    execFile(
+      path,
+      ["--version"],
+      { timeout: VERSION_TIMEOUT_MS, windowsHide: true, maxBuffer: 64 * 1024 },
+      (error, stdout) => {
+        if (error) return resolve(null);
+        const match = VERSION_IN_OUTPUT.exec(String(stdout));
+        resolve(match ? match[1] : null);
+      }
+    );
+  });
+}
+async function frameworkVersion(input) {
+  const found = findOnPath(input.binary, input.pathValue);
+  if (!found) return null;
+  let real;
+  let stat;
+  try {
+    real = realpathSync(found);
+    stat = statSync2(real);
+  } catch {
+    return null;
+  }
+  const file = join4(input.cacheDir, CACHE_FILE);
+  const cache = readCache(file);
+  const key = cacheKey(real, stat);
+  const hit = cache[key];
+  if (hit && hit.path === real) return hit.version;
+  const version = await spawnVersion(found);
+  if (version === null) return null;
+  for (const [k, entry] of Object.entries(cache)) {
+    if (entry.path === real) delete cache[k];
+  }
+  cache[key] = { path: real, size: stat.size, mtimeMs: stat.mtimeMs, version };
+  writeCache(input.cacheDir, cache);
+  return version;
+}
+var FILE = "agent-report-sessions.json";
+var KEEP = 32;
+var VALUE_MAX = 256;
+function clean(value) {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (trimmed.length === 0 || trimmed.length > VALUE_MAX) return null;
+  return trimmed;
+}
+function hookStatedValues(input) {
+  if (!input || typeof input !== "object") {
+    return { model: null, permissionMode: null };
+  }
+  const record = input;
+  let model = clean(record.model);
+  if (model === null && record.model && typeof record.model === "object") {
+    const m = record.model;
+    model = clean(m.id) ?? clean(m.name);
+  }
+  return { model, permissionMode: clean(record.permission_mode) };
+}
+function readSessions(configDir) {
+  try {
+    const parsed = JSON.parse(
+      readOwnerOnlyFile(join5(configDir, FILE))
+    );
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+function recordHookStatedValues(configDir, sessionId, values, now = () => /* @__PURE__ */ new Date()) {
+  if (!sessionId || values.model === null && values.permissionMode === null) {
+    return;
+  }
+  try {
+    const sessions = readSessions(configDir);
+    const before = sessions[sessionId];
+    sessions[sessionId] = {
+      model: values.model ?? before?.model ?? null,
+      permissionMode: values.permissionMode ?? before?.permissionMode ?? null,
+      at: now().toISOString()
+    };
+    const kept = Object.entries(sessions).sort((a, b) => a[1].at < b[1].at ? 1 : -1).slice(0, KEEP);
+    writeOwnerOnlyFileAtomic(
+      configDir,
+      FILE,
+      `${JSON.stringify(Object.fromEntries(kept))}
+`
+    );
+  } catch {
+  }
+}
+function readHookStatedValues(configDir, sessionId) {
+  if (!sessionId) return { model: null, permissionMode: null };
+  const entry = readSessions(configDir)[sessionId];
+  return {
+    model: clean(entry?.model),
+    permissionMode: clean(entry?.permissionMode)
+  };
+}
+var LAST_CONFIGURATION_FILE = "last-configuration.json";
+function keepLastConfiguration(configDir, canonical) {
+  try {
+    writeOwnerOnlyFileAtomic(
+      configDir,
+      LAST_CONFIGURATION_FILE,
+      `${JSON.stringify(canonical, null, 2)}
+`
+    );
+  } catch {
+  }
+}
+function modelOf(stated, profile, env, sources) {
+  if (stated.model) return { value: stated.model, source: "hook" };
+  const fromEnv = profile.environmentModel(env);
+  if (fromEnv) return { value: fromEnv, source: "environment" };
+  const fromSettings = profile.settingsModel(sources);
+  if (fromSettings) return { value: fromSettings, source: "settings" };
+  return null;
+}
+function permissionsOf(stated, profile, sources) {
+  const settings = profile.settingsPermissions(sources);
+  if (stated.permissionMode) {
+    return {
+      mode: stated.permissionMode,
+      approval_policy: settings?.approval_policy ?? null,
+      sandbox_mode: settings?.sandbox_mode ?? null,
+      source: "hook"
+    };
+  }
+  if (settings && (settings.mode !== null || settings.approval_policy !== null || settings.sandbox_mode !== null)) {
+    return { ...settings, source: "settings" };
+  }
+  return null;
+}
+function signingKey(configDir, agentId) {
+  let key;
+  try {
+    key = readReportKey(configDir);
+  } catch {
+    return null;
+  }
+  if (!key || key.agentId.toLowerCase() !== agentId.toLowerCase()) return null;
+  const state = readReportKeyState(configDir);
+  if (state && state.fingerprint === key.fingerprint && state.state === "retired") {
+    return null;
+  }
+  return key;
+}
+async function buildAgentReport(input) {
+  const env = input.env ?? process.env;
+  const home = input.home ?? homedir2();
+  const { profile } = input;
+  if (input.hookStated) {
+    recordHookStatedValues(input.configDir, input.sessionId, input.hookStated);
+  }
+  const session = readHookStatedValues(input.configDir, input.sessionId);
+  const stated = {
+    model: input.hookStated?.model ?? session.model,
+    permissionMode: input.hookStated?.permissionMode ?? session.permissionMode
+  };
+  const sources = profile.readSources({ repoRoot: input.repoRoot, home, env });
+  const configuration = configurationDigest({
+    framework: profile.framework,
+    sources,
+    paths: { home, repo: input.repoRoot },
+    options: profile.canonicalOptions
+  });
+  keepLastConfiguration(input.configDir, configuration.canonical);
+  const key = signingKey(input.configDir, input.agentId);
+  const text = agentReportText({
+    agentId: input.agentId,
+    plugin: profile.plugin,
+    keyFingerprint: key?.fingerprint ?? null,
+    repositoryHost: input.commit.repositoryHost,
+    repoFullName: input.commit.repoFullName,
+    commitSha: input.commit.commitSha,
+    arrival: input.commit.arrival,
+    attribution: input.commit.attribution,
+    frameworkVersion: await frameworkVersion({
+      binary: profile.binary,
+      cacheDir: input.configDir,
+      pathValue: env.PATH
+    }),
+    pluginVersion: profile.pluginVersion(),
+    model: modelOf(stated, profile, env, sources),
+    permissions: permissionsOf(stated, profile, sources),
+    configuration: {
+      format: configuration.format,
+      digest: configuration.digest,
+      sources: configuration.sources
+    }
+  });
+  return key ? { text, signature: signAgentReport(key, text) } : { text };
+}
+async function postRegistration(input) {
+  const client = createManagementClient({
+    baseUrl: input.baseUrl,
+    agentId: input.agentId,
+    agentSecret: input.agentSecret,
+    fetchImpl: input.fetchImpl
+  });
+  try {
+    const { data, error, response } = await client.POST(
+      "/agents/self/report-keys",
+      {
+        body: {
+          plugin: input.key.plugin,
+          public_key: input.key.publicKey,
+          proof: reportKeyProof(input.key)
+        }
+      }
+    );
+    if (data)
+      return { ok: true, state: data.state, fingerprint: data.fingerprint };
+    const code = error?.error?.code;
+    return { ok: false, status: response.status, code };
+  } catch {
+    return { ok: false };
+  }
+}
+async function ensureReportKey(input) {
+  try {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const key = loadOrCreateReportKey({
+        configDir: input.configDir,
+        agentId: input.agentId,
+        plugin: input.plugin,
+        now: input.now
+      });
+      const known = readReportKeyState(input.configDir);
+      if (!input.force && known && known.fingerprint === key.fingerprint && known.baseUrl === input.baseUrl && known.state !== "retired") {
+        return { ok: true, fingerprint: key.fingerprint, state: known.state };
+      }
+      const answer = await postRegistration({ ...input, key });
+      if (answer.ok) {
+        writeReportKeyState(input.configDir, {
+          fingerprint: key.fingerprint,
+          state: answer.state,
+          baseUrl: input.baseUrl,
+          at: (input.now?.() ?? /* @__PURE__ */ new Date()).toISOString()
+        });
+        return { ok: true, fingerprint: key.fingerprint, state: answer.state };
+      }
+      if (answer.status === 409 && answer.code === "report_key_retired") {
+        deleteReportKey(input.configDir);
+        continue;
+      }
+      return {
+        ok: false,
+        reason: answer.code ?? "registration_failed",
+        status: answer.status
+      };
+    }
+    return { ok: false, reason: "report_key_retired" };
+  } catch (error) {
+    return {
+      ok: false,
+      reason: error instanceof Error ? error.message : "report_key_failed"
+    };
+  }
+}
+async function startAgentReportSession(input) {
+  let sessionId = null;
+  try {
+    const parsed = JSON.parse(input.hookInput);
+    if (parsed && typeof parsed === "object") {
+      const id = parsed.session_id;
+      if (typeof id === "string" && id.length > 0) sessionId = id;
+      recordHookStatedValues(
+        input.configDir,
+        sessionId,
+        hookStatedValues(parsed)
+      );
+    }
+  } catch {
+  }
+  const work = (async () => {
+    await frameworkVersion({
+      binary: input.binary,
+      cacheDir: input.configDir
+    }).catch(() => null);
+    if (!input.identity) return null;
+    return ensureReportKey({
+      configDir: input.configDir,
+      agentId: input.identity.agentId,
+      agentSecret: input.identity.agentSecret,
+      baseUrl: input.identity.baseUrl,
+      plugin: input.plugin,
+      force: true,
+      fetchImpl: input.fetchImpl
+    });
+  })();
+  let timer;
+  const timeout = new Promise((resolve) => {
+    timer = setTimeout(() => resolve(null), input.timeoutMs ?? 8e3);
+    timer.unref?.();
+  });
+  try {
+    return await Promise.race([work.catch(() => null), timeout]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
 export {
   A2A_FRAME_TYPES,
   A2A_PROTOCOL_LIMITS,
@@ -3091,25 +4053,52 @@ export {
   AGENT_CONTROL_CLOSE_CODES,
   AGENT_CONTROL_PROTOCOL_VERSION,
   AGENT_GONE_HTTP_STATUSES,
+  AGENT_REPORT_FORMAT,
+  AGENT_REPORT_KIND,
+  AGENT_REPORT_MODEL_PATTERN,
+  AGENT_REPORT_PERMISSION_PATTERN,
+  AGENT_REPORT_SIGNING_PREFIX,
+  AGENT_REPORT_SOURCE_PATTERN,
+  AGENT_REPORT_VERSION_PATTERN,
   AGENT_SUSPENDED_CLOSE_REASON,
   AGENT_SUSPEND_CAPABILITY,
   AUTH_SUPERSEDED_CLOSE_REASONS,
   AgentControlClient,
+  CONFIGURATION_DIGEST_FORMAT,
   ENV,
+  GITLAB_GRANT_BUNDLE_CAPABILITY,
   INBOX_FRAME_TYPES,
   INSTANCE_FINGERPRINT_HEADER,
   INSTANCE_FINGERPRINT_MAX_LEN,
   MANAGED_MARKER_BASENAME,
   PLUGIN_CONTRACT,
+  REDACTED,
+  REPORT_KEY_FILE,
+  REPORT_KEY_FILES,
+  REPORT_KEY_PROOF_PREFIX,
+  REPORT_KEY_PUBLIC_FILE,
+  REPORT_KEY_STATE_FILE,
+  UNREADABLE_SOURCE,
+  UNRECOGNIZED,
+  agentReportSigningBytes,
+  agentReportText,
   ambientMultiplexerHandle,
+  buildAgentReport,
+  canonicalSource,
   captureSessionStart,
+  configurationDigest,
   conservativeJsonSizeBudget,
   createManagementClient,
   defaultBoxSocketPath,
   defaultFetchInstanceId,
+  deleteReportKey,
   describeGithubCredentialScope,
+  ensureReportKey,
+  findOnPath,
   frameFamily,
   frameQos,
+  frameworkVersion,
+  hookStatedValues,
   isA2aFrame,
   isA2aMessage,
   isA2aTask,
@@ -3117,17 +4106,31 @@ export {
   isGithubCredentialScope,
   isManagedBox,
   isUpgradeUnauthorized,
+  jcs,
+  loadOrCreateReportKey,
   makeErrorSafeWebSocket,
   managedMarkerPath,
   parseServerFrame,
+  readHookStatedValues,
   readManagedMarker,
+  readOwnerOnlyFile,
+  readReportKey,
+  readReportKeyState,
+  recordHookStatedValues,
   registerBoxSession,
+  reportKeyFingerprint,
+  reportKeyProof,
+  reportKeyProofBytes,
   resolveInstanceFingerprint,
   runManagedBootstrap,
   shouldRunManagedBootstrap,
+  signAgentReport,
   spellguardRootDir,
+  startAgentReportSession,
   validateA2aAckResult,
   validateA2aContractFrame,
   validateA2aMessage,
-  validateA2aTask
+  validateA2aTask,
+  writeOwnerOnlyFileAtomic,
+  writeReportKeyState
 };

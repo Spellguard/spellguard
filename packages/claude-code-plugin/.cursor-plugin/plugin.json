@@ -1,0 +1,47 @@
+{
+  "name": "spellguard",
+  "version": "0.6.48",
+  "description": "Spellguard activity tracking + managed git credentials for Grok Build.",
+  "author": {
+    "name": "Spellguard"
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${GROK_PLUGIN_ROOT}/bin/hook-host\" grok_build session-start",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash|bash|Shell|shell|local_shell|exec|exec_command|Execute|execute_command|run_command|run_terminal_cmd|run_terminal_command|run_in_terminal|run_shell_command|PowerShell|powershell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${GROK_PLUGIN_ROOT}/bin/hook-host\" grok_build pre-tool-use",
+            "timeout": 15,
+            "failClosed": true
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash|Edit|Write|bash|Shell|shell|local_shell|exec|exec_command|Execute|execute_command|run_command|run_terminal_cmd|run_terminal_command|run_in_terminal|run_shell_command|PowerShell|powershell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${GROK_PLUGIN_ROOT}/bin/hook-host\" grok_build post-tool-use",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

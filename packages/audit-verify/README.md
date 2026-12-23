@@ -116,6 +116,25 @@ Options:
   you saw before, so a rewritten stream is caught even if the bucket itself
   were gone. `--no-state` turns this off.
 - `--json` prints the report as JSON.
+- `--session ID` replays that session of a session export instead: each
+  record in order with its decision, signature, checkpoint and archived
+  message (SPEC.md, "Replaying a session"). With it:
+  - `--key FILE` (repeatable) opens each sealed archived message with one of
+    your organization's private keys and checks its keyed commitment against
+    the `message_hash` the Verifier signed (SPEC.md, "Replaying sealed
+    archives"). The keys never leave your machine.
+  - `--trust-key ID` (repeatable) also accepts records sealed to a key id
+    (64 hex characters) you don't hold, such as your organization's offline
+    backup key. An AWS KMS key is named with its ARN, `--trust-key
+    ID=KEY_ARN`, and is trusted only with that ARN. The checker keeps no list
+    of trusted keys between runs.
+  - `--unwrap-command PROGRAM` opens records sealed to the AWS KMS keys named
+    with `--trust-key ID=KEY_ARN`. For each one the checker runs `PROGRAM`
+    with the key ARN as its one argument and the 512-byte wrap on standard
+    input; the program prints the 64-byte plaintext on standard output and
+    exits 0 within 30 seconds. Anything else fails that record. SPEC.md,
+    "Sealed archives", has a script around `aws kms decrypt`.
+  - `--show-content` puts each opened message in the report.
 
 ## Use it from TypeScript
 

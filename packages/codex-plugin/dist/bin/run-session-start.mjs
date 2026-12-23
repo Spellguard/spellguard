@@ -70,8 +70,8 @@ var require_node_gyp_build = __commonJS({
     var abi = process.versions.modules;
     var runtime = isElectron() ? "electron" : isNwjs() ? "node-webkit" : "node";
     var arch = process.env.npm_config_arch || os.arch();
-    var platform3 = process.env.npm_config_platform || os.platform();
-    var libc = process.env.LIBC || (isAlpine(platform3) ? "musl" : "glibc");
+    var platform4 = process.env.npm_config_platform || os.platform();
+    var libc = process.env.LIBC || (isAlpine(platform4) ? "musl" : "glibc");
     var armv = process.env.ARM_VERSION || (arch === "arm64" ? "8" : vars.arm_version) || "";
     var uv = (process.versions.uv || "").split(".")[0];
     module.exports = load;
@@ -96,7 +96,7 @@ var require_node_gyp_build = __commonJS({
       var nearby = resolve5(path.dirname(process.execPath));
       if (nearby) return nearby;
       var target = [
-        "platform=" + platform3,
+        "platform=" + platform4,
         "arch=" + arch,
         "runtime=" + runtime,
         "abi=" + abi,
@@ -110,17 +110,17 @@ var require_node_gyp_build = __commonJS({
       ].filter(Boolean).join(" ");
       throw new Error("No native build was found for " + target + "\n    loaded from: " + dir + "\n");
       function resolve5(dir2) {
-        var tuples = readdirSync3(path.join(dir2, "prebuilds")).map(parseTuple);
-        var tuple = tuples.filter(matchTuple(platform3, arch)).sort(compareTuples)[0];
+        var tuples = readdirSync4(path.join(dir2, "prebuilds")).map(parseTuple);
+        var tuple = tuples.filter(matchTuple(platform4, arch)).sort(compareTuples)[0];
         if (!tuple) return;
         var prebuilds = path.join(dir2, "prebuilds", tuple.name);
-        var parsed = readdirSync3(prebuilds).map(parseTags);
+        var parsed = readdirSync4(prebuilds).map(parseTags);
         var candidates = parsed.filter(matchTags(runtime, abi));
         var winner = candidates.sort(compareTags(runtime))[0];
         if (winner) return path.join(prebuilds, winner.file);
       }
     };
-    function readdirSync3(dir) {
+    function readdirSync4(dir) {
       try {
         return fs.readdirSync(dir);
       } catch (err) {
@@ -128,7 +128,7 @@ var require_node_gyp_build = __commonJS({
       }
     }
     function getFirst(dir, filter) {
-      var files = readdirSync3(dir).filter(filter);
+      var files = readdirSync4(dir).filter(filter);
       return files[0] && path.join(dir, files[0]);
     }
     function matchBuild(name) {
@@ -137,17 +137,17 @@ var require_node_gyp_build = __commonJS({
     function parseTuple(name) {
       var arr = name.split("-");
       if (arr.length !== 2) return;
-      var platform4 = arr[0];
+      var platform5 = arr[0];
       var architectures = arr[1].split("+");
-      if (!platform4) return;
+      if (!platform5) return;
       if (!architectures.length) return;
       if (!architectures.every(Boolean)) return;
-      return { name, platform: platform4, architectures };
+      return { name, platform: platform5, architectures };
     }
-    function matchTuple(platform4, arch2) {
+    function matchTuple(platform5, arch2) {
       return function(tuple) {
         if (tuple == null) return false;
-        if (tuple.platform !== platform4) return false;
+        if (tuple.platform !== platform5) return false;
         return tuple.architectures.includes(arch2);
       };
     }
@@ -215,8 +215,8 @@ var require_node_gyp_build = __commonJS({
       if (process.env.ELECTRON_RUN_AS_NODE) return true;
       return typeof window !== "undefined" && window.process && window.process.type === "renderer";
     }
-    function isAlpine(platform4) {
-      return platform4 === "linux" && fs.existsSync("/etc/alpine-release");
+    function isAlpine(platform5) {
+      return platform5 === "linux" && fs.existsSync("/etc/alpine-release");
     }
     load.parseTags = parseTags;
     load.matchTags = matchTags;
@@ -2550,7 +2550,7 @@ var require_websocket = __commonJS({
     var net = __require("net");
     var querystring = __require("querystring");
     var tls = __require("tls");
-    var { randomBytes, createHash: createHash2 } = __require("crypto");
+    var { randomBytes: randomBytes2, createHash: createHash3 } = __require("crypto");
     var { Duplex, Readable } = __require("stream");
     var { URL: URL2 } = __require("url");
     var PerMessageDeflate2 = require_permessage_deflate();
@@ -3104,7 +3104,7 @@ var require_websocket = __commonJS({
         }
       }
       const defaultPort = isSecure ? 443 : 80;
-      const key = randomBytes(16).toString("base64");
+      const key = randomBytes2(16).toString("base64");
       const request = isSecure ? https.request : http.request;
       const protocolSet = /* @__PURE__ */ new Set();
       let perMessageDeflate;
@@ -3241,7 +3241,7 @@ var require_websocket = __commonJS({
           abortHandshake(websocket, socket, "Invalid Upgrade header");
           return;
         }
-        const digest = createHash2("sha1").update(key + GUID).digest("base64");
+        const digest = createHash3("sha1").update(key + GUID).digest("base64");
         if (res.headers["sec-websocket-accept"] !== digest) {
           abortHandshake(websocket, socket, "Invalid Sec-WebSocket-Accept header");
           return;
@@ -3626,7 +3626,7 @@ var require_websocket_server = __commonJS({
     var EventEmitter = __require("events");
     var http = __require("http");
     var { Duplex } = __require("stream");
-    var { createHash: createHash2 } = __require("crypto");
+    var { createHash: createHash3 } = __require("crypto");
     var extension2 = require_extension();
     var PerMessageDeflate2 = require_permessage_deflate();
     var subprotocol2 = require_subprotocol();
@@ -3936,7 +3936,7 @@ var require_websocket_server = __commonJS({
           );
         }
         if (this._state > RUNNING) return abortHandshake(socket, 503);
-        const digest = createHash2("sha1").update(key + GUID).digest("base64");
+        const digest = createHash3("sha1").update(key + GUID).digest("base64");
         const headers = [
           "HTTP/1.1 101 Switching Protocols",
           "Upgrade: websocket",
@@ -4542,6 +4542,39 @@ import { randomUUID } from "node:crypto";
 import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { join as join2 } from "node:path";
+import { execFile } from "node:child_process";
+import {
+  accessSync,
+  constants as fsConstants2,
+  realpathSync,
+  statSync as statSync2
+} from "node:fs";
+import { delimiter, join as join4 } from "node:path";
+import {
+  createHash as createHash2,
+  createPrivateKey,
+  createPublicKey,
+  generateKeyPairSync,
+  randomBytes,
+  sign
+} from "node:crypto";
+import {
+  closeSync,
+  constants as fsConstants,
+  fstatSync,
+  fsyncSync,
+  linkSync,
+  mkdirSync,
+  openSync,
+  readFileSync as readFileSync2,
+  readdirSync,
+  renameSync,
+  unlinkSync,
+  writeSync
+} from "node:fs";
+import { platform } from "node:os";
+import { join as join3 } from "node:path";
+import { join as join5 } from "node:path";
 var A2A_TASK_STATES = [
   "SUBMITTED",
   "WORKING",
@@ -4604,6 +4637,31 @@ var TASK_SUMMARY_RESPONSE_KEYS = [
   ),
   "typeLabel",
   "stateLabel"
+];
+var GITHUB_GRANT_MEMBER_KEYS = [
+  "grant_id",
+  "installation_record_id",
+  "credential_id",
+  "scoped_token_id",
+  "agent_id",
+  "provider",
+  "kind",
+  "status",
+  "grant_revision",
+  "grant_set_revision",
+  "github_org_login",
+  "github_org_display_name",
+  "installation_id",
+  "expires_at",
+  "scoped_token",
+  "access",
+  "scope",
+  "provider_data"
+];
+var GITLAB_GRANT_MEMBER_KEYS = [
+  ...GITHUB_GRANT_MEMBER_KEYS,
+  "host",
+  "path_prefix"
 ];
 var AGENT_CONTROL_CLOSE_CODES = {
   NORMAL: 1e3,
@@ -4864,22 +4922,699 @@ async function captureSessionStart(stdin, framework, options = {}) {
     options
   );
 }
+var REPORT_KEY_PROOF_PREFIX = "spellguard report key v1\n";
+function reportKeyProofBytes(publicKeyB64url) {
+  return Buffer.from(`${REPORT_KEY_PROOF_PREFIX}${publicKeyB64url}`, "utf8");
+}
+var REPORT_KEY_FILE = "report-key.json";
+var REPORT_KEY_PUBLIC_FILE = "report-key.pub";
+var REPORT_KEY_STATE_FILE = "report-key.state";
+var REPORT_KEY_FILES = [
+  REPORT_KEY_FILE,
+  REPORT_KEY_PUBLIC_FILE,
+  REPORT_KEY_STATE_FILE
+];
+var KEY_FILE_FORMAT = 1;
+function reportKeyFingerprint(publicKeyB64url) {
+  return createHash2("sha256").update(Buffer.from(publicKeyB64url, "base64url")).digest("hex");
+}
+function rawPublicKey(privateKey) {
+  const jwk = createPublicKey(privateKey).export({ format: "jwk" });
+  if (typeof jwk.x !== "string") throw new Error("not an Ed25519 key");
+  return jwk.x;
+}
+function readOwnerOnlyFile(path) {
+  const noFollow = platform() === "win32" ? 0 : fsConstants.O_NOFOLLOW;
+  const fd = openSync(path, fsConstants.O_RDONLY | noFollow);
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile()) throw new Error(`${path} is not a regular file`);
+    if (platform() !== "win32" && (stat.mode & 63) !== 0) {
+      throw new Error(`${path} is readable by others`);
+    }
+    return readFileSync2(fd, "utf8");
+  } finally {
+    closeSync(fd);
+  }
+}
+function writeOwnerOnlyFileAtomic(dir, filename, content) {
+  mkdirSync(dir, { recursive: true, mode: 448 });
+  const tmp = writeTempFile(dir, content, 384);
+  try {
+    renameSync(tmp, join3(dir, filename));
+  } catch (err) {
+    removeQuietly(tmp);
+    throw err;
+  }
+}
+function writeTempFile(dir, content, mode) {
+  const tmp = join3(dir, `.report-key.${randomBytes(8).toString("hex")}.tmp`);
+  const fd = openSync(tmp, "wx", mode);
+  try {
+    writeSync(fd, content);
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+  return tmp;
+}
+function removeQuietly(path) {
+  try {
+    unlinkSync(path);
+  } catch {
+  }
+}
+function parseKeyFile(text) {
+  const file = JSON.parse(text);
+  if (file.format !== KEY_FILE_FORMAT || file.algorithm !== "ed25519" || typeof file.agent_id !== "string" || file.plugin !== "claude_code" && file.plugin !== "codex" || typeof file.private_key_pkcs8 !== "string" || typeof file.created_at !== "string") {
+    throw new Error("report key file is not format 1");
+  }
+  const privateKey = createPrivateKey({
+    key: Buffer.from(file.private_key_pkcs8, "base64url"),
+    format: "der",
+    type: "pkcs8"
+  });
+  if (privateKey.asymmetricKeyType !== "ed25519") {
+    throw new Error("report key is not Ed25519");
+  }
+  const publicKey = rawPublicKey(privateKey);
+  return {
+    agentId: file.agent_id,
+    plugin: file.plugin,
+    publicKey,
+    // Derived from the key itself, never trusted from the file.
+    fingerprint: reportKeyFingerprint(publicKey),
+    createdAt: file.created_at,
+    privateKey
+  };
+}
+function readReportKey(configDir) {
+  let text;
+  try {
+    text = readOwnerOnlyFile(join3(configDir, REPORT_KEY_FILE));
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  }
+  return parseKeyFile(text);
+}
+function writePublicFile(configDir, key) {
+  const content = `${JSON.stringify(
+    {
+      format: KEY_FILE_FORMAT,
+      algorithm: "ed25519",
+      agent_id: key.agentId,
+      plugin: key.plugin,
+      public_key: key.publicKey,
+      fingerprint: key.fingerprint,
+      created_at: key.createdAt
+    },
+    null,
+    2
+  )}
+`;
+  const tmp = writeTempFile(configDir, content, 420);
+  renameSync(tmp, join3(configDir, REPORT_KEY_PUBLIC_FILE));
+}
+function deleteReportKey(configDir) {
+  for (const name of REPORT_KEY_FILES) removeQuietly(join3(configDir, name));
+  try {
+    for (const name of readdirSync(configDir)) {
+      if (name.startsWith(".report-key.") && name.endsWith(".tmp")) {
+        removeQuietly(join3(configDir, name));
+      }
+    }
+  } catch {
+  }
+}
+function loadOrCreateReportKey(input) {
+  const agentId = input.agentId.toLowerCase();
+  mkdirSync(input.configDir, { recursive: true, mode: 448 });
+  for (let attempt = 0; attempt < 3; attempt++) {
+    let existing = null;
+    try {
+      existing = readReportKey(input.configDir);
+    } catch {
+      deleteReportKey(input.configDir);
+    }
+    if (existing) {
+      if (existing.agentId.toLowerCase() === agentId && existing.plugin === input.plugin) {
+        return existing;
+      }
+      deleteReportKey(input.configDir);
+    }
+    const { privateKey } = generateKeyPairSync("ed25519");
+    const publicKey = rawPublicKey(privateKey);
+    const createdAt = (input.now?.() ?? /* @__PURE__ */ new Date()).toISOString();
+    const file = {
+      format: KEY_FILE_FORMAT,
+      algorithm: "ed25519",
+      agent_id: agentId,
+      plugin: input.plugin,
+      private_key_pkcs8: privateKey.export({ format: "der", type: "pkcs8" }).toString("base64url"),
+      public_key: publicKey,
+      fingerprint: reportKeyFingerprint(publicKey),
+      created_at: createdAt
+    };
+    const tmp = writeTempFile(
+      input.configDir,
+      `${JSON.stringify(file, null, 2)}
+`,
+      384
+    );
+    try {
+      linkSync(tmp, join3(input.configDir, REPORT_KEY_FILE));
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+      continue;
+    } finally {
+      removeQuietly(tmp);
+    }
+    const key = {
+      agentId,
+      plugin: input.plugin,
+      publicKey,
+      fingerprint: file.fingerprint,
+      createdAt,
+      privateKey
+    };
+    writePublicFile(input.configDir, key);
+    return key;
+  }
+  throw new Error("report key could not be made");
+}
+function reportKeyProof(key) {
+  return sign(
+    null,
+    reportKeyProofBytes(key.publicKey),
+    key.privateKey
+  ).toString("base64url");
+}
+function readReportKeyState(configDir) {
+  try {
+    const parsed = JSON.parse(
+      readOwnerOnlyFile(join3(configDir, REPORT_KEY_STATE_FILE))
+    );
+    if (typeof parsed.fingerprint !== "string" || parsed.state !== "active" && parsed.state !== "pending" && parsed.state !== "retired" || typeof parsed.baseUrl !== "string" || typeof parsed.at !== "string") {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+function writeReportKeyState(configDir, registration) {
+  const tmp = writeTempFile(
+    configDir,
+    `${JSON.stringify(registration)}
+`,
+    384
+  );
+  renameSync(tmp, join3(configDir, REPORT_KEY_STATE_FILE));
+}
+var VERSION_IN_OUTPUT = /(\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.+-]+)?)/;
+var VERSION_TIMEOUT_MS = 3e3;
+var CACHE_FILE = "framework-version.json";
+function findOnPath(binary, pathValue = process.env.PATH) {
+  for (const dir of (pathValue ?? "").split(delimiter)) {
+    if (!dir) continue;
+    const candidate = join4(dir, binary);
+    try {
+      accessSync(candidate, fsConstants2.X_OK);
+      if (statSync2(candidate).isFile()) return candidate;
+    } catch {
+    }
+  }
+  return null;
+}
+function cacheKey(path, stat) {
+  return `${path}\0${stat.size}\0${stat.mtimeMs}`;
+}
+function readCache(file) {
+  try {
+    const parsed = JSON.parse(readOwnerOnlyFile(file));
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+function writeCache(cacheDir, cache) {
+  try {
+    writeOwnerOnlyFileAtomic(
+      cacheDir,
+      CACHE_FILE,
+      `${JSON.stringify(cache)}
+`
+    );
+  } catch {
+  }
+}
+function spawnVersion(path) {
+  return new Promise((resolve5) => {
+    execFile(
+      path,
+      ["--version"],
+      { timeout: VERSION_TIMEOUT_MS, windowsHide: true, maxBuffer: 64 * 1024 },
+      (error, stdout) => {
+        if (error) return resolve5(null);
+        const match = VERSION_IN_OUTPUT.exec(String(stdout));
+        resolve5(match ? match[1] : null);
+      }
+    );
+  });
+}
+async function frameworkVersion(input) {
+  const found = findOnPath(input.binary, input.pathValue);
+  if (!found) return null;
+  let real;
+  let stat;
+  try {
+    real = realpathSync(found);
+    stat = statSync2(real);
+  } catch {
+    return null;
+  }
+  const file = join4(input.cacheDir, CACHE_FILE);
+  const cache = readCache(file);
+  const key = cacheKey(real, stat);
+  const hit = cache[key];
+  if (hit && hit.path === real) return hit.version;
+  const version = await spawnVersion(found);
+  if (version === null) return null;
+  for (const [k, entry] of Object.entries(cache)) {
+    if (entry.path === real) delete cache[k];
+  }
+  cache[key] = { path: real, size: stat.size, mtimeMs: stat.mtimeMs, version };
+  writeCache(input.cacheDir, cache);
+  return version;
+}
+var FILE = "agent-report-sessions.json";
+var KEEP = 32;
+var VALUE_MAX = 256;
+function clean(value) {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (trimmed.length === 0 || trimmed.length > VALUE_MAX) return null;
+  return trimmed;
+}
+function hookStatedValues(input) {
+  if (!input || typeof input !== "object") {
+    return { model: null, permissionMode: null };
+  }
+  const record = input;
+  let model = clean(record.model);
+  if (model === null && record.model && typeof record.model === "object") {
+    const m = record.model;
+    model = clean(m.id) ?? clean(m.name);
+  }
+  return { model, permissionMode: clean(record.permission_mode) };
+}
+function readSessions(configDir) {
+  try {
+    const parsed = JSON.parse(
+      readOwnerOnlyFile(join5(configDir, FILE))
+    );
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+function recordHookStatedValues(configDir, sessionId, values, now = () => /* @__PURE__ */ new Date()) {
+  if (!sessionId || values.model === null && values.permissionMode === null) {
+    return;
+  }
+  try {
+    const sessions = readSessions(configDir);
+    const before = sessions[sessionId];
+    sessions[sessionId] = {
+      model: values.model ?? before?.model ?? null,
+      permissionMode: values.permissionMode ?? before?.permissionMode ?? null,
+      at: now().toISOString()
+    };
+    const kept = Object.entries(sessions).sort((a, b) => a[1].at < b[1].at ? 1 : -1).slice(0, KEEP);
+    writeOwnerOnlyFileAtomic(
+      configDir,
+      FILE,
+      `${JSON.stringify(Object.fromEntries(kept))}
+`
+    );
+  } catch {
+  }
+}
+async function postRegistration(input) {
+  const client = createManagementClient({
+    baseUrl: input.baseUrl,
+    agentId: input.agentId,
+    agentSecret: input.agentSecret,
+    fetchImpl: input.fetchImpl
+  });
+  try {
+    const { data, error, response } = await client.POST(
+      "/agents/self/report-keys",
+      {
+        body: {
+          plugin: input.key.plugin,
+          public_key: input.key.publicKey,
+          proof: reportKeyProof(input.key)
+        }
+      }
+    );
+    if (data)
+      return { ok: true, state: data.state, fingerprint: data.fingerprint };
+    const code = error?.error?.code;
+    return { ok: false, status: response.status, code };
+  } catch {
+    return { ok: false };
+  }
+}
+async function ensureReportKey(input) {
+  try {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const key = loadOrCreateReportKey({
+        configDir: input.configDir,
+        agentId: input.agentId,
+        plugin: input.plugin,
+        now: input.now
+      });
+      const known = readReportKeyState(input.configDir);
+      if (!input.force && known && known.fingerprint === key.fingerprint && known.baseUrl === input.baseUrl && known.state !== "retired") {
+        return { ok: true, fingerprint: key.fingerprint, state: known.state };
+      }
+      const answer = await postRegistration({ ...input, key });
+      if (answer.ok) {
+        writeReportKeyState(input.configDir, {
+          fingerprint: key.fingerprint,
+          state: answer.state,
+          baseUrl: input.baseUrl,
+          at: (input.now?.() ?? /* @__PURE__ */ new Date()).toISOString()
+        });
+        return { ok: true, fingerprint: key.fingerprint, state: answer.state };
+      }
+      if (answer.status === 409 && answer.code === "report_key_retired") {
+        deleteReportKey(input.configDir);
+        continue;
+      }
+      return {
+        ok: false,
+        reason: answer.code ?? "registration_failed",
+        status: answer.status
+      };
+    }
+    return { ok: false, reason: "report_key_retired" };
+  } catch (error) {
+    return {
+      ok: false,
+      reason: error instanceof Error ? error.message : "report_key_failed"
+    };
+  }
+}
+async function startAgentReportSession(input) {
+  let sessionId = null;
+  try {
+    const parsed = JSON.parse(input.hookInput);
+    if (parsed && typeof parsed === "object") {
+      const id = parsed.session_id;
+      if (typeof id === "string" && id.length > 0) sessionId = id;
+      recordHookStatedValues(
+        input.configDir,
+        sessionId,
+        hookStatedValues(parsed)
+      );
+    }
+  } catch {
+  }
+  const work = (async () => {
+    await frameworkVersion({
+      binary: input.binary,
+      cacheDir: input.configDir
+    }).catch(() => null);
+    if (!input.identity) return null;
+    return ensureReportKey({
+      configDir: input.configDir,
+      agentId: input.identity.agentId,
+      agentSecret: input.identity.agentSecret,
+      baseUrl: input.identity.baseUrl,
+      plugin: input.plugin,
+      force: true,
+      fetchImpl: input.fetchImpl
+    });
+  })();
+  let timer;
+  const timeout = new Promise((resolve5) => {
+    timer = setTimeout(() => resolve5(null), input.timeoutMs ?? 8e3);
+    timer.unref?.();
+  });
+  try {
+    return await Promise.race([work.catch(() => null), timeout]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+// ../coding-agent-core/src/lib/render-message.ts
+var __renderedForTest = [];
+function formatRenderLine(input) {
+  const prefix = input.level === "error" ? "[spellguard error]" : input.level === "warn" ? "[spellguard warn]" : "[spellguard]";
+  return input.detail ? `${prefix} ${input.message} \u2014 ${input.detail}` : `${prefix} ${input.message}`;
+}
+function renderMessage(input) {
+  __renderedForTest.push(input);
+  process.stderr.write(`${formatRenderLine(input)}
+`);
+}
+function drainRenderedMessages() {
+  const drained = __renderedForTest;
+  __renderedForTest = [];
+  return drained;
+}
 
 // src/hooks/session-start.ts
-import { join as join13 } from "node:path";
+import { join as join17 } from "node:path";
+
+// ../coding-agent-core/src/lib/git-insteadof-rules.ts
+var SSH_TO_HTTPS_INSTEADOF = [
+  { key: "url.https://github.com/.insteadOf", value: "git@github.com:" },
+  { key: "url.https://github.com/.insteadOf", value: "ssh://git@github.com/" }
+];
+function repoIdentityInsteadOf(repo) {
+  const base = `https://github.com/${repo.owner}/${repo.repo}`;
+  return [
+    { key: `url.${base}.insteadOf`, value: base },
+    { key: `url.${base}.pushInsteadOf`, value: base }
+  ];
+}
+function extraHostHelperEntries(extraHosts, helperPath) {
+  const entries = [];
+  for (const host of extraHosts) {
+    entries.push(
+      { key: `credential.https://${host}.helper`, value: "" },
+      { key: `credential.https://${host}.helper`, value: helperPath },
+      { key: `credential.https://${host}.useHttpPath`, value: "true" }
+    );
+  }
+  return entries;
+}
+function extraHostInsteadOf(extraHosts) {
+  const entries = [];
+  for (const host of extraHosts) {
+    entries.push(
+      { key: `url.https://${host}/.insteadOf`, value: `git@${host}:` },
+      { key: `url.https://${host}/.insteadOf`, value: `ssh://git@${host}/` }
+    );
+  }
+  return entries;
+}
+function sshRewriteEntries(repo, extraHosts) {
+  const entries = [...SSH_TO_HTTPS_INSTEADOF];
+  if (repo) entries.push(...repoIdentityInsteadOf(repo));
+  if (extraHosts && extraHosts.length > 0) {
+    entries.push(...extraHostInsteadOf(extraHosts));
+  }
+  return entries;
+}
+function isSshRewriteEnabled(env = process.env) {
+  const raw = env.SPELLGUARD_SSH_REWRITE;
+  if (raw === void 0 || raw.trim() === "") return true;
+  return !/^(0|off|false|no)$/i.test(raw.trim());
+}
+function insteadOfGitConfigEnv(repo) {
+  const entries = sshRewriteEntries(repo);
+  const env = {
+    GIT_CONFIG_COUNT: String(entries.length)
+  };
+  entries.forEach((entry, i) => {
+    env[`GIT_CONFIG_KEY_${i}`] = entry.key;
+    env[`GIT_CONFIG_VALUE_${i}`] = entry.value;
+  });
+  return env;
+}
+
+// ../coding-agent-core/src/lib/git-version-check.ts
+import { execFileSync } from "node:child_process";
+function parseGitVersion(stdout) {
+  const m = stdout.match(/git version (\d+)\.(\d+)\.(\d+)/);
+  if (!m) return null;
+  return { major: Number(m[1]), minor: Number(m[2]), patch: Number(m[3]) };
+}
+function isGitVersionSupported(v) {
+  if (v.major > 2) return true;
+  if (v.major < 2) return false;
+  return v.minor >= 31;
+}
+function detectGitVersion() {
+  try {
+    const out = execFileSync("git", ["--version"], { encoding: "utf-8" });
+    return parseGitVersion(out);
+  } catch {
+    return null;
+  }
+}
+
+// ../coding-agent-core/src/lib/platform-check.ts
+function isPlatformSupported(info) {
+  if (info.platform === "darwin") return { ok: true };
+  if (info.platform === "linux") return { ok: true };
+  if (info.platform === "win32") {
+    return {
+      ok: false,
+      message: "Spellguard: Native Windows is not supported in MVP; please use WSL (Windows Subsystem for Linux)."
+    };
+  }
+  return {
+    ok: false,
+    message: `Spellguard: unsupported platform "${info.platform}"; supported platforms are macOS, Linux, and WSL.`
+  };
+}
+
+// ../coding-agent-core/src/lib/ssh-remote-detect.ts
+import { execFileSync as execFileSync2 } from "node:child_process";
+
+// ../coding-agent-core/src/lib/git-remote-canonicalizer.ts
+var GITHUB_HOST_ALIASES = /* @__PURE__ */ new Set(["github.com", "ssh.github.com"]);
+function canonicalizeGitRemote(raw) {
+  if (!raw || typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  const sshShortMatch = trimmed.match(
+    /^git@([\w.-]+):([^/]+)\/(.+?)(?:\.git)?$/
+  );
+  if (sshShortMatch) {
+    const host2 = sshShortMatch[1].toLowerCase();
+    if (!GITHUB_HOST_ALIASES.has(host2)) return null;
+    return {
+      host: "github.com",
+      owner: sshShortMatch[2].toLowerCase(),
+      repo: sshShortMatch[3].toLowerCase(),
+      isSsh: true
+    };
+  }
+  let url;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  const host = url.hostname.toLowerCase();
+  if (!GITHUB_HOST_ALIASES.has(host)) return null;
+  const isSsh = url.protocol === "ssh:";
+  if (!isSsh && url.protocol !== "https:" && url.protocol !== "http:")
+    return null;
+  const segments = url.pathname.replace(/^\/+/, "").split("/");
+  if (segments.length < 2) return null;
+  const [owner, repoRaw] = segments;
+  if (!owner || !repoRaw) return null;
+  const repo = repoRaw.replace(/\.git$/i, "");
+  return {
+    host: "github.com",
+    owner: owner.toLowerCase(),
+    repo: repo.toLowerCase(),
+    isSsh
+  };
+}
+var HOST_PATTERN = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/;
+function isGrantHost(host) {
+  return HOST_PATTERN.test(host);
+}
+function gitRoutingKey(host, pathPrefix) {
+  return host === "github.com" ? pathPrefix : `${host}/${pathPrefix}`;
+}
+
+// ../coding-agent-core/src/lib/ssh-remote-parse.ts
+var SCP_RE = /^[\w.-]+@([\w.-]+):([^/]+)\/([^/]+?)(?:\.git)?$/;
+var SSH_URL_RE = /^ssh:\/\/[\w.-]+@([\w.-]+)\/([^/]+)\/([^/]+?)(?:\.git)?$/;
+function parseSshRemote(remote) {
+  if (typeof remote !== "string" || remote.length === 0) return null;
+  const trimmed = remote.trim();
+  let m = SCP_RE.exec(trimmed);
+  if (m) {
+    const [, , owner, repo] = m;
+    if (owner && repo) return { owner, repo };
+  }
+  m = SSH_URL_RE.exec(trimmed);
+  if (m) {
+    const [, , owner, repo] = m;
+    if (owner && repo) return { owner, repo };
+  }
+  return null;
+}
+
+// ../coding-agent-core/src/lib/ssh-remote-detect.ts
+function detectSshRemoteFromOutput(output) {
+  const lines = output.split(/\r?\n/).filter(Boolean);
+  for (const line of lines) {
+    const match = line.match(/^\S+\s+(\S+)\s+\(/);
+    if (!match) continue;
+    const url = match[1];
+    const canon = canonicalizeGitRemote(url);
+    if (canon?.isSsh) {
+      return { hasSsh: true, sshRemoteUrl: url };
+    }
+    if (/^git@[\w.-]+:/.test(url) || url.startsWith("ssh://")) {
+      return { hasSsh: true, sshRemoteUrl: url };
+    }
+  }
+  return { hasSsh: false };
+}
+function detectSshRemote(cwd) {
+  try {
+    const out = execFileSync2("git", ["remote", "-v"], {
+      encoding: "utf-8",
+      cwd
+    });
+    return detectSshRemoteFromOutput(out);
+  } catch {
+    return { hasSsh: false };
+  }
+}
+function detectSshRemoteAfterRewrite(cwd, repo) {
+  try {
+    const out = execFileSync2("git", ["remote", "-v"], {
+      encoding: "utf-8",
+      cwd,
+      env: { ...process.env, ...insteadOfGitConfigEnv(repo) }
+    });
+    return detectSshRemoteFromOutput(out);
+  } catch {
+    return { hasSsh: true };
+  }
+}
+function repoIdentityFromSshDetection(result) {
+  if (!result.hasSsh || !result.sshRemoteUrl) return void 0;
+  const parsed = parseSshRemote(result.sshRemoteUrl);
+  return parsed ? { owner: parsed.owner, repo: parsed.repo } : void 0;
+}
 
 // src/lib/codex-config-probe.ts
-import { existsSync, readFileSync as readFileSync2 } from "node:fs";
+import { existsSync, readFileSync as readFileSync3 } from "node:fs";
 import { homedir as homedir2 } from "node:os";
-import { join as join3 } from "node:path";
+import { join as join6 } from "node:path";
 function probeCodexHooksFlag(opts = {}) {
-  const path = opts.configPath ?? join3(opts.homeDirOverride ?? homedir2(), ".codex", "config.toml");
+  const path = opts.configPath ?? join6(opts.homeDirOverride ?? homedir2(), ".codex", "config.toml");
   if (!existsSync(path)) {
     return { state: "unknown", reason: "config.toml absent" };
   }
   let raw;
   try {
-    raw = readFileSync2(path, "utf-8");
+    raw = readFileSync3(path, "utf-8");
   } catch (err) {
     return { state: "unknown", reason: `read failed: ${String(err)}` };
   }
@@ -4905,19 +5640,19 @@ function probeCodexHooksFlag(opts = {}) {
 }
 
 // src/lib/codex-credential-helper-install.ts
-import { dirname, join as join5 } from "node:path";
+import { dirname, join as join8 } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // src/lib/codex-shell-env-policy.ts
 import {
   existsSync as existsSync2,
-  mkdirSync,
-  readFileSync as readFileSync3,
-  renameSync,
+  mkdirSync as mkdirSync2,
+  readFileSync as readFileSync4,
+  renameSync as renameSync2,
   writeFileSync
 } from "node:fs";
 import { homedir as homedir3 } from "node:os";
-import { join as join4 } from "node:path";
+import { join as join7 } from "node:path";
 
 // ../../node_modules/smol-toml/dist/error.js
 function getLineColFromPtr(string, ptr) {
@@ -5221,14 +5956,14 @@ function extractValue(ctx, end) {
   }
   return parseNumber(ctx, ctx.p, c, 0, end);
 }
-function parseNumber(ctx, startPtr, startChr, sign, endChr) {
+function parseNumber(ctx, startPtr, startChr, sign2, endChr) {
   let c = startChr;
   let state = 0;
   let hasUnderscores = false;
   if (c === 105) {
     if (ctx.s.charCodeAt(++ctx.p) !== 110 || ctx.s.charCodeAt(++ctx.p) !== 102)
       TomlError.x("invalid value", ctx, startPtr);
-    return ctx.p++, (sign || 1) / 0;
+    return ctx.p++, (sign2 || 1) / 0;
   }
   if (c === 110) {
     if (ctx.s.charCodeAt(++ctx.p) !== 97 || ctx.s.charCodeAt(++ctx.p) !== 110)
@@ -5238,7 +5973,7 @@ function parseNumber(ctx, startPtr, startChr, sign, endChr) {
   if (c === 48) {
     if (++ctx.p >= ctx.s.length || isEndOfValue(c = ctx.s.charCodeAt(ctx.p), endChr))
       return ctx.bi === true ? 0n : 0;
-    if (!sign) {
+    if (!sign2) {
       if (c === 120)
         return parseIntegerBaseN(ctx, startPtr, 16, endChr);
       else if (c === 98)
@@ -5275,7 +6010,7 @@ function parseNumber(ctx, startPtr, startChr, sign, endChr) {
       state++;
   }
   if (!state) {
-    let val = (startChr - 48) * (sign || 1);
+    let val = (startChr - 48) * (sign2 || 1);
     return ctx.bi === true ? BigInt(val) : val;
   }
   if (!(state & 1))
@@ -5859,63 +6594,25 @@ function stringify(obj, { maxDepth = 1e3, numbersAsFloat = false, strictTemporal
   return str;
 }
 
-// src/lib/git-insteadof-rules.ts
-var SSH_TO_HTTPS_INSTEADOF = [
-  { key: "url.https://github.com/.insteadOf", value: "git@github.com:" },
-  { key: "url.https://github.com/.insteadOf", value: "ssh://git@github.com/" }
-];
-function repoIdentityInsteadOf(repo) {
-  const base = `https://github.com/${repo.owner}/${repo.repo}`;
-  return [
-    { key: `url.${base}.insteadOf`, value: base },
-    { key: `url.${base}.pushInsteadOf`, value: base }
-  ];
-}
-function sshRewriteEntries(repo) {
-  const entries = [...SSH_TO_HTTPS_INSTEADOF];
-  if (repo) entries.push(...repoIdentityInsteadOf(repo));
-  return entries;
-}
-function isSshRewriteEnabled(env = process.env) {
-  const raw = env.SPELLGUARD_SSH_REWRITE;
-  if (raw === void 0 || raw.trim() === "") return true;
-  return !/^(0|off|false|no)$/i.test(raw.trim());
-}
-function insteadOfGitConfigEnv(repo) {
-  const entries = sshRewriteEntries(repo);
-  const env = {
-    GIT_CONFIG_COUNT: String(entries.length)
-  };
-  entries.forEach((entry, i) => {
-    env[`GIT_CONFIG_KEY_${i}`] = entry.key;
-    env[`GIT_CONFIG_VALUE_${i}`] = entry.value;
-  });
-  return env;
-}
-
 // src/lib/codex-shell-env-policy.ts
-function gitSlotKeys() {
-  const keys = ["GIT_CONFIG_COUNT"];
-  for (let i = 0; i <= 12; i++) {
-    keys.push(`GIT_CONFIG_KEY_${i}`, `GIT_CONFIG_VALUE_${i}`);
-  }
-  return keys;
+var MANAGED_GIT_SLOT_KEY = /^GIT_CONFIG_(?:KEY|VALUE)_\d+$/;
+function isManagedSetKey(key) {
+  return key === "GIT_CONFIG_COUNT" || key === "GH_CONFIG_DIR" || key === "GH_TOKEN" || key === "GITHUB_TOKEN" || MANAGED_GIT_SLOT_KEY.test(key);
 }
-var MANAGED_SET_KEYS = [
-  ...gitSlotKeys(),
-  "GH_CONFIG_DIR",
-  "GH_TOKEN",
-  "GITHUB_TOKEN"
-];
+function omitManagedSetKeys(obj) {
+  return Object.fromEntries(
+    Object.entries(obj).filter(([k]) => !isManagedSetKey(k))
+  );
+}
 function configTomlPath(codexHome) {
-  const home = codexHome ?? process.env.CODEX_HOME ?? join4(homedir3(), ".codex");
-  return join4(home, "config.toml");
+  const home = codexHome ?? process.env.CODEX_HOME ?? join7(homedir3(), ".codex");
+  return join7(home, "config.toml");
 }
 function omit(obj, keys) {
   const drop = new Set(keys);
   return Object.fromEntries(Object.entries(obj).filter(([k]) => !drop.has(k)));
 }
-function buildGitSlots(helperPath, gitAuthorName, gitAuthorEmail, sshRewrite = isSshRewriteEnabled(), sshRewriteRepo) {
+function buildGitSlots(helperPath, gitAuthorName, gitAuthorEmail, sshRewrite = isSshRewriteEnabled(), sshRewriteRepo, extraHosts = []) {
   const hasAuthor = Boolean(gitAuthorName) && Boolean(gitAuthorEmail);
   const set = {
     GIT_CONFIG_KEY_0: "credential.helper",
@@ -5932,8 +6629,13 @@ function buildGitSlots(helperPath, gitAuthorName, gitAuthorEmail, sshRewrite = i
     GIT_CONFIG_VALUE_5: "true"
   };
   let idx = 6;
+  for (const entry of extraHostHelperEntries(extraHosts, helperPath)) {
+    set[`GIT_CONFIG_KEY_${idx}`] = entry.key;
+    set[`GIT_CONFIG_VALUE_${idx}`] = entry.value;
+    idx++;
+  }
   if (sshRewrite) {
-    for (const rule of sshRewriteEntries(sshRewriteRepo)) {
+    for (const rule of sshRewriteEntries(sshRewriteRepo, extraHosts)) {
       set[`GIT_CONFIG_KEY_${idx}`] = rule.key;
       set[`GIT_CONFIG_VALUE_${idx}`] = rule.value;
       idx++;
@@ -5953,7 +6655,7 @@ function readConfig(path) {
   if (!existsSync2(path)) return { cfg: {}, exists: false, parsed: true };
   try {
     return {
-      cfg: parse(readFileSync3(path, "utf-8")),
+      cfg: parse(readFileSync4(path, "utf-8")),
       exists: true,
       parsed: true
     };
@@ -5962,11 +6664,11 @@ function readConfig(path) {
   }
 }
 function writeConfig(path, cfg) {
-  const dir = join4(path, "..");
-  mkdirSync(dir, { recursive: true, mode: 448 });
+  const dir = join7(path, "..");
+  mkdirSync2(dir, { recursive: true, mode: 448 });
   const tmp = `${path}.spellguard.tmp`;
   writeFileSync(tmp, stringify(cfg), { mode: 384 });
-  renameSync(tmp, path);
+  renameSync2(tmp, path);
 }
 function installCodexShellEnvPolicy(args) {
   const path = configTomlPath(args.codexHome);
@@ -5975,7 +6677,7 @@ function installCodexShellEnvPolicy(args) {
   const sepRaw = cfg.shell_environment_policy;
   const sep2 = sepRaw && typeof sepRaw === "object" ? sepRaw : {};
   const existingSet = sep2.set && typeof sep2.set === "object" ? sep2.set : {};
-  const userVars = omit(existingSet, MANAGED_SET_KEYS);
+  const userVars = omitManagedSetKeys(existingSet);
   const existingGh = existingSet.GH_CONFIG_DIR;
   const effectiveGh = args.ghConfigDir ?? (typeof existingGh === "string" ? existingGh : void 0);
   const nextSet = {
@@ -5985,7 +6687,8 @@ function installCodexShellEnvPolicy(args) {
       args.gitAuthorName,
       args.gitAuthorEmail,
       args.sshRewrite,
-      args.sshRewriteRepo
+      args.sshRewriteRepo,
+      args.extraHosts
     ),
     // Defense in depth: Codex's default shell policy strips token-shaped env
     // names, but explicit empties ensure ambient GitHub auth can never outrank
@@ -6005,7 +6708,7 @@ function installCodexShellEnvPolicy(args) {
 // src/lib/codex-credential-helper-install.ts
 function bundledHelperPath() {
   const here = dirname(fileURLToPath(import.meta.url));
-  return join5(here, "..", "..", "bin", "spellguard-git-helper");
+  return join8(here, "..", "..", "bin", "spellguard-git-helper");
 }
 function installCodexCredentialHelper(args) {
   try {
@@ -6016,6 +6719,7 @@ function installCodexCredentialHelper(args) {
       gitAuthorEmail: args.gitAuthorEmail,
       sshRewrite: args.sshRewrite,
       sshRewriteRepo: args.sshRewriteRepo,
+      extraHosts: args.extraHosts,
       codexHome: args.codexHome
     });
   } catch {
@@ -6026,27 +6730,27 @@ function installCodexCredentialHelper(args) {
 import { randomUUID as randomUUID2 } from "node:crypto";
 import {
   chmodSync,
-  closeSync,
+  closeSync as closeSync2,
   copyFileSync,
   existsSync as existsSync3,
-  constants as fsConstants,
-  fstatSync,
-  fsyncSync,
-  linkSync,
+  constants as fsConstants3,
+  fstatSync as fstatSync2,
+  fsyncSync as fsyncSync2,
+  linkSync as linkSync2,
   lstatSync,
-  mkdirSync as mkdirSync2,
-  openSync,
-  readFileSync as readFileSync4,
-  readdirSync,
-  renameSync as renameSync2,
+  mkdirSync as mkdirSync3,
+  openSync as openSync2,
+  readFileSync as readFileSync5,
+  readdirSync as readdirSync2,
+  renameSync as renameSync3,
   rmSync,
-  statSync as statSync2,
+  statSync as statSync3,
   symlinkSync,
   writeFileSync as writeFileSync2,
-  writeSync
+  writeSync as writeSync2
 } from "node:fs";
-import { homedir as homedir4, platform } from "node:os";
-import { dirname as dirname2, join as join6 } from "node:path";
+import { homedir as homedir4, platform as platform2 } from "node:os";
+import { dirname as dirname2, join as join9 } from "node:path";
 
 // src/lib/framework-slug.ts
 var FRAMEWORK_SLUG = "codex";
@@ -6054,33 +6758,33 @@ var FRAMEWORK_SLUG = "codex";
 // src/lib/config-store.ts
 function spellguardRootDir2() {
   const xdg = process.env.XDG_CONFIG_HOME;
-  return xdg ? join6(xdg, "spellguard") : join6(homedir4(), ".config", "spellguard");
+  return xdg ? join9(xdg, "spellguard") : join9(homedir4(), ".config", "spellguard");
 }
 function legacyConfigDir() {
   return spellguardRootDir2();
 }
 function defaultConfigDir() {
-  return join6(spellguardRootDir2(), FRAMEWORK_SLUG);
+  return join9(spellguardRootDir2(), FRAMEWORK_SLUG);
 }
 function defaultConfigPath() {
-  return join6(defaultConfigDir(), "config.json");
+  return join9(defaultConfigDir(), "config.json");
 }
 function readPrivateConfigFile(path) {
-  const flags = fsConstants.O_RDONLY | (platform() === "win32" ? 0 : fsConstants.O_NOFOLLOW);
-  const fd = openSync(path, flags);
+  const flags = fsConstants3.O_RDONLY | (platform2() === "win32" ? 0 : fsConstants3.O_NOFOLLOW);
+  const fd = openSync2(path, flags);
   try {
-    const stat = fstatSync(fd);
+    const stat = fstatSync2(fd);
     if (!stat.isFile()) throw new Error("protected config path is not a file");
-    if (platform() !== "win32" && (stat.mode & 63) !== 0) {
+    if (platform2() !== "win32" && (stat.mode & 63) !== 0) {
       throw new Error("protected config file permissions are too broad");
     }
-    return readFileSync4(fd, "utf8");
+    return readFileSync5(fd, "utf8");
   } finally {
-    closeSync(fd);
+    closeSync2(fd);
   }
 }
 function gitTokensPath(dir = defaultConfigDir()) {
-  return join6(dir, "git-tokens");
+  return join9(dir, "git-tokens");
 }
 function servedTokens(config) {
   const served = /* @__PURE__ */ new Set();
@@ -6124,7 +6828,7 @@ function writeConfigSnapshot(path, next) {
   const bak = `${path}.bak`;
   let previous;
   try {
-    previous = JSON.parse(readFileSync4(path, "utf-8"));
+    previous = JSON.parse(readFileSync5(path, "utf-8"));
   } catch {
     previous = void 0;
   }
@@ -6144,7 +6848,7 @@ function writeConfigSnapshot(path, next) {
       mode: 384
     });
   }
-  if (platform() !== "win32") chmodSync(bak, 384);
+  if (platform2() !== "win32") chmodSync(bak, 384);
 }
 function writeGitTokensFile(config, dir = defaultConfigDir(), options = {}) {
   const path = gitTokensPath(dir);
@@ -6169,24 +6873,24 @@ function writeGitTokensFile(config, dir = defaultConfigDir(), options = {}) {
   if (wildcardToken !== void 0 && usableCount === 1 && keyedTotal <= 1) {
     lines.push(`*	${wildcardToken}`);
   }
-  mkdirSync2(dirname2(path), { recursive: true, mode: 448 });
+  mkdirSync3(dirname2(path), { recursive: true, mode: 448 });
   const content = lines.length === 0 ? "" : `${lines.join("\n")}
 `;
   let committed = true;
   const tmpPath = options.onlyIfMissing ? `${path}.${randomUUID2()}.tmp` : `${path}.tmp`;
-  if (platform() !== "win32") {
-    const fd = openSync(tmpPath, "w", 384);
+  if (platform2() !== "win32") {
+    const fd = openSync2(tmpPath, "w", 384);
     try {
-      writeSync(fd, content, 0, "utf-8");
+      writeSync2(fd, content, 0, "utf-8");
     } finally {
-      closeSync(fd);
+      closeSync2(fd);
     }
   } else {
     writeFileSync2(tmpPath, content, "utf-8");
   }
   try {
-    if (options.onlyIfMissing) linkSync(tmpPath, path);
-    else renameSync2(tmpPath, path);
+    if (options.onlyIfMissing) linkSync2(tmpPath, path);
+    else renameSync3(tmpPath, path);
   } catch (error) {
     if (!options.onlyIfMissing || !isAlreadyExistsError(error)) throw error;
     committed = false;
@@ -6194,14 +6898,14 @@ function writeGitTokensFile(config, dir = defaultConfigDir(), options = {}) {
     if (options.onlyIfMissing) rmSync(tmpPath, { force: true });
   }
   if (!committed) return;
-  const resetMarker = join6(
+  const resetMarker = join9(
     dirname2(path),
     "github-grants",
     "current",
     ".reset-tombstone"
   );
   if (!config.revoked && config.scopedToken && existsSync3(resetMarker)) {
-    rmSync(join6(dirname2(path), "github-grants"), {
+    rmSync(join9(dirname2(path), "github-grants"), {
       recursive: true,
       force: true
     });
@@ -6215,7 +6919,7 @@ function healConfigMode(path, mode) {
   const uid = process.getuid?.();
   let ownerUid;
   try {
-    ownerUid = statSync2(path).uid;
+    ownerUid = statSync3(path).uid;
   } catch {
     return "unhealable";
   }
@@ -6226,7 +6930,7 @@ function healConfigMode(path, mode) {
     return "unhealable";
   }
   try {
-    if ((statSync2(path).mode & 511) !== 384) return "unhealable";
+    if ((statSync3(path).mode & 511) !== 384) return "unhealable";
   } catch {
     return "unhealable";
   }
@@ -6248,10 +6952,10 @@ function mistypedGithubField(parsed) {
 function readConfig2(path = defaultConfigPath()) {
   if (!existsSync3(path)) return { config: null, reason: "missing" };
   let permissionsHealed = false;
-  if (platform() !== "win32") {
+  if (platform2() !== "win32") {
     let mode;
     try {
-      mode = statSync2(path).mode & 511;
+      mode = statSync3(path).mode & 511;
     } catch {
       return { config: null, reason: "missing" };
     }
@@ -6267,7 +6971,7 @@ function readConfig2(path = defaultConfigPath()) {
   }
   let raw;
   try {
-    raw = readFileSync4(path, "utf-8");
+    raw = readFileSync5(path, "utf-8");
   } catch {
     return { config: null, reason: "missing" };
   }
@@ -6314,7 +7018,7 @@ function readConfig2(path = defaultConfigPath()) {
   }
 }
 function writeConfig2(config, path = defaultConfigPath(), testHooks = {}) {
-  mkdirSync2(dirname2(path), { recursive: true, mode: 448 });
+  mkdirSync3(dirname2(path), { recursive: true, mode: 448 });
   const persisted = keepTokens(config, servedTokens(config));
   const content = JSON.stringify(persisted, null, 2);
   if (existsSync3(path)) {
@@ -6324,19 +7028,19 @@ function writeConfig2(config, path = defaultConfigPath(), testHooks = {}) {
     }
   }
   const tmpPath = `${path}.tmp`;
-  if (platform() !== "win32") {
-    const fd = openSync(tmpPath, "w", 384);
+  if (platform2() !== "win32") {
+    const fd = openSync2(tmpPath, "w", 384);
     try {
-      writeSync(fd, content, 0, "utf-8");
+      writeSync2(fd, content, 0, "utf-8");
     } finally {
-      closeSync(fd);
+      closeSync2(fd);
     }
   } else {
     writeFileSync2(tmpPath, content, "utf-8");
   }
   writeGitTokensFile(persisted, dirname2(path));
   testHooks.beforeConfigCommit?.();
-  renameSync2(tmpPath, path);
+  renameSync3(tmpPath, path);
 }
 function markConfigRevoked(path = defaultConfigPath(), testHooks = {}) {
   const result = readConfig2(path);
@@ -6351,11 +7055,11 @@ function markConfigRevoked(path = defaultConfigPath(), testHooks = {}) {
   }
 }
 function syncPath(path) {
-  const fd = openSync(path, "r");
+  const fd = openSync2(path, "r");
   try {
-    fsyncSync(fd);
+    fsyncSync2(fd);
   } finally {
-    closeSync(fd);
+    closeSync2(fd);
   }
 }
 function requireRealDirectory(path) {
@@ -6366,9 +7070,9 @@ function requireRealDirectory(path) {
 }
 function removeSiblingGenerations(generations, activeName) {
   requireRealDirectory(generations);
-  for (const entry of readdirSync(generations, { withFileTypes: true })) {
+  for (const entry of readdirSync2(generations, { withFileTypes: true })) {
     if (entry.name === activeName) continue;
-    const candidate = join6(generations, entry.name);
+    const candidate = join9(generations, entry.name);
     if (dirname2(candidate) !== generations) {
       throw new Error("unsafe GitHub generation cleanup target");
     }
@@ -6382,22 +7086,22 @@ function removeSiblingGenerations(generations, activeName) {
   syncPath(generations);
 }
 function invalidateActiveGithubGrantGeneration(configDir, testHooks = {}, configuredAgentId) {
-  const root = join6(configDir, "github-grants");
-  const generations = join6(root, "generations");
+  const root = join9(configDir, "github-grants");
+  const generations = join9(root, "generations");
   const deliveryId = randomUUID2();
   const generationName = `0-${deliveryId}`;
-  const generation = join6(generations, generationName);
-  mkdirSync2(root, { recursive: true, mode: 448 });
+  const generation = join9(generations, generationName);
+  mkdirSync3(root, { recursive: true, mode: 448 });
   requireRealDirectory(root);
-  if (!existsSync3(generations)) mkdirSync2(generations, { mode: 448 });
+  if (!existsSync3(generations)) mkdirSync3(generations, { mode: 448 });
   requireRealDirectory(generations);
-  mkdirSync2(generation, { mode: 448 });
-  mkdirSync2(join6(generation, "tokens"), { mode: 448 });
+  mkdirSync3(generation, { mode: 448 });
+  mkdirSync3(join9(generation, "tokens"), { mode: 448 });
   let agentId = configuredAgentId;
   if (!agentId) {
     try {
       const active = JSON.parse(
-        readPrivateConfigFile(join6(root, "current", "state.json"))
+        readPrivateConfigFile(join9(root, "current", "state.json"))
       );
       if (typeof active.agentId === "string") agentId = active.agentId;
       else if (typeof active.grants?.[0]?.agent_id === "string")
@@ -6406,7 +7110,7 @@ function invalidateActiveGithubGrantGeneration(configDir, testHooks = {}, config
     }
   }
   writeFileSync2(
-    join6(generation, "state.json"),
+    join9(generation, "state.json"),
     JSON.stringify({
       protocolVersion: 5,
       ...agentId ? { agentId } : {},
@@ -6416,18 +7120,18 @@ function invalidateActiveGithubGrantGeneration(configDir, testHooks = {}, config
     }),
     { mode: 384 }
   );
-  writeFileSync2(join6(generation, "manifest.tsv"), "\n", { mode: 384 });
-  writeFileSync2(join6(generation, ".reset-tombstone"), "", { mode: 384 });
-  syncPath(join6(generation, "state.json"));
-  syncPath(join6(generation, "manifest.tsv"));
-  syncPath(join6(generation, ".reset-tombstone"));
-  syncPath(join6(generation, "tokens"));
+  writeFileSync2(join9(generation, "manifest.tsv"), "\n", { mode: 384 });
+  writeFileSync2(join9(generation, ".reset-tombstone"), "", { mode: 384 });
+  syncPath(join9(generation, "state.json"));
+  syncPath(join9(generation, "manifest.tsv"));
+  syncPath(join9(generation, ".reset-tombstone"));
+  syncPath(join9(generation, "tokens"));
   syncPath(generation);
   syncPath(generations);
   testHooks.beforeV5Activation?.();
-  const pendingCurrent = join6(root, `.current.${randomUUID2()}.tmp`);
-  symlinkSync(join6("generations", generationName), pendingCurrent);
-  renameSync2(pendingCurrent, join6(root, "current"));
+  const pendingCurrent = join9(root, `.current.${randomUUID2()}.tmp`);
+  symlinkSync(join9("generations", generationName), pendingCurrent);
+  renameSync3(pendingCurrent, join9(root, "current"));
   syncPath(root);
   testHooks.afterV5Activation?.();
   testHooks.beforeV5Cleanup?.();
@@ -6436,23 +7140,23 @@ function invalidateActiveGithubGrantGeneration(configDir, testHooks = {}, config
 
 // src/lib/daemon-spawn.ts
 import {
-  execFileSync,
+  execFileSync as execFileSync3,
   spawn
 } from "node:child_process";
 import { createHash, randomUUID as randomUUID3 } from "node:crypto";
 import {
   chmodSync as chmodSync2,
   existsSync as existsSync4,
-  mkdirSync as mkdirSync3,
-  readFileSync as readFileSync5,
-  realpathSync,
-  renameSync as renameSync3,
+  mkdirSync as mkdirSync4,
+  readFileSync as readFileSync6,
+  realpathSync as realpathSync2,
+  renameSync as renameSync4,
   rmSync as rmSync2,
-  unlinkSync,
+  unlinkSync as unlinkSync2,
   writeFileSync as writeFileSync3
 } from "node:fs";
-import { platform as platform2 } from "node:os";
-import { basename, dirname as dirname3, join as join7, resolve, sep } from "node:path";
+import { platform as platform3 } from "node:os";
+import { basename, dirname as dirname3, join as join10, resolve, sep } from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 var HEALTH_SCHEMA_VERSION = 1;
 var DEFAULT_HEARTBEAT_MAX_AGE_MS = 5e3;
@@ -6465,46 +7169,46 @@ var FORCE_KILL_RESERVE_MS = 25;
 var FLOCK_PATHS = ["/usr/bin/flock", "/bin/flock"];
 var LOCK_HOLDER_SCRIPT = "process.stdout.write('locked\\n');process.stdin.resume();process.stdin.on('end',()=>process.exit(0));process.stdin.on('error',()=>process.exit(0))";
 function agentsDir(configDir) {
-  return join7(configDir, "agents");
+  return join10(configDir, "agents");
 }
 function daemonPidFilePath(configDir, agentId) {
-  return join7(agentsDir(configDir), `${agentId}.pid`);
+  return join10(agentsDir(configDir), `${agentId}.pid`);
 }
 function daemonHealthFilePath(configDir, agentId) {
-  return join7(agentsDir(configDir), `${agentId}.health.json`);
+  return join10(agentsDir(configDir), `${agentId}.health.json`);
 }
 function daemonLockPath(configDir, agentId) {
-  return join7(agentsDir(configDir), `${agentId}.reconcile.lock`);
+  return join10(agentsDir(configDir), `${agentId}.reconcile.lock`);
 }
 function daemonStartupStatePath(configDir, agentId) {
-  return join7(agentsDir(configDir), `${agentId}.startup-state.json`);
+  return join10(agentsDir(configDir), `${agentId}.startup-state.json`);
 }
 function daemonScriptPath() {
   const here = dirname3(fileURLToPath2(import.meta.url));
-  const devPath = join7(
+  const devPath = join10(
     here,
     "..",
     "..",
     "bin",
     "spellguard-credential-daemon.ts"
   );
-  const builtPath = join7(here, "spellguard-credential-daemon.mjs");
+  const builtPath = join10(here, "spellguard-credential-daemon.mjs");
   const runningFromDist = here.endsWith(`${sep}dist${sep}bin`) || here.endsWith("/dist/bin");
-  if (runningFromDist && existsSync4(builtPath)) return realpathSync(builtPath);
-  if (existsSync4(devPath)) return realpathSync(devPath);
+  if (runningFromDist && existsSync4(builtPath)) return realpathSync2(builtPath);
+  if (existsSync4(devPath)) return realpathSync2(devPath);
   return resolve(builtPath);
 }
 function daemonArtifactId(scriptPath = daemonScriptPath()) {
-  const canonicalPath = existsSync4(scriptPath) ? realpathSync(scriptPath) : resolve(scriptPath);
+  const canonicalPath = existsSync4(scriptPath) ? realpathSync2(scriptPath) : resolve(scriptPath);
   const hash = createHash("sha256");
   hash.update(canonicalPath);
   hash.update("\0");
-  hash.update(readFileSync5(canonicalPath));
+  hash.update(readFileSync6(canonicalPath));
   return hash.digest("hex");
 }
 function readDaemonPid(pidPath) {
   try {
-    const raw = readFileSync5(pidPath, "utf8").trim();
+    const raw = readFileSync6(pidPath, "utf8").trim();
     const pid = Number.parseInt(raw, 10);
     return Number.isInteger(pid) && pid > 1 ? pid : null;
   } catch {
@@ -6514,7 +7218,7 @@ function readDaemonPid(pidPath) {
 function readDaemonHealth(configDir, agentId) {
   try {
     const value = JSON.parse(
-      readFileSync5(daemonHealthFilePath(configDir, agentId), "utf8")
+      readFileSync6(daemonHealthFilePath(configDir, agentId), "utf8")
     );
     if (!isDaemonHealthRecord(value)) return null;
     return value;
@@ -6530,7 +7234,7 @@ function isDaemonHealthRecord(value) {
 function readStartupAttempt(configDir, agentId) {
   try {
     const value = JSON.parse(
-      readFileSync5(daemonStartupStatePath(configDir, agentId), "utf8")
+      readFileSync6(daemonStartupStatePath(configDir, agentId), "utf8")
     );
     if (!value || typeof value !== "object") return null;
     const record = value;
@@ -6568,7 +7272,7 @@ function writeStartupAttempt(configDir, agentId, record) {
   writeFileSync3(tempPath, `${JSON.stringify(record)}
 `, { mode: 384 });
   chmodSync2(tempPath, 384);
-  renameSync3(tempPath, path);
+  renameSync4(tempPath, path);
 }
 function clearStartupAttempt(configDir, agentId) {
   rmSync2(daemonStartupStatePath(configDir, agentId), { force: true });
@@ -6590,11 +7294,11 @@ async function ensureCredentialDaemonRunning(args) {
   if (remainingMs(deadlineAtMs) <= FINALIZATION_RESERVE_MS) {
     return deadlineExhausted();
   }
-  mkdirSync3(agentsDir(configDir), { recursive: true, mode: 448 });
-  if (platform2() === "darwin") {
+  mkdirSync4(agentsDir(configDir), { recursive: true, mode: 448 });
+  if (platform3() === "darwin") {
     return reconcileUnderLock(scopedArgs, { isHeld: () => true }, false);
   }
-  if (platform2() !== "linux") {
+  if (platform3() !== "linux") {
     return { daemon: "unavailable", reason: "unsupported_platform" };
   }
   const lock = await acquireReconcileLock(
@@ -6880,9 +7584,9 @@ function classifyDaemon(args) {
   return { kind: "current", pid, snapshot, health };
 }
 function processExists(pid) {
-  if (platform2() === "linux") {
+  if (platform3() === "linux") {
     try {
-      const stat = readFileSync5(`/proc/${pid}/stat`, "utf8");
+      const stat = readFileSync6(`/proc/${pid}/stat`, "utf8");
       const closeParen = stat.lastIndexOf(")");
       if (closeParen >= 0) {
         const state = stat.slice(closeParen + 2).trim().split(/\s+/, 1)[0];
@@ -6900,17 +7604,17 @@ function processExists(pid) {
 }
 function readProcessSnapshot(pid) {
   if (!processExists(pid)) return null;
-  if (platform2() === "linux") {
+  if (platform3() === "linux") {
     try {
-      const stat = readFileSync5(`/proc/${pid}/stat`, "utf8");
+      const stat = readFileSync6(`/proc/${pid}/stat`, "utf8");
       const closeParen = stat.lastIndexOf(")");
       if (closeParen < 0) return null;
       const fields = stat.slice(closeParen + 2).trim().split(/\s+/);
       const startToken = fields[19];
       if (!startToken) return null;
-      const argv = readFileSync5(`/proc/${pid}/cmdline`).toString("utf8").split("\0").filter(Boolean);
+      const argv = readFileSync6(`/proc/${pid}/cmdline`).toString("utf8").split("\0").filter(Boolean);
       const environment = Object.fromEntries(
-        readFileSync5(`/proc/${pid}/environ`).toString("utf8").split("\0").filter(Boolean).map((entry) => {
+        readFileSync6(`/proc/${pid}/environ`).toString("utf8").split("\0").filter(Boolean).map((entry) => {
           const index = entry.indexOf("=");
           return index < 0 ? [entry, ""] : [entry.slice(0, index), entry.slice(index + 1)];
         })
@@ -6926,14 +7630,14 @@ function readProcessSnapshot(pid) {
       return null;
     }
   }
-  if (platform2() === "darwin") {
+  if (platform3() === "darwin") {
     try {
-      const startToken = execFileSync(
+      const startToken = execFileSync3(
         "ps",
         ["-p", String(pid), "-o", "lstart="],
         { encoding: "utf8" }
       ).trim();
-      const commandLine = execFileSync(
+      const commandLine = execFileSync3(
         "ps",
         ["-ww", "-p", String(pid), "-o", "command="],
         { encoding: "utf8" }
@@ -6998,10 +7702,10 @@ function signalOwnedCredentialDaemon(args) {
 function defaultConfigDirFromEnvironment(environment) {
   if (!environment) return null;
   if (environment.XDG_CONFIG_HOME) {
-    return join7(environment.XDG_CONFIG_HOME, "spellguard", "codex");
+    return join10(environment.XDG_CONFIG_HOME, "spellguard", "codex");
   }
   const home = environment.HOME;
-  return home ? join7(home, ".config", "spellguard", "codex") : null;
+  return home ? join10(home, ".config", "spellguard", "codex") : null;
 }
 function flagValue(argv, flag) {
   const index = argv.indexOf(flag);
@@ -7051,7 +7755,7 @@ async function waitForProcessExit(pid, deadlineAtMs) {
 function unlinkPidIfUnchanged(path, expectedPid) {
   if (readDaemonPid(path) !== expectedPid) return false;
   try {
-    unlinkSync(path);
+    unlinkSync2(path);
     return true;
   } catch {
     return !existsSync4(path);
@@ -7173,10 +7877,10 @@ import {
   chmodSync as chmodSync3,
   copyFileSync as copyFileSync2,
   existsSync as existsSync5,
-  mkdirSync as mkdirSync4,
+  mkdirSync as mkdirSync5,
   writeFileSync as writeFileSync4
 } from "node:fs";
-import { dirname as dirname4, join as join8, resolve as resolve2 } from "node:path";
+import { dirname as dirname4, join as join11, resolve as resolve2 } from "node:path";
 import { fileURLToPath as fileURLToPath3 } from "node:url";
 var HERE = dirname4(fileURLToPath3(import.meta.url));
 function bundledHelperPath2() {
@@ -7185,8 +7889,8 @@ function bundledHelperPath2() {
 function ensureStableHelper(configDir) {
   const bundled = bundledHelperPath2();
   try {
-    const dest = join8(configDir, "bin", "spellguard-git-helper");
-    mkdirSync4(dirname4(dest), { recursive: true });
+    const dest = join11(configDir, "bin", "spellguard-git-helper");
+    mkdirSync5(dirname4(dest), { recursive: true });
     copyFileSync2(bundled, dest);
     chmodSync3(dest, 493);
     return dest;
@@ -7196,41 +7900,67 @@ function ensureStableHelper(configDir) {
 }
 
 // src/lib/gh-config-dir.ts
-import { join as join9 } from "node:path";
+import { join as join12 } from "node:path";
 function ghConfigDirPath(configDir, agentId) {
-  return join9(configDir, "gh", agentId);
+  return join12(configDir, "gh", agentId);
 }
 
-// src/lib/git-version-check.ts
-import { execFileSync as execFileSync2 } from "node:child_process";
-function parseGitVersion(stdout) {
-  const m = stdout.match(/git version (\d+)\.(\d+)\.(\d+)/);
-  if (!m) return null;
-  return { major: Number(m[1]), minor: Number(m[2]), patch: Number(m[3]) };
-}
-function isGitVersionSupported(v) {
-  if (v.major > 2) return true;
-  if (v.major < 2) return false;
-  return v.minor >= 31;
-}
-function detectGitVersion() {
-  try {
-    const out = execFileSync2("git", ["--version"], { encoding: "utf-8" });
-    return parseGitVersion(out);
-  } catch {
-    return null;
+// src/lib/github-grant-generation.ts
+import {
+  accessSync as accessSync2,
+  closeSync as closeSync3,
+  constants as fsConstants4,
+  fstatSync as fstatSync3,
+  lstatSync as lstatSync2,
+  openSync as openSync3,
+  readFileSync as readFileSync7,
+  readSync,
+  readlinkSync,
+  statSync as statSync4
+} from "node:fs";
+import { basename as basename2, dirname as dirname5, join as join13 } from "node:path";
+function manifestGrantHosts(manifest) {
+  const hosts = /* @__PURE__ */ new Set();
+  for (const line of manifest.split("\n")) {
+    if (line === "") continue;
+    const fields = line.split("	");
+    if (fields.length === 5) {
+      hosts.add("github.com");
+    } else if (fields.length === 7 && fields[0] === gitRoutingKey(fields[5], fields[6]) && isGrantHost(fields[5]) && fields[5] !== "gist.github.com") {
+      hosts.add(fields[5]);
+    }
   }
+  return hosts;
+}
+function wiringExtraHosts(configDir) {
+  for (const dir of [configDir, dirname5(configDir)]) {
+    const current = join13(dir, "github-grants", "current");
+    try {
+      lstatSync2(current);
+    } catch (error) {
+      if (error.code === "ENOENT") continue;
+      return [];
+    }
+    let manifest;
+    try {
+      manifest = readFileSync7(join13(current, "manifest.tsv"), "utf8");
+    } catch {
+      return [];
+    }
+    return [...manifestGrantHosts(manifest)].filter((host) => host !== "github.com").sort();
+  }
+  return [];
 }
 
 // src/lib/heal-leaked-global-gitconfig.ts
-import { execFileSync as execFileSync3 } from "node:child_process";
-import { existsSync as existsSync6, mkdirSync as mkdirSync5, writeFileSync as writeFileSync5 } from "node:fs";
-import { dirname as dirname5 } from "node:path";
+import { execFileSync as execFileSync4 } from "node:child_process";
+import { existsSync as existsSync6, mkdirSync as mkdirSync6, writeFileSync as writeFileSync5 } from "node:fs";
+import { dirname as dirname6 } from "node:path";
 var SPELLGUARD_HELPER_MARK = "spellguard-git-helper";
 var SPELLGUARD_AUTHOR_RE = /\(spellguard:/i;
 function readGlobal(key) {
   try {
-    return execFileSync3("git", ["config", "--global", "--get", key], {
+    return execFileSync4("git", ["config", "--global", "--get", key], {
       stdio: ["ignore", "pipe", "ignore"]
     }).toString().trim();
   } catch {
@@ -7239,7 +7969,7 @@ function readGlobal(key) {
 }
 function unsetGlobalAll(key) {
   try {
-    execFileSync3("git", ["config", "--global", "--unset-all", key], {
+    execFileSync4("git", ["config", "--global", "--unset-all", key], {
       stdio: "ignore"
     });
   } catch {
@@ -7261,7 +7991,7 @@ function healLeakedGlobalGitConfig(markerPath) {
   } catch {
   }
   try {
-    mkdirSync5(dirname5(markerPath), { recursive: true, mode: 448 });
+    mkdirSync6(dirname6(markerPath), { recursive: true, mode: 448 });
     writeFileSync5(
       markerPath,
       "spellguard codex: one-time global ~/.gitconfig leak heal complete\n",
@@ -7275,31 +8005,31 @@ function healLeakedGlobalGitConfig(markerPath) {
 import {
   copyFileSync as copyFileSync3,
   existsSync as existsSync7,
-  mkdirSync as mkdirSync6,
-  renameSync as renameSync4,
+  mkdirSync as mkdirSync7,
+  renameSync as renameSync5,
   rmSync as rmSync3,
   writeFileSync as writeFileSync6
 } from "node:fs";
-import { join as join11 } from "node:path";
+import { join as join15 } from "node:path";
 
 // src/lib/stop-daemons.ts
-import { readFileSync as readFileSync6, readdirSync as readdirSync2, unlinkSync as unlinkSync2 } from "node:fs";
-import { join as join10 } from "node:path";
+import { readFileSync as readFileSync8, readdirSync as readdirSync3, unlinkSync as unlinkSync3 } from "node:fs";
+import { join as join14 } from "node:path";
 function stopLocalDaemons(opts) {
-  const dir = join10(opts?.configDir ?? defaultConfigDir(), "agents");
+  const dir = join14(opts?.configDir ?? defaultConfigDir(), "agents");
   const kill = opts?.killImpl ?? process.kill.bind(process);
   let entries;
   try {
-    entries = readdirSync2(dir).filter((f) => f.endsWith(".pid"));
+    entries = readdirSync3(dir).filter((f) => f.endsWith(".pid"));
   } catch {
     return [];
   }
   const stopped = [];
   for (const f of entries) {
-    const p = join10(dir, f);
+    const p = join14(dir, f);
     let pid;
     try {
-      pid = Number.parseInt(readFileSync6(p, "utf8").trim(), 10);
+      pid = Number.parseInt(readFileSync8(p, "utf8").trim(), 10);
     } catch {
       continue;
     }
@@ -7321,7 +8051,7 @@ function stopLocalDaemons(opts) {
     if (!signalled) continue;
     stopped.push(pid);
     try {
-      unlinkSync2(p);
+      unlinkSync3(p);
     } catch {
     }
   }
@@ -7332,7 +8062,7 @@ function stopLocalDaemons(opts) {
 function moveFile(src, dst) {
   if (!existsSync7(src)) return false;
   try {
-    renameSync4(src, dst);
+    renameSync5(src, dst);
     return true;
   } catch {
     try {
@@ -7347,14 +8077,14 @@ function moveFile(src, dst) {
 function migrateLegacyConfig(opts = {}) {
   const legacyDir = opts.legacyDir ?? legacyConfigDir();
   const frameworkDir = opts.frameworkDir ?? defaultConfigDir();
-  const marker = join11(legacyDir, ".migrated");
+  const marker = join15(legacyDir, ".migrated");
   if (existsSync7(marker))
     return { migrated: false, reason: "already-migrated" };
-  const legacyConfig = join11(legacyDir, "config.json");
+  const legacyConfig = join15(legacyDir, "config.json");
   if (!existsSync7(legacyConfig)) {
     return { migrated: false, reason: "no-legacy-config" };
   }
-  const frameworkConfig = join11(frameworkDir, "config.json");
+  const frameworkConfig = join15(frameworkDir, "config.json");
   if (existsSync7(frameworkConfig)) {
     return { migrated: false, reason: "framework-already-configured" };
   }
@@ -7363,15 +8093,15 @@ function migrateLegacyConfig(opts = {}) {
     stop(legacyDir);
   } catch {
   }
-  mkdirSync6(frameworkDir, { recursive: true, mode: 448 });
+  mkdirSync7(frameworkDir, { recursive: true, mode: 448 });
   if (!moveFile(legacyConfig, frameworkConfig)) {
     return { migrated: false, reason: "move-failed" };
   }
-  moveFile(join11(legacyDir, "git-tokens"), join11(frameworkDir, "git-tokens"));
-  const legacyAgents = join11(legacyDir, "agents");
+  moveFile(join15(legacyDir, "git-tokens"), join15(frameworkDir, "git-tokens"));
+  const legacyAgents = join15(legacyDir, "agents");
   if (existsSync7(legacyAgents)) {
     try {
-      renameSync4(legacyAgents, join11(frameworkDir, "agents"));
+      renameSync5(legacyAgents, join15(frameworkDir, "agents"));
     } catch {
     }
   }
@@ -7383,33 +8113,17 @@ function migrateLegacyConfig(opts = {}) {
   return { migrated: true, reason: "migrated" };
 }
 
-// src/lib/platform-check.ts
-function isPlatformSupported(info) {
-  if (info.platform === "darwin") return { ok: true };
-  if (info.platform === "linux") return { ok: true };
-  if (info.platform === "win32") {
-    return {
-      ok: false,
-      message: "Spellguard: Native Windows is not supported in MVP; please use WSL (Windows Subsystem for Linux)."
-    };
-  }
-  return {
-    ok: false,
-    message: `Spellguard: unsupported platform "${info.platform}"; supported platforms are macOS, Linux, and WSL.`
-  };
-}
-
 // src/lib/plugin-sync.ts
-import { readFileSync as readFileSync8 } from "node:fs";
-import { dirname as dirname6, resolve as resolve4 } from "node:path";
+import { readFileSync as readFileSync10 } from "node:fs";
+import { dirname as dirname7, resolve as resolve4 } from "node:path";
 import { fileURLToPath as fileURLToPath4 } from "node:url";
 
 // src/lib/mcp-inventory.ts
-import { readFileSync as readFileSync7, statSync as statSync3 } from "node:fs";
+import { readFileSync as readFileSync9, statSync as statSync5 } from "node:fs";
 import { homedir as homedir5 } from "node:os";
-import { join as join12, resolve as resolve3 } from "node:path";
+import { join as join16, resolve as resolve3 } from "node:path";
 
-// src/lib/mcp-server-summary.ts
+// ../coding-agent-core/src/lib/mcp-server-summary.ts
 var MAX_REPORTED_MCP_SERVERS = 100;
 var GUARD_PACKAGE = /^@spellguard\/mcp-guard(@[\w.^~<>=*-]+)?$/;
 var GUARD_BINARIES = /* @__PURE__ */ new Set(["mcp-guard", "spellguard-mcp-guard"]);
@@ -7611,8 +8325,8 @@ function boundMcpServers(servers) {
 var MAX_CONFIG_BYTES = 4 * 1024 * 1024;
 function readToml(path) {
   try {
-    if (statSync3(path).size > MAX_CONFIG_BYTES) return void 0;
-    return parse(readFileSync7(path, "utf8"));
+    if (statSync5(path).size > MAX_CONFIG_BYTES) return void 0;
+    return parse(readFileSync9(path, "utf8"));
   } catch {
     return void 0;
   }
@@ -7627,10 +8341,10 @@ function serversIn(config, scope) {
 }
 function collectMcpServers(options = {}) {
   try {
-    const home = options.codexHome ?? process.env.CODEX_HOME ?? join12(homedir5(), ".codex");
+    const home = options.codexHome ?? process.env.CODEX_HOME ?? join16(homedir5(), ".codex");
     const cwd = resolve3(options.cwd ?? process.cwd());
-    const projectPath = join12(cwd, ".codex", "config.toml");
-    const userPath = join12(home, "config.toml");
+    const projectPath = join16(cwd, ".codex", "config.toml");
+    const userPath = join16(home, "config.toml");
     return boundMcpServers([
       // A project whose `.codex` IS the Codex home is not a second scope.
       ...resolve3(projectPath) === resolve3(userPath) ? [] : serversIn(readToml(projectPath), "project"),
@@ -7641,15 +8355,19 @@ function collectMcpServers(options = {}) {
   }
 }
 
+// src/lib/sync-framework.ts
+function syncFramework() {
+  return "codex";
+}
+
 // src/lib/plugin-sync.ts
-var FRAMEWORK = "codex";
 var PLUGIN_MANIFEST = ".codex-plugin/plugin.json";
 var TIMEOUT_MS = 5e3;
 function readPluginVersion() {
   try {
-    const here = dirname6(fileURLToPath4(import.meta.url));
+    const here = dirname7(fileURLToPath4(import.meta.url));
     const manifest = JSON.parse(
-      readFileSync8(resolve4(here, "..", "..", PLUGIN_MANIFEST), "utf8")
+      readFileSync10(resolve4(here, "..", "..", PLUGIN_MANIFEST), "utf8")
     );
     return typeof manifest.version === "string" ? manifest.version : "unknown";
   } catch {
@@ -7676,7 +8394,7 @@ async function syncFrameworkIdentity(options) {
     const { error, response } = await api.POST("/agents/{id}/plugin-sync", {
       params: { path: { id: options.agentId } },
       body: {
-        framework: FRAMEWORK,
+        framework: syncFramework(),
         pluginVersion: readPluginVersion(),
         mcpServers: "mcpServers" in options ? options.mcpServers : collectMcpServers()
       }
@@ -7708,133 +8426,6 @@ async function syncFrameworkIdentity(options) {
   } finally {
     clearTimeout(timer);
   }
-}
-
-// src/lib/render-message.ts
-var __renderedForTest = [];
-function formatRenderLine(input) {
-  const prefix = input.level === "error" ? "[spellguard error]" : input.level === "warn" ? "[spellguard warn]" : "[spellguard]";
-  return input.detail ? `${prefix} ${input.message} \u2014 ${input.detail}` : `${prefix} ${input.message}`;
-}
-function renderMessage(input) {
-  __renderedForTest.push(input);
-  process.stderr.write(`${formatRenderLine(input)}
-`);
-}
-function drainRenderedMessages() {
-  const drained = __renderedForTest;
-  __renderedForTest = [];
-  return drained;
-}
-
-// src/lib/ssh-remote-detect.ts
-import { execFileSync as execFileSync4 } from "node:child_process";
-
-// src/lib/git-remote-canonicalizer.ts
-var GITHUB_HOST_ALIASES = /* @__PURE__ */ new Set(["github.com", "ssh.github.com"]);
-function canonicalizeGitRemote(raw) {
-  if (!raw || typeof raw !== "string") return null;
-  const trimmed = raw.trim();
-  const sshShortMatch = trimmed.match(
-    /^git@([\w.-]+):([^/]+)\/(.+?)(?:\.git)?$/
-  );
-  if (sshShortMatch) {
-    const host2 = sshShortMatch[1].toLowerCase();
-    if (!GITHUB_HOST_ALIASES.has(host2)) return null;
-    return {
-      host: "github.com",
-      owner: sshShortMatch[2].toLowerCase(),
-      repo: sshShortMatch[3].toLowerCase(),
-      isSsh: true
-    };
-  }
-  let url;
-  try {
-    url = new URL(trimmed);
-  } catch {
-    return null;
-  }
-  const host = url.hostname.toLowerCase();
-  if (!GITHUB_HOST_ALIASES.has(host)) return null;
-  const isSsh = url.protocol === "ssh:";
-  if (!isSsh && url.protocol !== "https:" && url.protocol !== "http:")
-    return null;
-  const segments = url.pathname.replace(/^\/+/, "").split("/");
-  if (segments.length < 2) return null;
-  const [owner, repoRaw] = segments;
-  if (!owner || !repoRaw) return null;
-  const repo = repoRaw.replace(/\.git$/i, "");
-  return {
-    host: "github.com",
-    owner: owner.toLowerCase(),
-    repo: repo.toLowerCase(),
-    isSsh
-  };
-}
-
-// src/lib/ssh-remote-parse.ts
-var SCP_RE = /^[\w.-]+@([\w.-]+):([^/]+)\/([^/]+?)(?:\.git)?$/;
-var SSH_URL_RE = /^ssh:\/\/[\w.-]+@([\w.-]+)\/([^/]+)\/([^/]+?)(?:\.git)?$/;
-function parseSshRemote(remote) {
-  if (typeof remote !== "string" || remote.length === 0) return null;
-  const trimmed = remote.trim();
-  let m = SCP_RE.exec(trimmed);
-  if (m) {
-    const [, , owner, repo] = m;
-    if (owner && repo) return { owner, repo };
-  }
-  m = SSH_URL_RE.exec(trimmed);
-  if (m) {
-    const [, , owner, repo] = m;
-    if (owner && repo) return { owner, repo };
-  }
-  return null;
-}
-
-// src/lib/ssh-remote-detect.ts
-function detectSshRemoteFromOutput(output) {
-  const lines = output.split(/\r?\n/).filter(Boolean);
-  for (const line of lines) {
-    const match = line.match(/^\S+\s+(\S+)\s+\(/);
-    if (!match) continue;
-    const url = match[1];
-    const canon = canonicalizeGitRemote(url);
-    if (canon?.isSsh) {
-      return { hasSsh: true, sshRemoteUrl: url };
-    }
-    if (/^git@[\w.-]+:/.test(url) || url.startsWith("ssh://")) {
-      return { hasSsh: true, sshRemoteUrl: url };
-    }
-  }
-  return { hasSsh: false };
-}
-function detectSshRemote(cwd) {
-  try {
-    const out = execFileSync4("git", ["remote", "-v"], {
-      encoding: "utf-8",
-      cwd
-    });
-    return detectSshRemoteFromOutput(out);
-  } catch {
-    return { hasSsh: false };
-  }
-}
-function detectSshRemoteAfterRewrite(cwd, repo) {
-  try {
-    const out = execFileSync4("git", ["remote", "-v"], {
-      encoding: "utf-8",
-      cwd,
-      env: { ...process.env, ...insteadOfGitConfigEnv(repo) }
-    });
-    return detectSshRemoteFromOutput(out);
-  } catch {
-    return { hasSsh: true };
-  }
-}
-function repoIdentityFromSshDetection(result) {
-  if (!result.hasSsh || !result.sshRemoteUrl) return void 0;
-  const parsed = parseSshRemote(result.sshRemoteUrl);
-  return parsed ? { owner: parsed.owner, repo: parsed.repo } : void 0;
 }
 
 // src/hooks/session-start.ts
@@ -7877,7 +8468,7 @@ async function runSessionStart(deps = {}) {
   const managed = (deps.isManagedBox ?? isManagedBox)();
   if (!managed) {
     healLeakedGlobalGitConfig(
-      join13(
+      join17(
         deps.configDir ?? defaultConfigDir(),
         ".codex-global-gitconfig-healed"
       )
@@ -7958,7 +8549,8 @@ async function runSessionStart(deps = {}) {
         gitAuthorEmail: readResult.config?.gitAuthorEmail,
         ghConfigDir,
         helperPath: ensureStableHelper(configDir),
-        sshRewriteRepo
+        sshRewriteRepo,
+        extraHosts: wiringExtraHosts(configDir)
       });
     }
   };
@@ -8071,7 +8663,8 @@ async function runSessionStart(deps = {}) {
         gitAuthorEmail: activeConfig.gitAuthorEmail,
         ghConfigDir,
         helperPath: ensureStableHelper(configDir),
-        sshRewriteRepo
+        sshRewriteRepo,
+        extraHosts: wiringExtraHosts(configDir)
       });
     }
   }
@@ -8118,6 +8711,23 @@ function sessionStartAdditionalContext(messages) {
 }
 
 // bin/run-session-start.ts
+async function agentReportSessionStart(stdin) {
+  try {
+    const { config } = readConfig2();
+    await startAgentReportSession({
+      hookInput: stdin,
+      configDir: defaultConfigDir(),
+      plugin: "codex",
+      binary: "codex",
+      identity: config?.agentId && config.agentSecret && config.spellguardBaseUrl ? {
+        agentId: config.agentId,
+        agentSecret: config.agentSecret,
+        baseUrl: config.spellguardBaseUrl
+      } : null
+    });
+  } catch {
+  }
+}
 async function main() {
   let stdin = "";
   for await (const chunk of process.stdin) stdin += chunk;
@@ -8125,6 +8735,7 @@ async function main() {
   try {
     await runSessionStart();
     await sessionCapture;
+    await agentReportSessionStart(stdin);
     const additionalContext = sessionStartAdditionalContext(
       drainRenderedMessages()
     );

@@ -422,6 +422,75 @@
           "description": "Controls for continuous monitoring, anomaly detection, and incident response for AI-specific threats"
         }
       ]
+    },
+    // Change evidence (#2285, internal design notes). A
+    // requirement with `evidence` lists the parts of a change evidence export
+    // whose signed records support it. It is not an assessment of an
+    // organization's process. The Worker holds a copy of these requirements in
+    // services/change-evidence/parts.ts, and tests/policy-catalog fails when
+    // the two differ.
+    {
+      "id": "soc2-tsc",
+      "name": "SOC 2 Trust Services Criteria",
+      "publisher": "AICPA",
+      "description": "The Trust Services Criteria a SOC 2 examination reports against",
+      "url": "https://www.aicpa-cima.com/resources/download/2017-trust-services-criteria-with-revised-points-of-focus-2022",
+      "version": "2017, revised points of focus 2022",
+      "requirements": [
+        {
+          "identifier": "SOC2:CC8.1",
+          "title": "Change Management",
+          "description": "The organization authorizes, builds, configures, documents, tests, approves and puts in place changes to its systems, data and procedures",
+          "evidence": [
+            "commit_reports",
+            "request",
+            "agent_configuration",
+            "merge_checks",
+            "secret_scans",
+            "approvals",
+            "review_verdict"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "iso-27001",
+      "name": "ISO/IEC 27001:2022",
+      "publisher": "ISO/IEC",
+      "description": "Information security management systems, Annex A controls",
+      "url": "https://www.iso.org/standard/27001",
+      "version": "2022",
+      "requirements": [
+        {
+          "identifier": "ISO27001:A.8.32",
+          "title": "Change Management",
+          "description": "Changes to systems go through a change management procedure",
+          "evidence": [
+            "commit_reports",
+            "request",
+            "merge_checks",
+            "approvals",
+            "review_verdict"
+          ]
+        },
+        {
+          "identifier": "ISO27001:A.8.4",
+          "title": "Access to Source Code",
+          "description": "The organization controls who can read and write source code and development tools",
+          "evidence": [
+            "commit_reports",
+            "merge_checks",
+            "allowed_changes",
+            "push_records"
+          ]
+        },
+        {
+          "identifier": "ISO27001:A.8.15",
+          "title": "Logging",
+          "description": "The organization keeps logs of activity and exceptions, protects them and reviews them",
+          "evidence": ["integrity", "push_records"]
+        }
+      ]
     }
   ]
 }

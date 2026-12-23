@@ -1,9 +1,35 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { captureSessionStart } from '@spellguard/agent-control';
+import {
+  captureSessionStart,
+  startAgentReportSession,
+} from '@spellguard/agent-control';
+import { drainRenderedMessages } from '@spellguard/coding-agent-core/lib/render-message';
 import { runSessionStart } from '../src/hooks/session-start';
-import { drainRenderedMessages } from '../src/lib/render-message';
+import { defaultConfigDir, readConfig } from '../src/lib/config-store';
 import { sessionStartAdditionalContext } from '../src/lib/session-start-hook-output';
+
+async function agentReportSessionStart(stdin: string): Promise<void> {
+  try {
+    const { config } = readConfig();
+    await startAgentReportSession({
+      hookInput: stdin,
+      configDir: defaultConfigDir(),
+      plugin: 'codex',
+      binary: 'codex',
+      identity:
+        config?.agentId && config.agentSecret && config.spellguardBaseUrl
+          ? {
+              agentId: config.agentId,
+              agentSecret: config.agentSecret,
+              baseUrl: config.spellguardBaseUrl,
+            }
+          : null,
+    });
+  } catch {
+    // A session never fails because of its report key.
+  }
+}
 
 async function main() {
   let stdin = '';
@@ -28,6 +54,10 @@ async function main() {
     // SessionStart is exit 0 with no stdout).
     await runSessionStart();
     await sessionCapture;
+    // #2279: what this session states (model, permission mode), the
+    // framework's version, and the report key, registered with the
+    // agent's own secret. Bounded and never throws.
+    await agentReportSessionStart(stdin);
     const additionalContext = sessionStartAdditionalContext(
       drainRenderedMessages(),
     );

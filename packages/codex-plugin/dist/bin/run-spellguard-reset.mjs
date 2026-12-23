@@ -110,17 +110,17 @@ var require_node_gyp_build = __commonJS({
       ].filter(Boolean).join(" ");
       throw new Error("No native build was found for " + target + "\n    loaded from: " + dir + "\n");
       function resolve2(dir2) {
-        var tuples = readdirSync3(path.join(dir2, "prebuilds")).map(parseTuple);
+        var tuples = readdirSync4(path.join(dir2, "prebuilds")).map(parseTuple);
         var tuple = tuples.filter(matchTuple(platform3, arch)).sort(compareTuples)[0];
         if (!tuple) return;
         var prebuilds = path.join(dir2, "prebuilds", tuple.name);
-        var parsed = readdirSync3(prebuilds).map(parseTags);
+        var parsed = readdirSync4(prebuilds).map(parseTags);
         var candidates = parsed.filter(matchTags(runtime, abi));
         var winner = candidates.sort(compareTags(runtime))[0];
         if (winner) return path.join(prebuilds, winner.file);
       }
     };
-    function readdirSync3(dir) {
+    function readdirSync4(dir) {
       try {
         return fs.readdirSync(dir);
       } catch (err) {
@@ -128,7 +128,7 @@ var require_node_gyp_build = __commonJS({
       }
     }
     function getFirst(dir, filter) {
-      var files = readdirSync3(dir).filter(filter);
+      var files = readdirSync4(dir).filter(filter);
       return files[0] && path.join(dir, files[0]);
     }
     function matchBuild(name) {
@@ -4535,6 +4535,21 @@ function removeTrailingSlash(url) {
 }
 
 // ../agent-control/dist/index.mjs
+import {
+  closeSync,
+  constants as fsConstants,
+  fstatSync,
+  fsyncSync,
+  linkSync,
+  mkdirSync,
+  openSync,
+  readFileSync as readFileSync2,
+  readdirSync,
+  renameSync,
+  unlinkSync,
+  writeSync
+} from "node:fs";
+import { join as join3 } from "node:path";
 var A2A_TASK_STATES = [
   "SUBMITTED",
   "WORKING",
@@ -4593,6 +4608,31 @@ var TASK_SUMMARY_RESPONSE_KEYS = [
   ),
   "typeLabel",
   "stateLabel"
+];
+var GITHUB_GRANT_MEMBER_KEYS = [
+  "grant_id",
+  "installation_record_id",
+  "credential_id",
+  "scoped_token_id",
+  "agent_id",
+  "provider",
+  "kind",
+  "status",
+  "grant_revision",
+  "grant_set_revision",
+  "github_org_login",
+  "github_org_display_name",
+  "installation_id",
+  "expires_at",
+  "scoped_token",
+  "access",
+  "scope",
+  "provider_data"
+];
+var GITLAB_GRANT_MEMBER_KEYS = [
+  ...GITHUB_GRANT_MEMBER_KEYS,
+  "host",
+  "path_prefix"
 ];
 var AGENT_CONTROL_CLOSE_CODES = {
   NORMAL: 1e3,
@@ -4698,47 +4738,69 @@ function createManagementClient(opts) {
   client.use(auth);
   return client;
 }
+var REPORT_KEY_FILE = "report-key.json";
+var REPORT_KEY_PUBLIC_FILE = "report-key.pub";
+var REPORT_KEY_STATE_FILE = "report-key.state";
+var REPORT_KEY_FILES = [
+  REPORT_KEY_FILE,
+  REPORT_KEY_PUBLIC_FILE,
+  REPORT_KEY_STATE_FILE
+];
+function removeQuietly(path) {
+  try {
+    unlinkSync(path);
+  } catch {
+  }
+}
+function deleteReportKey(configDir) {
+  for (const name of REPORT_KEY_FILES) removeQuietly(join3(configDir, name));
+  try {
+    for (const name of readdirSync(configDir)) {
+      if (name.startsWith(".report-key.") && name.endsWith(".tmp")) {
+        removeQuietly(join3(configDir, name));
+      }
+    }
+  } catch {
+  }
+}
+
+// ../coding-agent-core/src/lib/render-message.ts
+var __renderedForTest = [];
+function formatRenderLine(input) {
+  const prefix = input.level === "error" ? "[spellguard error]" : input.level === "warn" ? "[spellguard warn]" : "[spellguard]";
+  return input.detail ? `${prefix} ${input.message} \u2014 ${input.detail}` : `${prefix} ${input.message}`;
+}
+function renderMessage(input) {
+  __renderedForTest.push(input);
+  process.stderr.write(`${formatRenderLine(input)}
+`);
+}
 
 // ../../node_modules/smol-toml/dist/stringify.js
 var HAS_WELLFORMED = !!"".isWellFormed;
-
-// src/lib/codex-shell-env-policy.ts
-function gitSlotKeys() {
-  const keys = ["GIT_CONFIG_COUNT"];
-  for (let i = 0; i <= 12; i++) {
-    keys.push(`GIT_CONFIG_KEY_${i}`, `GIT_CONFIG_VALUE_${i}`);
-  }
-  return keys;
-}
-var MANAGED_SET_KEYS = [
-  ...gitSlotKeys(),
-  "GH_CONFIG_DIR",
-  "GH_TOKEN",
-  "GITHUB_TOKEN"
-];
 
 // src/lib/config-store.ts
 import { randomUUID } from "node:crypto";
 import {
   chmodSync,
-  closeSync,
+  closeSync as closeSync2,
   copyFileSync,
   existsSync,
-  constants as fsConstants,
-  fstatSync,
-  fsyncSync,
-  linkSync,
+  constants as fsConstants2,
+  fstatSync as fstatSync2,
+  fsyncSync as fsyncSync2,
+  linkSync as linkSync2,
   lstatSync,
-  mkdirSync,
-  openSync,
+  mkdirSync as mkdirSync2,
+  openSync as openSync2,
   readFileSync,
-  readdirSync,
-  renameSync,
+  readdirSync as readdirSync2,
+  renameSync as renameSync2,
   rmSync,
   statSync,
   symlinkSync,
   writeFileSync,
-  writeSync
+  writeSync as writeSync2
 } from "node:fs";
 import { homedir, platform } from "node:os";
 import { dirname, join } from "node:path";
@@ -4758,17 +4820,17 @@ function defaultConfigPath() {
   return join(defaultConfigDir(), "config.json");
 }
 function readPrivateConfigFile(path) {
-  const flags = fsConstants.O_RDONLY | (platform() === "win32" ? 0 : fsConstants.O_NOFOLLOW);
-  const fd = openSync(path, flags);
+  const flags = fsConstants2.O_RDONLY | (platform() === "win32" ? 0 : fsConstants2.O_NOFOLLOW);
+  const fd = openSync2(path, flags);
   try {
-    const stat = fstatSync(fd);
+    const stat = fstatSync2(fd);
     if (!stat.isFile()) throw new Error("protected config path is not a file");
     if (platform() !== "win32" && (stat.mode & 63) !== 0) {
       throw new Error("protected config file permissions are too broad");
     }
     return readFileSync(fd, "utf8");
   } finally {
-    closeSync(fd);
+    closeSync2(fd);
   }
 }
 function gitTokensPath(dir = defaultConfigDir()) {
@@ -4894,19 +4956,23 @@ function clearConfig(path = defaultConfigPath(), testHooks = {}) {
     `${path}.tmp`,
     gitTokensPath(configDir),
     join(configDir, "gh-token"),
-    join(configDir, "gh")
+    join(configDir, "gh"),
+    // #2279: the report key belongs to the agent this reset removes. The next
+    // setup's agent makes and registers its own.
+    ...REPORT_KEY_FILES.map((file) => join(configDir, file))
   ]) {
     if (existsSync(resetArtifact)) {
       rmSync(resetArtifact, { force: true, recursive: true });
     }
   }
+  deleteReportKey(configDir);
 }
 function syncPath(path) {
-  const fd = openSync(path, "r");
+  const fd = openSync2(path, "r");
   try {
-    fsyncSync(fd);
+    fsyncSync2(fd);
   } finally {
-    closeSync(fd);
+    closeSync2(fd);
   }
 }
 function requireRealDirectory(path) {
@@ -4917,7 +4983,7 @@ function requireRealDirectory(path) {
 }
 function removeSiblingGenerations(generations, activeName) {
   requireRealDirectory(generations);
-  for (const entry of readdirSync(generations, { withFileTypes: true })) {
+  for (const entry of readdirSync2(generations, { withFileTypes: true })) {
     if (entry.name === activeName) continue;
     const candidate = join(generations, entry.name);
     if (dirname(candidate) !== generations) {
@@ -4938,12 +5004,12 @@ function invalidateActiveGithubGrantGeneration(configDir, testHooks = {}, config
   const deliveryId = randomUUID();
   const generationName = `0-${deliveryId}`;
   const generation = join(generations, generationName);
-  mkdirSync(root, { recursive: true, mode: 448 });
+  mkdirSync2(root, { recursive: true, mode: 448 });
   requireRealDirectory(root);
-  if (!existsSync(generations)) mkdirSync(generations, { mode: 448 });
+  if (!existsSync(generations)) mkdirSync2(generations, { mode: 448 });
   requireRealDirectory(generations);
-  mkdirSync(generation, { mode: 448 });
-  mkdirSync(join(generation, "tokens"), { mode: 448 });
+  mkdirSync2(generation, { mode: 448 });
+  mkdirSync2(join(generation, "tokens"), { mode: 448 });
   let agentId = configuredAgentId;
   if (!agentId) {
     try {
@@ -4978,28 +5044,16 @@ function invalidateActiveGithubGrantGeneration(configDir, testHooks = {}, config
   testHooks.beforeV5Activation?.();
   const pendingCurrent = join(root, `.current.${randomUUID()}.tmp`);
   symlinkSync(join("generations", generationName), pendingCurrent);
-  renameSync(pendingCurrent, join(root, "current"));
+  renameSync2(pendingCurrent, join(root, "current"));
   syncPath(root);
   testHooks.afterV5Activation?.();
   testHooks.beforeV5Cleanup?.();
   removeSiblingGenerations(generations, generationName);
 }
 
-// src/lib/render-message.ts
-var __renderedForTest = [];
-function formatRenderLine(input) {
-  const prefix = input.level === "error" ? "[spellguard error]" : input.level === "warn" ? "[spellguard warn]" : "[spellguard]";
-  return input.detail ? `${prefix} ${input.message} \u2014 ${input.detail}` : `${prefix} ${input.message}`;
-}
-function renderMessage(input) {
-  __renderedForTest.push(input);
-  process.stderr.write(`${formatRenderLine(input)}
-`);
-}
-
 // src/lib/stop-daemons.ts
-import { readFileSync as readFileSync3, readdirSync as readdirSync2, unlinkSync as unlinkSync2 } from "node:fs";
-import { join as join3 } from "node:path";
+import { readFileSync as readFileSync4, readdirSync as readdirSync3, unlinkSync as unlinkSync3 } from "node:fs";
+import { join as join4 } from "node:path";
 
 // src/lib/daemon-spawn.ts
 import {
@@ -5009,12 +5063,12 @@ import {
 import {
   chmodSync as chmodSync2,
   existsSync as existsSync2,
-  mkdirSync as mkdirSync2,
-  readFileSync as readFileSync2,
+  mkdirSync as mkdirSync3,
+  readFileSync as readFileSync3,
   realpathSync,
-  renameSync as renameSync2,
+  renameSync as renameSync3,
   rmSync as rmSync2,
-  unlinkSync,
+  unlinkSync as unlinkSync2,
   writeFileSync as writeFileSync2
 } from "node:fs";
 import { platform as platform2 } from "node:os";
@@ -5029,7 +5083,7 @@ function daemonHealthFilePath(configDir, agentId) {
 function readDaemonHealth(configDir, agentId) {
   try {
     const value = JSON.parse(
-      readFileSync2(daemonHealthFilePath(configDir, agentId), "utf8")
+      readFileSync3(daemonHealthFilePath(configDir, agentId), "utf8")
     );
     if (!isDaemonHealthRecord(value)) return null;
     return value;
@@ -5045,7 +5099,7 @@ function isDaemonHealthRecord(value) {
 function processExists(pid) {
   if (platform2() === "linux") {
     try {
-      const stat = readFileSync2(`/proc/${pid}/stat`, "utf8");
+      const stat = readFileSync3(`/proc/${pid}/stat`, "utf8");
       const closeParen = stat.lastIndexOf(")");
       if (closeParen >= 0) {
         const state = stat.slice(closeParen + 2).trim().split(/\s+/, 1)[0];
@@ -5065,15 +5119,15 @@ function readProcessSnapshot(pid) {
   if (!processExists(pid)) return null;
   if (platform2() === "linux") {
     try {
-      const stat = readFileSync2(`/proc/${pid}/stat`, "utf8");
+      const stat = readFileSync3(`/proc/${pid}/stat`, "utf8");
       const closeParen = stat.lastIndexOf(")");
       if (closeParen < 0) return null;
       const fields = stat.slice(closeParen + 2).trim().split(/\s+/);
       const startToken = fields[19];
       if (!startToken) return null;
-      const argv = readFileSync2(`/proc/${pid}/cmdline`).toString("utf8").split("\0").filter(Boolean);
+      const argv = readFileSync3(`/proc/${pid}/cmdline`).toString("utf8").split("\0").filter(Boolean);
       const environment = Object.fromEntries(
-        readFileSync2(`/proc/${pid}/environ`).toString("utf8").split("\0").filter(Boolean).map((entry) => {
+        readFileSync3(`/proc/${pid}/environ`).toString("utf8").split("\0").filter(Boolean).map((entry) => {
           const index = entry.indexOf("=");
           return index < 0 ? [entry, ""] : [entry.slice(0, index), entry.slice(index + 1)];
         })
@@ -5173,20 +5227,20 @@ function flagValue(argv, flag) {
 
 // src/lib/stop-daemons.ts
 function stopLocalDaemons(opts) {
-  const dir = join3(opts?.configDir ?? defaultConfigDir(), "agents");
+  const dir = join4(opts?.configDir ?? defaultConfigDir(), "agents");
   const kill = opts?.killImpl ?? process.kill.bind(process);
   let entries;
   try {
-    entries = readdirSync2(dir).filter((f) => f.endsWith(".pid"));
+    entries = readdirSync3(dir).filter((f) => f.endsWith(".pid"));
   } catch {
     return [];
   }
   const stopped = [];
   for (const f of entries) {
-    const p = join3(dir, f);
+    const p = join4(dir, f);
     let pid;
     try {
-      pid = Number.parseInt(readFileSync3(p, "utf8").trim(), 10);
+      pid = Number.parseInt(readFileSync4(p, "utf8").trim(), 10);
     } catch {
       continue;
     }
@@ -5208,7 +5262,7 @@ function stopLocalDaemons(opts) {
     if (!signalled) continue;
     stopped.push(pid);
     try {
-      unlinkSync2(p);
+      unlinkSync3(p);
     } catch {
     }
   }

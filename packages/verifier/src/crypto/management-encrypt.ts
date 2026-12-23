@@ -144,6 +144,100 @@ export function initManagementEncryptionKey(): boolean {
 }
 
 /**
+ * The management archive key this process wraps to, or null when archive
+ * encryption is off. The sealed archive refuses to seal to it: a record sealed
+ * to a key Spellguard holds is not sealed (internal design notes).
+ */
+export function getManagementArchivePublicKey(): Uint8Array | null {
+  return managementX25519PublicKey
+    ? Uint8Array.from(managementX25519PublicKey)
+    : null;
+}
+
+const X25519_FIELD = (1n << 255n) - 19n;
+
+/**
+ * The canonical encoding of a 32-byte X25519 value, as X25519 reads it: the
+ * top bit masked, u reduced mod p. A key written non-canonically names the
+ * same point; the refusal list holds this form.
+ */
+function canonicalX25519(raw: Uint8Array): Uint8Array {
+  let u = 0n;
+  for (let i = 31; i >= 0; i--) {
+    u = (u << 8n) | BigInt(i === 31 ? raw[i] & 0x7f : raw[i]);
+  }
+  u %= X25519_FIELD;
+  const out = new Uint8Array(32);
+  for (let i = 0; i < 32; i++) {
+    out[i] = Number(u & 0xffn);
+    u >>= 8n;
+  }
+  return out;
+}
+
+/**
+ * Every X25519 key Spellguard holds the private half of that this process
+ * can name: from Management's keys, the archive key it wraps to, and the
+ * X25519 form of each Ed25519 Management key it is configured with (the
+ * signing key, its previous value, and the legacy combined key, even when a
+ * dedicated archive key is set: Management still holds those private keys).
+ * The sealed archive refuses to seal to any of them. Best effort by nature;
+ * the guarantee rests on Management's registration checks and the owner's
+ * proof of possession.
+ */
+export function getSpellguardArchivePublicKeys(): Uint8Array[] {
+  const keys: Uint8Array[] = [];
+  if (managementX25519PublicKey) {
+    const raw = managementX25519PublicKey;
+    const canonical = canonicalX25519(raw);
+    if (canonical.some((b, i) => b !== raw[i])) {
+      console.warn(
+        '[ManagementEncrypt] management archive key is not a canonical X25519 encoding; its canonical form is refused',
+      );
+    }
+    keys.push(canonical);
+  }
+  for (const name of [
+    'MANAGEMENT_PUBLIC_KEY',
+    'MANAGEMENT_PUBLIC_KEY_PREVIOUS',
+    'MANAGEMENT_SIGNING_PUBLIC_KEY',
+    'MANAGEMENT_SIGNING_PUBLIC_KEY_PREVIOUS',
+  ]) {
+    const value = process.env[name]?.trim();
+    if (!value) continue;
+    try {
+      keys.push(ed25519.utils.toMontgomery(extractEd25519PublicKey(value)));
+    } catch {
+      // Not an Ed25519 key; nothing to refuse for it.
+    }
+  }
+  // Spellguard support's disclosure keys, current and retired
+  // (internal design notes): a record sealed to one would
+  // be readable by support without any disclosure.
+  const support = [
+    process.env.SUPPORT_DISCLOSURE_PUBLIC_KEY ?? '',
+    ...(process.env.SUPPORT_DISCLOSURE_RETIRED_PUBLIC_KEYS ?? '').split(','),
+  ];
+  for (const value of support) {
+    const hex = value.trim().toLowerCase();
+    if (!/^[0-9a-f]{64}$/.test(hex)) continue;
+    const raw = Uint8Array.from({ length: 32 }, (_, i) =>
+      Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16),
+    );
+    // A non-canonical encoding would slip past the exact-bytes comparison:
+    // refuse its canonical form, and say so.
+    const canonical = canonicalX25519(raw);
+    if (canonical.some((b, i) => b !== raw[i])) {
+      console.warn(
+        '[ManagementEncrypt] a SUPPORT_DISCLOSURE_* key is not a canonical X25519 encoding; its canonical form is refused',
+      );
+    }
+    keys.push(canonical);
+  }
+  return keys;
+}
+
+/**
  * Check whether management encryption is available.
  */
 export function isManagementEncryptionEnabled(): boolean {

@@ -106,6 +106,8 @@ import { getAgentPolicies } from '../management/policy-cache';
 import { reportBilateralEvent } from '../management/reporter';
 import { signRequest } from '../management/request-signer';
 import { isValidCorrelationId } from '../session/keys';
+import { rowSealOf } from './archive-seal';
+import { scrubCheckForRow } from './check-scrub';
 import {
   type ContentEvaluateResponse,
   buildVerdict,
@@ -2624,26 +2626,10 @@ type PolicyChecks = NonNullable<Parameters<typeof reportBilateralEvent>[2]>;
 /**
  * The checks as a runtime row keeps them: which policy decided what, with
  * each detection's type and confidence only. An engine's message, spans and
- * evidence can quote the content, so they are left out.
+ * evidence can quote the content, so they are left out (`check-scrub.ts`).
  */
 function checksForRow(checks: PolicyChecks): PolicyChecks {
-  return checks.map((check) => ({
-    policyId: check.policyId,
-    policyName: check.policyName,
-    policyLevel: check.policyLevel,
-    ...(check.policyType ? { policyType: check.policyType } : {}),
-    ...(check.severity ? { severity: check.severity } : {}),
-    decision: check.decision,
-    responseLevel: check.responseLevel,
-    detections: check.detections.map((d) => ({
-      type: d.type,
-      confidence: d.confidence,
-      ...(d.advisory ? { advisory: true } : {}),
-    })),
-    obligations: check.obligations,
-    durationMs: check.durationMs,
-    ...(check.retryAfter !== undefined ? { retryAfter: check.retryAfter } : {}),
-  }));
+  return checks.map(scrubCheckForRow);
 }
 
 interface LegRecord {
@@ -2666,6 +2652,12 @@ interface LegRecord {
  * One audit row, written against the agent the box map named. It records
  * where the leg went and what was decided, never what it carried: no body,
  * no header value, no query string (only whether there was one).
+ *
+ * For an organization that is sealed, or whose state is unknown
+ * (internal design notes), the row also drops an opaque body's
+ * SHA-256, a plain hash of content this Verifier never saw and so can't key,
+ * and hands the reporter the full checks, which it seals to the organization
+ * before scrubbing them by the same rule as `checksForRow`.
  */
 function recordLeg(rec: LegRecord): void {
   const { req, context } = rec;
@@ -2677,10 +2669,16 @@ function recordLeg(rec: LegRecord): void {
     : undefined;
   const windowed =
     body !== undefined && (body.mode === 'window' || body.mode === 'stream');
+  const commitment = makeCommitment(
+    context.agentId,
+    rec.content,
+    correlationId,
+  );
+  const sealed = rowSealOf(commitment, context.agentId).state !== 'off';
   reportBilateralEvent(
-    makeCommitment(context.agentId, rec.content, correlationId),
+    commitment,
     rec.verdict.responseLevel,
-    checksForRow(rec.checks),
+    sealed ? rec.checks : checksForRow(rec.checks),
     rec.direction,
     context.agentId,
     RUNTIME_INSPECT_EVENT_TYPE,
@@ -2719,7 +2717,7 @@ function recordLeg(rec: LegRecord): void {
               ? {
                   mode: 'opaque',
                   totalBytes: body.totalBytes,
-                  sha256: body.sha256,
+                  ...(sealed ? {} : { sha256: body.sha256 }),
                   ...(body.protocol ? { protocol: body.protocol } : {}),
                 }
               : {

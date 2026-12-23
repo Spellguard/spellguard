@@ -224,8 +224,23 @@ export type GithubGrantScope =
 export interface GithubGrantCredentialDescriptor
   extends Omit<
     GithubCredentialDescriptor,
-    'scope_summary' | 'github_org_login' | 'installation_id' | 'status'
+    | 'provider'
+    | 'scope_summary'
+    | 'github_org_login'
+    | 'installation_id'
+    | 'status'
   > {
+  provider: 'github' | 'gitlab';
+  /**
+   * Required when `provider === 'gitlab'`; MUST be absent when
+   * `provider === 'github'`. Lowercase hostname (e.g. `gitlab.com`).
+   */
+  host?: string;
+  /**
+   * Required when `provider === 'gitlab'`; MUST be absent when
+   * `provider === 'github'`. Lowercase canonical GitLab group path prefix.
+   */
+  path_prefix?: string;
   grant_id: string;
   scoped_token_id: string;
   installation_record_id: string;
@@ -2491,6 +2506,67 @@ export function parseServerFrame(text: string): ServerFrame | null {
   return obj as unknown as ServerFrame;
 }
 
+const GITHUB_GRANT_MEMBER_KEYS = [
+  'grant_id',
+  'installation_record_id',
+  'credential_id',
+  'scoped_token_id',
+  'agent_id',
+  'provider',
+  'kind',
+  'status',
+  'grant_revision',
+  'grant_set_revision',
+  'github_org_login',
+  'github_org_display_name',
+  'installation_id',
+  'expires_at',
+  'scoped_token',
+  'access',
+  'scope',
+  'provider_data',
+] as const;
+
+const GITLAB_GRANT_MEMBER_KEYS = [
+  ...GITHUB_GRANT_MEMBER_KEYS,
+  'host',
+  'path_prefix',
+] as const;
+
+const GITLAB_HOST_RE = /^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/;
+const PATH_SEGMENT_RE = /^[a-z0-9._-]+$/;
+
+function isValidGitlabGrantHost(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  if (
+    value === 'github.com' ||
+    value === 'gist.github.com' ||
+    !GITLAB_HOST_RE.test(value)
+  ) {
+    return false;
+  }
+  const labels = value.split('.');
+  if (labels.length < 2) return false;
+  return labels.every(
+    (label) =>
+      label.length >= 1 &&
+      label.length <= 63 &&
+      !label.startsWith('-') &&
+      !label.endsWith('-'),
+  );
+}
+
+function isValidCanonicalPathSegment(segment: string): boolean {
+  return PATH_SEGMENT_RE.test(segment) && segment !== '.' && segment !== '..';
+}
+
+function isValidGitlabPathPrefix(value: unknown): value is string {
+  if (typeof value !== 'string' || value.length === 0) return false;
+  if (value !== value.toLowerCase()) return false;
+  if (value.startsWith('/') || value.endsWith('/')) return false;
+  return value.split('/').every(isValidCanonicalPathSegment);
+}
+
 function isGithubGrantsBundle(value: Obj): boolean {
   if (
     !hasOnlyKeys(value, [
@@ -2516,35 +2592,21 @@ function isGithubGrantsBundle(value: Obj): boolean {
   const installationIds = new Set<string>();
   const credentialIds = new Set<string>();
   const scopedTokenIds = new Set<string>();
-  const numericInstallationIds = new Set<number>();
-  const owners = new Set<string>();
+  const forgeInstallationIds = new Set<string>();
+  const locations = new Set<string>();
   let memberAgentId: string | undefined;
   for (const raw of value.credentials) {
     if (!isPlainObject(raw)) return false;
+    const provider = raw.provider;
+    if (provider !== 'github' && provider !== 'gitlab') return false;
+    const isGitlab = provider === 'gitlab';
     const scope = raw.scope;
     const providerData = raw.provider_data;
     if (
-      !hasOnlyKeys(raw, [
-        'grant_id',
-        'installation_record_id',
-        'credential_id',
-        'scoped_token_id',
-        'agent_id',
-        'provider',
-        'kind',
-        'status',
-        'grant_revision',
-        'grant_set_revision',
-        'github_org_login',
-        'github_org_display_name',
-        'installation_id',
-        'expires_at',
-        'scoped_token',
-        'access',
-        'scope',
-        'provider_data',
-      ]) ||
-      raw.provider !== 'github' ||
+      !hasOnlyKeys(
+        raw,
+        isGitlab ? GITLAB_GRANT_MEMBER_KEYS : GITHUB_GRANT_MEMBER_KEYS,
+      ) ||
       raw.kind !== 'issued' ||
       raw.status !== 'valid' ||
       typeof raw.grant_id !== 'string' ||
@@ -2556,7 +2618,8 @@ function isGithubGrantsBundle(value: Obj): boolean {
       // NOT a UUID, unlike the four relational ids around it. This is GitHub's
       // INSTALLATION-TOKEN id — a number the mint path stringifies
       // (`scopedTokenId()` in `services/github/github-api.ts`) into the `text`
-      // column `credentials.scoped_token_id`; real rows look like `5249971925`.
+      // column `credentials.scoped_token_id`; real rows look like `5249971925`
+      // (or `glpat_<tokenId>` for GitLab).
       // A UUID test here rejected every bundle the server actually sends, so a
       // marked agent's credential store stayed empty and git kept 401ing. It is
       // an OPAQUE identifier everywhere else in the codebase (the API contract
@@ -2592,10 +2655,10 @@ function isGithubGrantsBundle(value: Obj): boolean {
       ]) ||
       typeof providerData.github_user_id !== 'number' ||
       !Number.isSafeInteger(providerData.github_user_id) ||
-      // Strictly positive: no GitHub account has id 0, and 0 is precisely the
-      // placeholder a missing identity used to produce server-side. The
-      // plugins write this into the box's real git config, so a bundle whose
-      // committer resolves to nobody is refused at the boundary too.
+      // Strictly positive: no GitHub/GitLab account has id 0, and 0 is
+      // precisely the placeholder a missing identity used to produce
+      // server-side. The plugins write this into the box's real git config, so
+      // a bundle whose committer resolves to nobody is refused at the boundary.
       providerData.github_user_id <= 0 ||
       typeof providerData.github_login !== 'string' ||
       providerData.github_login.trim().length === 0 ||
@@ -2609,43 +2672,79 @@ function isGithubGrantsBundle(value: Obj): boolean {
       providerData.git_author_email.trim().length === 0
     )
       return false;
+
     const owner = raw.github_org_login as string;
-    const validScope =
-      (scope.mode === 'all' && hasOnlyKeys(scope, ['mode'])) ||
-      (scope.mode === 'selected' &&
-        hasOnlyKeys(scope, ['mode', 'repository_names']) &&
-        Array.isArray(scope.repository_names) &&
-        scope.repository_names.length > 0 &&
-        scope.repository_names.every((name) => {
-          if (typeof name !== 'string' || name !== name.toLowerCase())
-            return false;
-          const parts = name.split('/');
-          return (
-            parts.length === 2 &&
-            parts[0] === owner.toLowerCase() &&
-            parts[1].length > 0
-          );
-        }) &&
-        new Set(scope.repository_names).size === scope.repository_names.length);
+    let locationKey: string;
+    let validScope: boolean;
+
+    if (isGitlab) {
+      if (
+        !isValidGitlabGrantHost(raw.host) ||
+        !isValidGitlabPathPrefix(raw.path_prefix) ||
+        owner.toLowerCase() !== raw.path_prefix
+      ) {
+        return false;
+      }
+      const prefix = raw.path_prefix;
+      validScope =
+        (scope.mode === 'all' && hasOnlyKeys(scope, ['mode'])) ||
+        (scope.mode === 'selected' &&
+          hasOnlyKeys(scope, ['mode', 'repository_names']) &&
+          Array.isArray(scope.repository_names) &&
+          scope.repository_names.length > 0 &&
+          scope.repository_names.every((name) => {
+            if (typeof name !== 'string' || name !== name.toLowerCase())
+              return false;
+            if (!name.startsWith(`${prefix}/`)) return false;
+            const parts = name.split('/');
+            return (
+              parts.length >= 2 && parts.every(isValidCanonicalPathSegment)
+            );
+          }) &&
+          new Set(scope.repository_names).size ===
+            scope.repository_names.length);
+      locationKey = `${raw.host}/${prefix}`;
+    } else {
+      validScope =
+        (scope.mode === 'all' && hasOnlyKeys(scope, ['mode'])) ||
+        (scope.mode === 'selected' &&
+          hasOnlyKeys(scope, ['mode', 'repository_names']) &&
+          Array.isArray(scope.repository_names) &&
+          scope.repository_names.length > 0 &&
+          scope.repository_names.every((name) => {
+            if (typeof name !== 'string' || name !== name.toLowerCase())
+              return false;
+            const parts = name.split('/');
+            return (
+              parts.length === 2 &&
+              parts[0] === owner.toLowerCase() &&
+              parts[1].length > 0
+            );
+          }) &&
+          new Set(scope.repository_names).size ===
+            scope.repository_names.length);
+      locationKey = `github.com/${owner.toLowerCase()}`;
+    }
+
     if (!validScope) return false;
-    const normalizedLogin = owner.toLowerCase();
+    const forgeInstallationKey = `${provider}:${raw.installation_id}`;
     if (
       grantIds.has(raw.grant_id) ||
       installationIds.has(raw.installation_record_id) ||
       credentialIds.has(raw.credential_id) ||
       scopedTokenIds.has(raw.scoped_token_id) ||
-      numericInstallationIds.has(raw.installation_id) ||
+      forgeInstallationIds.has(forgeInstallationKey) ||
       (memberAgentId !== undefined && memberAgentId !== raw.agent_id) ||
-      owners.has(normalizedLogin)
+      locations.has(locationKey)
     )
       return false;
     grantIds.add(raw.grant_id);
     installationIds.add(raw.installation_record_id);
     credentialIds.add(raw.credential_id);
     scopedTokenIds.add(raw.scoped_token_id);
-    numericInstallationIds.add(raw.installation_id);
+    forgeInstallationIds.add(forgeInstallationKey);
     memberAgentId = raw.agent_id;
-    owners.add(normalizedLogin);
+    locations.add(locationKey);
   }
   return true;
 }
@@ -2757,3 +2856,10 @@ export const AGENT_SUSPENDED_CLOSE_REASON = 'quarantined';
  * it would read an unknown 4423 as a transient drop and keep its credentials.
  */
 export const AGENT_SUSPEND_CAPABILITY = 'agent_suspend_v1';
+
+/**
+ * Capability advertised alongside `github_grant_bundle_v1` in `ResumeFrame`
+ * when a client can parse and apply `provider: 'gitlab'` members (with `host`
+ * and `path_prefix`) inside V5 `github_grants_bundle` frames.
+ */
+export const GITLAB_GRANT_BUNDLE_CAPABILITY = 'gitlab_grant_bundle_v1';

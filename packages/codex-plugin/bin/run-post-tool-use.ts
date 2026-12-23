@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { hookStatedValues } from '@spellguard/agent-control';
 import { runPostToolUse } from '../src/hooks/post-tool-use-observation';
+import { defaultConfigDir } from '../src/lib/config-store';
 import { reconcileDaemonForActiveHook } from '../src/lib/daemon-hook-reconcile';
 import { adaptHookPayload } from '../src/lib/hook-payload-adapter';
+import { flushSecretScanSpool } from '../src/lib/push-secret-scan';
 
 async function main() {
   let stdin = '';
@@ -39,7 +42,21 @@ async function main() {
         );
       }
     }
-    const result = await runPostToolUse(adapted);
+    // #2279: the model and permission mode this hook input states.
+    const result = await runPostToolUse({
+      ...adapted,
+      hookStated: hookStatedValues(payload),
+      reportConfigDir: defaultConfigDir(),
+    });
+    // After a push, send the secret scan reports a failed send left in the
+    // spool (#2277): at most 50, for at most one second.
+    if (adapted.githubPushes?.length) {
+      await flushSecretScanSpool({
+        baseUrl: adapted.endpoint.replace(/\/v1\/observations\/?$/, ''),
+        agentId: adapted.agentId,
+        agentSecret: adapted.agentSecret,
+      }).catch(() => null);
+    }
     if (process.env.SPELLGUARD_HOOK_TRACE) {
       process.stderr.write(
         `[trace] runPostToolUse result: ${JSON.stringify(result).slice(0, 200)}\n`,

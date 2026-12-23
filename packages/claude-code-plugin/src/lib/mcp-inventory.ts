@@ -22,7 +22,7 @@ import {
   type McpServerSummary,
   boundMcpServers,
   summarizeMcpServer,
-} from './mcp-server-summary';
+} from '@spellguard/coding-agent-core/lib/mcp-server-summary';
 
 /** `~/.claude.json` carries per-project history and can grow; cap the read. */
 const MAX_CONFIG_BYTES = 32 * 1024 * 1024;

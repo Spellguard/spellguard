@@ -70,7 +70,7 @@ func readKeys(ctx context.Context, client *http.Client, m *Manifest, findings *f
 	if resp.status != http.StatusOK {
 		hint := ""
 		if resp.status == http.StatusForbidden {
-			hint = fmt.Sprintf(" (the export's links expire at %s; export again if they have expired)", m.URLsExpireAt)
+			hint = fmt.Sprintf(" (the export's links expire at %s; export again if they have expired)", inert(m.URLsExpireAt))
 		}
 		return trustedKeys{}, fmt.Errorf("the keys listing returned HTTP %d%s", resp.status, hint)
 	}

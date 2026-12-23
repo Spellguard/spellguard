@@ -3,16 +3,19 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { createManagementClient } from '@spellguard/agent-control';
-import type { StatusResponse } from '../hooks/session-start';
-import { markConfigRevoked, readConfig } from '../lib/config-store';
-import { clearGitConfigEnv } from '../lib/env-file-writer';
-import { type RepoTuple, loadUserAllowlist } from '../lib/observation-scope';
-import { renderMessage } from '../lib/render-message';
+import {
+  type RepoTuple,
+  loadUserAllowlist,
+} from '@spellguard/coding-agent-core/lib/observation-scope';
+import { renderMessage } from '@spellguard/coding-agent-core/lib/render-message';
 import {
   readScopeCache,
   shouldRefreshCache,
   writeScopeCache,
-} from '../lib/scope-cache';
+} from '@spellguard/coding-agent-core/lib/scope-cache';
+import type { StatusResponse } from '../hooks/session-start';
+import { markConfigRevoked, readConfig } from '../lib/config-store';
+import { clearGitConfigEnv } from '../lib/env-file-writer';
 
 export interface MonitorTickDeps {
   fetchImpl?: typeof fetch;

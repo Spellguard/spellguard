@@ -11,6 +11,7 @@
  * the poll interval (default 30s) rather than waiting for the 5-minute TTL.
  */
 
+import { observeSealState } from '../proxy/archive-seal-state';
 import type { ResolvedPolicyConfig } from '../proxy/policy-evaluator-types';
 import { getLocalAgentPolicies } from './local-policies';
 import { signRequest } from './request-signer';
@@ -144,6 +145,20 @@ async function fetchPoliciesRetryingOnce(
   }
 }
 
+function cachePolicyConfig(
+  agentId: string,
+  config: ResolvedPolicyConfig,
+  changeKey = buildChangeKey(config),
+): void {
+  cache.set(agentId, {
+    config,
+    fetchedAt: Date.now(),
+    version: config.version,
+    changeKey,
+  });
+  observeSealState(config);
+}
+
 async function pollAllAgents(): Promise<void> {
   if (polling) return;
   polling = true;
@@ -162,12 +177,7 @@ async function pollAllAgents(): Promise<void> {
           );
         }
 
-        cache.set(agentId, {
-          config,
-          fetchedAt: Date.now(),
-          version: config.version,
-          changeKey: newKey,
-        });
+        cachePolicyConfig(agentId, config, newKey);
       } catch {
         // Fail-open: silently keep stale cache for this agent
       }
@@ -251,12 +261,7 @@ export async function lookupAgentPolicies(
       );
     }
 
-    cache.set(agentId, {
-      config,
-      fetchedAt: Date.now(),
-      version: config.version,
-      changeKey: newKey,
-    });
+    cachePolicyConfig(agentId, config, newKey);
 
     // Ensure the background poller is running
     startPolicyPoller();
@@ -312,12 +317,7 @@ export async function refreshAgentAuditBinding(
     const config = await fetchPolicies(agentId);
     const binding = auditBindingFromConfig(config, agentId);
     if (!config || !binding) return null;
-    cache.set(agentId, {
-      config,
-      fetchedAt: Date.now(),
-      version: config.version,
-      changeKey: buildChangeKey(config),
-    });
+    cachePolicyConfig(agentId, config);
     startPolicyPoller();
     return binding;
   } catch {
@@ -341,6 +341,35 @@ export function getAgentAuditBinding(
     if (binding) return binding;
   }
   return null;
+}
+
+/**
+ * How old the last bundle may be when a synchronous leg reads its seal state
+ * (internal design notes, "Recipients and seal state"): the
+ * 10-minute grace the sealed intervals already allow a Verifier to learn the
+ * mode. The poller refreshes every 30 seconds and a leg refetches after the
+ * 5-minute TTL, so only refreshes that kept failing leave a bundle older than
+ * this. It is then no longer current policy data, and reads as unknown.
+ */
+export const CACHED_SEAL_STATE_MAX_AGE_MS = 10 * 60 * 1000;
+
+/**
+ * The last policies Management sent for an agent, or null when none were
+ * ever fetched or the last is older than CACHED_SEAL_STATE_MAX_AGE_MS. For a
+ * synchronous decision that must not wait on Management (the archive seal
+ * state of a commitment made mid-request); every caller that can wait uses
+ * `getAgentPolicies`. Null makes that seal state unknown, which changes only
+ * the audit row (an unverifiable commitment, scrubbed checks), never whether
+ * traffic passes.
+ */
+export function getCachedPolicyConfig(
+  agentId: string,
+): ResolvedPolicyConfig | null {
+  const entry = cache.get(agentId);
+  if (!entry || Date.now() - entry.fetchedAt > CACHED_SEAL_STATE_MAX_AGE_MS) {
+    return null;
+  }
+  return entry.config;
 }
 
 /**

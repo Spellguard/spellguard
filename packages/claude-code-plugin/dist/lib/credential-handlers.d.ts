@@ -1,6 +1,6 @@
 import type { ConfigUpdatedFrame, CredentialDeliveredFrame, CredentialRevokedFrame, CredentialRotatedFrame } from '@spellguard/agent-control';
+import type { RepoIdentity } from '@spellguard/coding-agent-core/lib/git-insteadof-rules';
 import type { ReadConfigResult, SpellguardConfig } from './config-store';
-import type { RepoIdentity } from './git-insteadof-rules';
 export interface CredentialHandlerDeps {
     /** Path to the CLAUDE_ENV_FILE that receives git credential-helper exports. */
     envFilePath: string;

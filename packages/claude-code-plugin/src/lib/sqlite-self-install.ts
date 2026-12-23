@@ -20,14 +20,14 @@
 // degraded" note and continues.
 //
 // IMPORTANT (parity): this file is byte-identical between the claude-code and
-// codex plugins (see scripts/verify-codex-claude-parity.sh). Keep it neutral —
+// codex plugins (tests/unit/plugin/shared-file-parity.test.ts holds them so). Keep it neutral —
 // no framework-specific strings.
 
 import { spawn } from 'node:child_process';
 import { accessSync, constants as fsConstants, mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { hasUsableSqliteBackend } from './sqlite-backend';
+import { hasUsableSqliteBackend } from '@spellguard/coding-agent-core/lib/sqlite-backend';
 
 // Only these three packages — better-sqlite3 + its runtime transitives — are
 // installed. `bindings` is required by better-sqlite3/lib/database.js and it in

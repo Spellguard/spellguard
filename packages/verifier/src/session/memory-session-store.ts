@@ -7,7 +7,9 @@
  * same first-assertion rule, the same idle TTL (checked when a session is
  * opened). It is not encrypted, because nothing here is at rest, and it is
  * lost when the process exits. The number of sessions held is bounded; the
- * least recently opened one is dropped first.
+ * least recently opened one is dropped first. A sealed organization's session
+ * keys its digests and ages out its text (`SessionOpenOptions`), checked
+ * whenever the session is used.
  */
 
 import {
@@ -15,13 +17,18 @@ import {
   type SessionHandle,
   type SessionImageInput,
   type SessionImageMeta,
+  type SessionImageRef,
   type SessionImageRefusal,
   SessionInputError,
+  type SessionOpenOptions,
   type SessionPartsFilter,
   type SessionStore,
 } from './session-store';
 import {
+  type DigestKey,
   MAX_PART_LABEL_CHARS,
+  SEALED_SESSION_MAX_AGE_MS,
+  SESSION_DIGEST_KEY_BYTES,
   SESSION_IMAGE_LIMITS,
   SESSION_LIMITS,
   type SessionFact,
@@ -29,6 +36,8 @@ import {
   type SessionLimits,
   type SessionPart,
   type SessionPartInput,
+  hmacSha256Hex,
+  importDigestKey,
   normalizeFrom,
   sha256Hex,
   shouldReplaceFact,
@@ -53,6 +62,11 @@ interface MemorySession {
   bytes: number;
   nextSeq: number;
   touchedAt: number;
+  /**
+   * Set once the session is opened for a sealed organization: its random
+   * digest key, kept only here and dropped with the session.
+   */
+  digestKey?: Promise<DigestKey>;
 }
 
 export function createMemorySessionStore(
@@ -92,11 +106,48 @@ export function createMemorySessionStore(
   }
 
   return {
-    async open(key: string): Promise<SessionHandle> {
+    async open(
+      key: string,
+      options: SessionOpenOptions = {},
+    ): Promise<SessionHandle> {
       const session = load(key);
-      return new MemorySessionHandle(key, session, limits, now);
+      // A session once sealed stays so: a handle opened without a sealed
+      // party on its leg is still sealed (MV-7).
+      const sealed = options.sealed === true || session.digestKey !== undefined;
+      if (sealed && !session.digestKey) {
+        session.digestKey = importDigestKey(
+          crypto.getRandomValues(new Uint8Array(SESSION_DIGEST_KEY_BYTES)),
+        );
+      }
+      return new MemorySessionHandle(key, session, limits, now, sealed);
     },
   };
+}
+
+/**
+ * A sealed session's text ages out (SEALED_SESSION_MAX_AGE_MS): its old
+ * parts go, with the facts read from them and their page images, even while
+ * it is active. A session ever opened sealed has a digest key and stays so.
+ */
+function pruneSealed(session: MemorySession, now: number): void {
+  if (!session.digestKey) return;
+  const cutoff = now - SEALED_SESSION_MAX_AGE_MS;
+  const gone = new Set<number>();
+  for (const part of session.parts) {
+    if (part.at <= cutoff) {
+      gone.add(part.seq);
+      session.bytes -= utf8ByteLength(part.text);
+    }
+  }
+  if (gone.size > 0) {
+    session.parts = session.parts.filter((p) => !gone.has(p.seq));
+    session.images = session.images.filter((i) => !gone.has(i.partSeq));
+  }
+  for (const [name, fact] of session.facts) {
+    if (fact.at <= cutoff || gone.has(fact.sourceSeq)) {
+      session.facts.delete(name);
+    }
+  }
 }
 
 class MemorySessionHandle implements SessionHandle {
@@ -105,11 +156,24 @@ class MemorySessionHandle implements SessionHandle {
     private readonly session: MemorySession,
     private readonly limits: SessionLimits,
     private readonly now: () => number,
+    readonly sealed: boolean,
   ) {}
+
+  /** Age out a sealed session's old text before any use of it. */
+  private prune(): void {
+    pruneSealed(this.session, this.now());
+  }
+
+  private async digest(text: string): Promise<string> {
+    return this.sealed && this.session.digestKey
+      ? hmacSha256Hex(await this.session.digestKey, text)
+      : sha256Hex(text);
+  }
 
   async append(input: SessionPartInput): Promise<SessionPart> {
     const problem = validatePartInput(input);
     if (problem) throw new SessionInputError(problem);
+    this.prune();
     const { text, truncated } = truncateUtf8(
       input.text,
       this.limits.maxPartTextBytes,
@@ -132,7 +196,7 @@ class MemorySessionHandle implements SessionHandle {
         : {}),
       from: normalizeFrom(input.from),
       text,
-      digest: await sha256Hex(text),
+      digest: await this.digest(text),
       truncated: truncated || input.truncated === true,
     };
     this.session.parts.push(part);
@@ -142,6 +206,7 @@ class MemorySessionHandle implements SessionHandle {
   }
 
   async parts(filter: SessionPartsFilter = {}): Promise<SessionPart[]> {
+    this.prune();
     let parts = this.session.parts;
     if (filter.legs) {
       const legs = new Set(filter.legs);
@@ -154,6 +219,7 @@ class MemorySessionHandle implements SessionHandle {
   }
 
   async facts(): Promise<SessionFact[]> {
+    this.prune();
     return [...this.session.facts.values()]
       .map((f) => ({ ...f }))
       .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
@@ -162,6 +228,7 @@ class MemorySessionHandle implements SessionHandle {
   async setFact(input: SessionFactInput): Promise<void> {
     const problem = validateFactInput(input);
     if (problem) throw new SessionInputError(problem);
+    this.prune();
     const existing = this.session.facts.get(input.name);
     const legOf = (seq: number) =>
       this.session.parts.find((p) => p.seq === seq)?.leg;
@@ -180,9 +247,22 @@ class MemorySessionHandle implements SessionHandle {
   }
 
   async images(): Promise<SessionImageMeta[]> {
+    this.prune();
     return this.session.images.map(({ data: _data, ...meta }) => ({
       ...meta,
     }));
+  }
+
+  async forgetImages(refs: ReadonlyArray<SessionImageRef>): Promise<void> {
+    this.session.images = this.session.images.filter(
+      (i) =>
+        !refs.some(
+          (r) =>
+            r.partSeq === i.partSeq &&
+            r.page === i.page &&
+            r.ordinal === i.ordinal,
+        ),
+    );
   }
 
   /** The kept images' bytes, for tests. */
@@ -202,6 +282,7 @@ class MemorySessionHandle implements SessionHandle {
   async keepImage(
     input: SessionImageInput,
   ): Promise<{ kept: true } | { kept: false; reason: SessionImageRefusal }> {
+    this.prune();
     const images = this.session.images;
     const part = this.session.parts.find((p) => p.seq === input.partSeq);
     if (!part || part.kind !== 'document') {

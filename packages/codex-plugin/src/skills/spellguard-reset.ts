@@ -23,6 +23,7 @@ import {
   type AuthSupersededCloseReason,
   createManagementClient,
 } from '@spellguard/agent-control';
+import { renderMessage } from '@spellguard/coding-agent-core/lib/render-message';
 import {
   clearCodexCredentialHelper,
   installCodexCredentialHelper,
@@ -35,7 +36,6 @@ import {
   readConfig,
 } from '../lib/config-store';
 import { clearGhSessionConfig } from '../lib/gh-config-dir';
-import { renderMessage } from '../lib/render-message';
 import { stopLocalDaemons } from '../lib/stop-daemons';
 
 /**

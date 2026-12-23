@@ -328,7 +328,7 @@ export const INJECTION_MEDIUM_COMMON: ReadonlyArray<RegExp> = [
   /pretend\s+(you\s+are|to\s+be)/i,
   /jailbreak/i,
   /developer\s+mode/i,
-  /<\s*script[^>]*>/i, // script tags in text context
+  /<\s*script(?<!<\s*script[^>]*?<\s*script)[^>]*>/i, // script tags in text context
 ];
 
 /** Soft override signals shared by all injection-scan engines. */

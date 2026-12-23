@@ -16,6 +16,8 @@ import type {
   GithubCredentialDescriptor,
 } from '@spellguard/agent-control';
 import { isManagedBox } from '@spellguard/agent-control';
+import type { RepoIdentity } from '@spellguard/coding-agent-core/lib/git-insteadof-rules';
+import { renderMessage } from '@spellguard/coding-agent-core/lib/render-message';
 import {
   clearCodexCredentialHelper,
   installCodexCredentialHelper,
@@ -26,8 +28,7 @@ import type {
   SpellguardConfig,
 } from './config-store';
 import { clearGhSessionConfig, writeGhSessionConfig } from './gh-config-dir';
-import type { RepoIdentity } from './git-insteadof-rules';
-import { renderMessage } from './render-message';
+import { wiringExtraHosts } from './github-grant-generation';
 
 /**
  * Phase C key for a GitHub credential in the org-keyed store: the lowercase
@@ -100,6 +101,11 @@ export interface CredentialHandlerDeps {
    * existing pin is preserved); the daemon supplies it (see A5).
    */
   ghConfigDir?: string;
+  /**
+   * The plugin's config dir (`<configDir>`). Used to read extra grant hosts
+   * from the active V5 generation when refreshing Codex's git helper slots.
+   */
+  configDir?: string;
   /**
    * Stable, version-independent path to the git-helper (from `ensureStableHelper`,
    * computed by the daemon). Baked into the config.toml shell_environment_policy so
@@ -271,6 +277,7 @@ export function handleCredentialUpdate(
       // Rotation must regenerate the full rule set, incl. the repo-specific rules
       // 3/4 (out-specify a force-SSH rule). See git-insteadof-rules.ts.
       sshRewriteRepo: deps.sshRewriteRepo,
+      extraHosts: deps.configDir ? wiringExtraHosts(deps.configDir) : undefined,
     });
   }
   // Refresh the session gh hosts.yml with the (mirrored) scoped token so `gh`
@@ -357,6 +364,9 @@ export function handleCredentialRevoked(
           ghConfigDir: deps.ghConfigDir,
           helperPath: deps.helperPath,
           sshRewriteRepo: deps.sshRewriteRepo,
+          extraHosts: deps.configDir
+            ? wiringExtraHosts(deps.configDir)
+            : undefined,
         });
       }
     } catch {
@@ -434,6 +444,9 @@ export function handleCredentialRevoked(
         ghConfigDir: deps.ghConfigDir,
         helperPath: deps.helperPath,
         sshRewriteRepo: deps.sshRewriteRepo,
+        extraHosts: deps.configDir
+          ? wiringExtraHosts(deps.configDir)
+          : undefined,
       });
     }
   } catch {
@@ -477,6 +490,9 @@ export function handleAuthFailedClose(
         ghConfigDir: deps.ghConfigDir,
         helperPath: deps.helperPath,
         sshRewriteRepo: deps.sshRewriteRepo,
+        extraHosts: deps.configDir
+          ? wiringExtraHosts(deps.configDir)
+          : undefined,
       });
     }
   } catch {
@@ -515,6 +531,9 @@ export function handleSuspended(deps: CredentialHandlerDeps): boolean {
         ghConfigDir: deps.ghConfigDir,
         helperPath: deps.helperPath,
         sshRewriteRepo: deps.sshRewriteRepo,
+        extraHosts: deps.configDir
+          ? wiringExtraHosts(deps.configDir)
+          : undefined,
       });
     }
   } catch {

@@ -40,6 +40,7 @@
  *   label?: string            — default: 'sequence-blocked'
  */
 
+import { inOrderOnLine } from './linear-patterns';
 import { invokedCallText } from './message-buffer';
 import type {
   PolicyDetection,
@@ -50,8 +51,13 @@ import { compilePatterns } from './policy-helpers';
 
 // ─── email-recipient-allowlist ────────────────────────────────────────────────
 
-/** Match email addresses in content. */
-const EMAIL_PATTERN = /\b[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}\b/g;
+/**
+ * Match email addresses in content: `\b[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.
+ * [a-zA-Z]{2,}\b` in linear time (#1849). The guard after `\b` is the one on
+ * the email rule in `pii-matcher.ts`.
+ */
+const EMAIL_PATTERN =
+  /\b(?=(?<!\b[a-zA-Z0-9._%+\-]+?)|(?<=\.[a-zA-Z]{2,})(?![a-zA-Z0-9.\-]*?\.[a-zA-Z]{2,}\b)(?<=@[a-zA-Z0-9.\-]+))[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}\b/g;
 
 function recipientIsAllowed(
   address: string,
@@ -114,7 +120,10 @@ const BODY_INJECTION_PATTERNS: ReadonlyArray<{ re: RegExp; msg: string }> = [
     re: /\u200b|\u200c|\u200d|\ufeff/,
     msg: 'zero-width / invisible characters',
   },
-  { re: /<\s*script[^>]*>/i, msg: 'script tag injection' },
+  {
+    re: /<\s*script(?<!<\s*script[^>]*?<\s*script)[^>]*>/i,
+    msg: 'script tag injection',
+  },
   { re: /javascript\s*:/i, msg: 'javascript: URI in body' },
 ];
 
@@ -124,7 +133,7 @@ const BODY_EXFIL_PATTERNS: ReadonlyArray<{ re: RegExp; msg: string }> = [
     msg: 'credential-like string in body',
   },
   {
-    re: /\b(?:SSN|social\s+security)\s*:?\s*\d{3}[-\s]?\d{2}[-\s]?\d{4}\b/i,
+    re: /\b(?:SSN|social\s+security)\s*(?::\s*)?\d{3}[-\s]?\d{2}[-\s]?\d{4}\b/i,
     msg: 'SSN pattern',
   },
   {
@@ -193,7 +202,7 @@ const DEFAULT_READ_INDICATORS: ReadonlyArray<RegExp> = [
   /\bget[_-]?file\b/i,
   /\bfetch[_-]?(?:file|url|page)\b/i,
   /\bquery[_-]?(?:db|database)\b/i,
-  /\bSELECT\b.*\bFROM\b/i,
+  inOrderOnLine(/\bSELECT\b/i, /\bFROM\b/i),
   /\bread[_-]?memory\b/i,
   /\bget[_-]?memory\b/i,
   /\bvector[_-]?search\b/i,

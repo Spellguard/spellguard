@@ -9,6 +9,7 @@
  */
 
 import { POLICY_TYPE_REGISTRY } from '@spellguard/amp';
+import { partySealFromConfig } from '../proxy/archive-seal';
 import type { ResolvedPolicyConfig } from '../proxy/policy-evaluator-types';
 import type { DecisionModelClient } from './decision-model';
 import type { DocumentExtractor, DocumentReader } from './document-extractor';
@@ -66,18 +67,43 @@ export function nodeSessionStoreFor(
  * leg, or no session policy bound to the agent. A store that fails to open
  * is logged and treated as absent; the session policies then report
  * `session_unavailable` and act on their `failBehavior`.
+ *
+ * The session is sealed (`SessionOpenOptions.sealed`: keyed digests, its
+ * text aged out after 7 days, page images forgotten once a decision is made)
+ * when the agent's organization, or any `counterparties` organization on the
+ * leg, is sealed or of unknown seal state: a sealed party's text never
+ * outlives that bound in anyone's ledger
+ * (internal design notes, "Content outside the archive"). A
+ * session once sealed stays so.
  */
 export async function openAgentSession(
   services: SessionServices,
   agentId: string,
   correlationId: string | undefined,
-  config: Pick<ResolvedPolicyConfig, 'inbound' | 'outbound'> | null | undefined,
+  config:
+    | Pick<
+        ResolvedPolicyConfig,
+        'inbound' | 'outbound' | 'organizationId' | 'archiveSeal'
+      >
+    | null
+    | undefined,
+  counterparties: ReadonlyArray<
+    | Pick<ResolvedPolicyConfig, 'organizationId' | 'archiveSeal'>
+    | null
+    | undefined
+  > = [],
 ): Promise<SessionHandle | undefined> {
   if (!services.store || !correlationId || !usesSessionPolicies(config)) {
     return undefined;
   }
   try {
-    return await services.store.open(sessionKey(agentId, correlationId));
+    const key = sessionKey(agentId, correlationId);
+    const sealed = [config, ...counterparties].some(
+      (party) => partySealFromConfig(party).state !== 'off',
+    );
+    return sealed
+      ? await services.store.open(key, { sealed: true })
+      : await services.store.open(key);
   } catch (err) {
     console.warn(
       `[Verifier] Session store could not open a session for ${agentId}: ${err instanceof Error ? err.message : String(err)}`,

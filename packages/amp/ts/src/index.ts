@@ -49,6 +49,7 @@ export type {
   ArchiveOptions,
   ArchivePayload,
   LoggingResult,
+  SealedObjectPayload,
   BackendConfig,
   // A2A protocol types
   A2ARequest,
@@ -108,6 +109,7 @@ export {
   logCommitment,
   verifyCommitmentExists,
   archiveMessage,
+  archiveSealedObject,
   retrieveArchivedMessage,
   logAndArchive,
   // Backend implementations
@@ -116,6 +118,14 @@ export {
   noneCommitmentBackend,
   rekorBackend,
   s3Backend,
+  // The archive object every object-store backend writes, and a backend over
+  // a platform object store (the Cloudflare Verifier's R2 binding)
+  type ArchiveObjectStore,
+  SEALED_OBJECT_REF,
+  buildArchiveObject,
+  buildSealedObject,
+  objectStoreArchiveBackend,
+  readArchiveObject,
   // The SHA-256 of each archived message object, for signed audit records
   archiveDigestFor,
   // Testing utilities
@@ -126,6 +136,7 @@ export {
   getCommitmentCount,
   getMemoryArchiveCount,
   getMemoryCommitmentCount,
+  getMemorySealedObject,
 } from './logging/index';
 
 // ═══════════════════════════════════════════════════════════════════
