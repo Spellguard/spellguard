@@ -18,7 +18,7 @@
  * framework to claim later).
  *
  * NOTE: byte-identical to `packages/claude-code-plugin/src/lib/migrate-legacy-config.ts`
- * — keep the two mirrored (verify-codex-claude-parity).
+ * — keep the two mirrored.
  */
 export interface MigrateLegacyConfigResult {
     migrated: boolean;

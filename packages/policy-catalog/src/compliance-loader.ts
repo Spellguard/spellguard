@@ -8,6 +8,12 @@ const RequirementSchema = z.object({
   identifier: z.string().min(1),
   title: z.string().min(1),
   description: z.string().optional(),
+  /**
+   * The parts of a change evidence export whose signed records support this
+   * requirement (#2285). A requirement with `evidence` is supported by
+   * records, not by policies, so no corpus entry tests it.
+   */
+  evidence: z.array(z.string().min(1)).min(1).optional(),
 });
 
 const FrameworkSchema = z.object({

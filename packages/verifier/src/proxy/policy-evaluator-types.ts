@@ -142,6 +142,41 @@ export interface ResolvedPolicyConfig {
    * unknown and so gives every agent the stricter rule.
    */
   agentFrameworks?: string[];
+  /**
+   * The organization's archive seal state (internal design notes).
+   * A Management that supports sealing always sends it, `off` included;
+   * absent means a Management that predates sealing, which can't have sealed
+   * an organization. Public keys only.
+   */
+  archiveSeal?: ArchiveSealConfig;
+}
+
+/** An organization's archive seal state, as Management sends it. */
+export interface ArchiveSealConfig {
+  mode: 'off' | 'sealed';
+  /** Increments on every key or mode change; the Verifier keeps the newest. */
+  keySetVersion: number;
+  /** The active keys while sealed; empty when off. */
+  recipients: ArchiveSealRecipient[];
+}
+
+/**
+ * One key of an organization's key set, as Management sends it. The bundle
+ * is checked, never trusted: the Verifier validates each key by its type
+ * (`proxy/archive-seal.ts`), and a key of any other type, or one that fails,
+ * is a seal failure.
+ */
+export interface ArchiveSealRecipient {
+  /** Lowercase hex SHA-256 of the key's encoding (below). */
+  keyId: string;
+  type: 'x25519' | 'aws-kms-rsa';
+  /**
+   * `x25519`: the raw 32-byte public key, 64 lowercase hex characters.
+   * `aws-kms-rsa`: the canonical DER SubjectPublicKeyInfo, base64.
+   */
+  publicKey: string;
+  /** The full KMS key ARN; `aws-kms-rsa` only. */
+  keyArn?: string;
 }
 
 // ─── Pluggable Engine Types ────────────────────────────────────────

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { type VerifierKey, isVerifierKey } from '../evaluate/verdict-signature';
+import { type VerifierKey, isVerifierKey } from '@spellguard/ctls/verdict';
 import type { ProxyConnectResponse } from '../types';
 import { VERSION } from '../version';
 

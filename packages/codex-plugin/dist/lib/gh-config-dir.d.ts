@@ -11,7 +11,7 @@
  * pass a framework-scoped `configDir` unchanged (`<frameworkDir>/gh/<agentId>`).
  *
  * NOTE: mirror of `packages/claude-code-plugin/src/lib/gh-config-dir.ts` — keep
- * the two byte-identical (verify-codex-claude-parity).
+ * the two in step.
  */
 export declare function ghConfigDirPath(configDir: string, agentId: string): string;
 /**

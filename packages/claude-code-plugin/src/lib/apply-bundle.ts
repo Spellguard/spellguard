@@ -38,6 +38,7 @@ import {
 import { handleCredentialUpdate } from './credential-handlers';
 import { ensureStableHelper } from './env-file-writer';
 import { ghConfigDirPath } from './gh-config-dir';
+import { hostEnvFile } from './hook-host';
 
 /** One GitHub credential as delivered in the CLI's HTTP-response bundle. */
 export interface BundleGithubCredential {
@@ -257,11 +258,12 @@ export function applyCredentialBundle(
   handleCredentialUpdate(frame, {
     // Same surface the daemon writes when CLAUDE_ENV_FILE is present; skipped
     // (per the handler's own guard) when the CLI runs without it.
-    envFilePath: process.env.CLAUDE_ENV_FILE ?? '',
+    envFilePath: hostEnvFile() ?? '',
     writeConfigImpl: (cfg) => writeConfig(cfg, configPath),
     markConfigRevokedImpl: () => markConfigRevoked(configPath),
     readConfigImpl: () => readConfig(configPath),
     ghConfigDir: ghConfigDirPath(configDir, bundle.agent_id),
+    configDir,
     helperPath: ensureStableHelper(configDir),
   });
 

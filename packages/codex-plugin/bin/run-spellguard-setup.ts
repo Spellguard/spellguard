@@ -3,9 +3,14 @@
 import {
   runManagedBootstrap,
   shouldRunManagedBootstrap,
+  startAgentReportSession,
 } from '@spellguard/agent-control';
 import { runApplyBundle } from '../src/lib/apply-bundle';
-import { readConfig, writeConfig } from '../src/lib/config-store';
+import {
+  defaultConfigDir,
+  readConfig,
+  writeConfig,
+} from '../src/lib/config-store';
 import {
   SETUP_USAGE,
   UsageError,
@@ -69,12 +74,38 @@ async function main() {
         ? { existingConfigChoice: async () => parsed.choice as never }
         : {}),
     });
+    // #2279: the last step. This session started before the identity
+    // existed, so its session start registered no report key. Bounded and
+    // never throws; the first commit's report registers it otherwise.
+    if (result?.ok) await registerReportKey();
     process.stdout.write(`${JSON.stringify(result ?? {})}\n`);
   } catch (err) {
     process.stderr.write(
       `spellguard-setup failed: ${(err as Error)?.message ?? err}\n`,
     );
     process.exit(1);
+  }
+}
+
+async function registerReportKey(): Promise<void> {
+  try {
+    const { config } = readConfig();
+    if (!config?.agentId || !config.agentSecret || !config.spellguardBaseUrl) {
+      return;
+    }
+    await startAgentReportSession({
+      hookInput: '',
+      configDir: defaultConfigDir(),
+      plugin: 'codex',
+      binary: 'codex',
+      identity: {
+        agentId: config.agentId,
+        agentSecret: config.agentSecret,
+        baseUrl: config.spellguardBaseUrl,
+      },
+    });
+  } catch {
+    // Setup succeeded; the key is registered at the next session or commit.
   }
 }
 

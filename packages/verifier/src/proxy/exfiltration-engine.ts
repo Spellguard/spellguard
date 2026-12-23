@@ -264,10 +264,18 @@ function detectRepeatedRecords(content: string): PolicyDetection[] {
   // Look for repeated patterns like "Name: ..., Email: ..., Phone: ..."
   const recordPatterns = [
     // Bounded spans: `\S+.*?` / `[^}]*…[^}]*` are quadratic when the text
-    // repeats the key without the closer (CodeQL js/polynomial-redos).
-    /(?:name|user|account):\s*\S{1,200}[^\n]{0,500}?(?:email|mail):\s*\S{1,200}/gi,
-    /(?:id|user_id|account_id):\s*\d{1,32}[^\n]{0,500}?(?:name|username):\s*\S{1,200}/gi,
-    /\{[^}]{0,500}"(?:id|name|email|user)"[^}]{0,500}\}/gi,
+    // repeats the key without the closer (CodeQL js/polynomial-redos). The
+    // bounds alone still cost up to 10^5 steps a start: a bounded run given
+    // back one character at a time, each retrying the bounded gap after it
+    // (30 s on 256 KiB of `name:`). So the run before each gap is an atomic
+    // group, `(?=(?<s>…))\k<s>`, which gives nothing back (#1849). Each still
+    // matches what it matched before. In the first, a shorter value run is
+    // tried only with no gap after it, the one place it could newly reach.
+    // In the second, a shorter digit run would put `name` on a digit. In the
+    // third, the last key in reach leaves the shortest way to the `}`.
+    /(?:name|user|account):\s*(?:(?=(?<s>\S{1,200}))\k<s>[^\n]{0,500}?|\S{1,200})(?:email|mail):\s*\S{1,200}/gi,
+    /(?:id|user_id|account_id):\s*(?=(?<d>\d{1,32}))\k<d>[^\n]{0,500}?(?:name|username):\s*\S{1,200}/gi,
+    /\{(?=(?<a>[^}]{0,500}"(?:id|name|email|user)"))\k<a>(?=(?<b>[^}]{0,500}))\k<b>\}/gi,
   ];
 
   for (const pattern of recordPatterns) {

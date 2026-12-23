@@ -74,7 +74,10 @@ export interface SessionPart {
   from: SessionPartFrom;
   /** The content. Plaintext in memory only; encrypted wherever it is stored. */
   text: string;
-  /** SHA-256 hex of `text` (after truncation). */
+  /**
+   * SHA-256 hex of `text` (after truncation); for a sealed organization's
+   * session, HMAC-SHA256 under the session's own key (`hmacSha256Hex`).
+   */
   digest: string;
   /** True when `text` was cut to the per-part cap, by the store or upstream. */
   truncated: boolean;
@@ -143,6 +146,15 @@ export const SESSION_LIMITS: Readonly<SessionLimits> = Object.freeze({
   maxSessionBytes: 2 * 1024 * 1024,
   idleTtlMs: 7 * 24 * 60 * 60 * 1000,
 });
+
+/**
+ * A sealed organization's session (internal design notes,
+ * "Content outside the archive"): its parts, the facts read from them and
+ * their page images are deleted once this old, even while the session is
+ * active, so the ledger never holds text older than this. The session
+ * policies then see at most this far back.
+ */
+export const SEALED_SESSION_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
  * Bounds on the page images a session keeps beside its document parts, for
@@ -233,7 +245,41 @@ export function truncateUtf8(
 /** SHA-256 of the UTF-8 text, lowercase hex. WebCrypto, so both runtimes. */
 export async function sha256Hex(text: string): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', encoder.encode(text));
-  return [...new Uint8Array(digest)]
+  return toHex(digest);
+}
+
+/** Bytes of a session's random digest key (`hmacSha256Hex`). */
+export const SESSION_DIGEST_KEY_BYTES = 32;
+
+/** A WebCrypto HMAC key (named without the DOM library's `CryptoKey`). */
+export type DigestKey = Awaited<ReturnType<typeof crypto.subtle.importKey>>;
+
+/** An HMAC-SHA256 key for `hmacSha256Hex`, from its raw bytes. */
+export function importDigestKey(raw: Uint8Array): Promise<DigestKey> {
+  return crypto.subtle.importKey(
+    'raw',
+    raw,
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  );
+}
+
+/**
+ * A sealed organization's part digest: HMAC-SHA256 of the UTF-8 text under
+ * the session's own random key, lowercase hex. Without the key, which the
+ * session keeps and deletes with itself, nobody holding a digest can test a
+ * guess about the text, as anyone can against a plain SHA-256.
+ */
+export async function hmacSha256Hex(
+  key: DigestKey,
+  text: string,
+): Promise<string> {
+  return toHex(await crypto.subtle.sign('HMAC', key, encoder.encode(text)));
+}
+
+function toHex(bytes: ArrayBuffer): string {
+  return [...new Uint8Array(bytes)]
     .map((b) => b.toString(16).padStart(2, '0'))
     .join('');
 }

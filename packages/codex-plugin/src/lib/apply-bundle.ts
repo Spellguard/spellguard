@@ -266,6 +266,7 @@ export function applyCredentialBundle(
     markConfigRevokedImpl: () => markConfigRevoked(configPath),
     readConfigImpl: () => readConfig(configPath),
     ghConfigDir: ghConfigDirPath(configDir, bundle.agent_id),
+    configDir,
     helperPath: ensureStableHelper(configDir),
   });
 

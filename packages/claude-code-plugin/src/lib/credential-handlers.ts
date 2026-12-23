@@ -18,6 +18,8 @@ import type {
   GithubCredentialDescriptor,
 } from '@spellguard/agent-control';
 import { isManagedBox } from '@spellguard/agent-control';
+import type { RepoIdentity } from '@spellguard/coding-agent-core/lib/git-insteadof-rules';
+import { renderMessage } from '@spellguard/coding-agent-core/lib/render-message';
 import type {
   GithubCredentialEntry,
   ReadConfigResult,
@@ -25,8 +27,7 @@ import type {
 } from './config-store';
 import { clearGitConfigEnv, writeGitConfigEnv } from './env-file-writer';
 import { clearGhSessionConfig, writeGhSessionConfig } from './gh-config-dir';
-import type { RepoIdentity } from './git-insteadof-rules';
-import { renderMessage } from './render-message';
+import { wiringExtraHosts } from './github-grant-generation';
 
 /**
  * Phase C key for a GitHub credential in the org-keyed store: the lowercase
@@ -132,6 +133,7 @@ function reassertHelperWiring(
     ghConfigDir: deps.ghConfigDir,
     helperPath: deps.helperPath,
     sshRewriteRepo: deps.sshRewriteRepo,
+    extraHosts: deps.configDir ? wiringExtraHosts(deps.configDir) : undefined,
   });
 }
 
@@ -328,6 +330,7 @@ export function handleCredentialUpdate(
       // rules 3/4 (out-specify a force-SSH rule); else a force-SSH user reverts
       // to host-level rules after rotation. See git-insteadof-rules.ts.
       sshRewriteRepo: deps.sshRewriteRepo,
+      extraHosts: deps.configDir ? wiringExtraHosts(deps.configDir) : undefined,
     });
   }
   // Pin the gh CLI to the scoped token: refresh the session hosts.yml with the

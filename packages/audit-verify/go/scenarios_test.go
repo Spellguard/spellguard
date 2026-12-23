@@ -5,7 +5,11 @@ package auditverify
 import (
 	"bytes"
 	"context"
+	"crypto/rsa"
+	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -14,6 +18,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/spellguard/audit-verify/sealed"
 )
 
 const scenarioDir = "../testdata/scenarios"
@@ -44,12 +50,134 @@ type expectedReplay struct {
 	Codes    []string          `json:"codes"`
 	Archives map[string]string `json:"archives"`
 	Order    []string          `json:"order"`
+	// Keys names sealed-v4 vector keys the replay opens sealed archives with;
+	// Trusted names further keys it trusts without holding them. A trusted
+	// RSA key (an AWS KMS key) is opened through an unwrapper holding the
+	// vectors' RSA private key, as --unwrap-command would.
+	Keys    []string `json:"keys"`
+	Trusted []string `json:"trusted"`
+	// Sealed is each sealed record's state, "opened/<commitment>" when it
+	// opened.
+	Sealed map[string]string `json:"sealed"`
+	// Checks is the state of each record's sealed policy checks.
+	Checks map[string]string `json:"checks"`
+	// LineArchives, when given, is each replayed line's archive state in
+	// order, for an export with two lines for one id.
+	LineArchives []string `json:"line_archives"`
+}
+
+// sealedVectorKeys reads named private keys from the sealed-v4 vectors.
+func sealedVectorKeys(t *testing.T, names []string) []*sealed.PrivateKey {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "testdata", "sealed-v4", "vectors.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v struct {
+		Keys []struct {
+			Name       string `json:"name"`
+			PrivateKey string `json:"privateKey"`
+		} `json:"keys"`
+	}
+	if err := json.Unmarshal(raw, &v); err != nil {
+		t.Fatal(err)
+	}
+	var out []*sealed.PrivateKey
+	for _, name := range names {
+		found := false
+		for _, k := range v.Keys {
+			if k.Name == name {
+				key, err := sealed.ParsePrivateKey([]byte(k.PrivateKey))
+				if err != nil {
+					t.Fatal(err)
+				}
+				out = append(out, key)
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("no sealed-v4 vector key %q", name)
+		}
+	}
+	return out
+}
+
+// sealedVectorTrust is the trust entries for named sealed-v4 vector keys,
+// and an unwrapper for the RSA (KMS) ones.
+func sealedVectorTrust(t *testing.T, names []string) ([]sealed.TrustedKey, sealed.Unwrapper) {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "testdata", "sealed-v4", "vectors.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v struct {
+		RSAKeys []struct {
+			Name            string `json:"name"`
+			PrivateKeyPKCS8 string `json:"privateKeyPkcs8"`
+			KID             string `json:"kid"`
+			KeyARN          string `json:"keyArn"`
+		} `json:"rsaKeys"`
+	}
+	if err := json.Unmarshal(raw, &v); err != nil {
+		t.Fatal(err)
+	}
+	var trusted []sealed.TrustedKey
+	// One unwrapper for every RSA key named, as one --unwrap-command program
+	// answers for every ARN; an ARN it can't reach is an error.
+	held := map[string]*rsa.PrivateKey{}
+	refused := map[string]bool{}
+	unwrapper := sealed.UnwrapperFunc(func(arn string, wrap []byte) ([]byte, error) {
+		priv, ok := held[arn]
+		if !ok || refused[arn] {
+			return nil, fmt.Errorf("AccessDeniedException: no access to %s (scenario)", arn)
+		}
+		return sealed.LocalRSAUnwrapper(priv, arn).Unwrap(arn, wrap)
+	})
+	anyHeld := false
+	for _, name := range names {
+		// "<name> (no unwrapper)" trusts an RSA key without opening with it;
+		// "<name> (refused)" trusts it, and its holder refuses every unwrap
+		// (a disabled key, a role this reader can't assume).
+		name, trustOnly := strings.CutSuffix(name, " (no unwrapper)")
+		name, refusedKey := strings.CutSuffix(name, " (refused)")
+		rsaKey := false
+		for _, k := range v.RSAKeys {
+			if k.Name != name {
+				continue
+			}
+			if trustOnly {
+				trusted = append(trusted, sealed.TrustedKey{KID: k.KID, Type: sealed.TypeAWSKMSRSA, KeyARN: k.KeyARN})
+				rsaKey = true
+				continue
+			}
+			der, _ := base64.StdEncoding.DecodeString(k.PrivateKeyPKCS8)
+			priv, err := x509.ParsePKCS8PrivateKey(der)
+			if err != nil {
+				t.Fatal(err)
+			}
+			trusted = append(trusted, sealed.TrustedKey{KID: k.KID, Type: sealed.TypeAWSKMSRSA, KeyARN: k.KeyARN})
+			held[k.KeyARN] = priv.(*rsa.PrivateKey)
+			refused[k.KeyARN] = refusedKey
+			anyHeld = true
+			rsaKey = true
+		}
+		if !rsaKey {
+			trusted = append(trusted, sealed.TrustX25519(sealedVectorKeys(t, []string{name})[0].ID()))
+		}
+	}
+	if !anyHeld {
+		return trusted, nil
+	}
+	return trusted, unwrapper
 }
 
 func checkReplay(t *testing.T, sc scenario) {
 	t.Helper()
 	want := sc.expected.Replay
-	report, err := Replay(context.Background(), sc.bundle, want.Session, sc.options(t, MemoryState(sc.state)))
+	opts := sc.options(t, MemoryState(sc.state))
+	opts.SealKeys = sealedVectorKeys(t, want.Keys)
+	opts.SealTrusted, opts.SealUnwrapper = sealedVectorTrust(t, want.Trusted)
+	report, err := Replay(context.Background(), sc.bundle, want.Session, opts)
 	if err != nil {
 		t.Fatalf("Replay: %v", err)
 	}
@@ -67,12 +195,53 @@ func checkReplay(t *testing.T, sc scenario) {
 	}
 	order := []string{}
 	archives := map[string]string{}
+	lineArchives := []string{}
 	for _, r := range report.Records {
 		order = append(order, r.ID)
 		archives[r.ID] = r.Archive
+		lineArchives = append(lineArchives, r.Archive)
+		// Opened content enters the report only when asked for.
+		if r.Sealed != nil && len(r.Sealed.Message) > 0 {
+			t.Fatalf("record %s carries its opened message without ShowSealedContent", r.ID)
+		}
+	}
+	if want.LineArchives != nil && !reflect.DeepEqual(lineArchives, want.LineArchives) {
+		t.Fatalf("replay line archives: got %v, want %v", lineArchives, want.LineArchives)
 	}
 	if report.OK != want.OK || !reflect.DeepEqual(codes, want.Codes) || !reflect.DeepEqual(order, want.Order) || !reflect.DeepEqual(archives, want.Archives) {
 		t.Fatalf("replay: got ok=%v codes=%v order=%v archives=%v\nwant %+v", report.OK, codes, order, archives, *want)
+	}
+	sealedStates := map[string]string{}
+	for _, r := range report.Records {
+		if r.Sealed == nil {
+			continue
+		}
+		state := r.Sealed.State
+		if r.Sealed.Commitment != "" {
+			state += "/" + r.Sealed.Commitment
+		}
+		sealedStates[r.ID] = state
+	}
+	if want.Sealed == nil {
+		want.Sealed = map[string]string{}
+	}
+	if !reflect.DeepEqual(sealedStates, want.Sealed) {
+		t.Fatalf("replay sealed states: got %v, want %v", sealedStates, want.Sealed)
+	}
+	checksStates := map[string]string{}
+	for _, r := range report.Records {
+		if r.Checks != nil {
+			checksStates[r.ID] = r.Checks.State
+			if len(r.Checks.Checks) > 0 {
+				t.Fatalf("record %s carries its opened checks without ShowSealedContent", r.ID)
+			}
+		}
+	}
+	if want.Checks == nil {
+		want.Checks = map[string]string{}
+	}
+	if !reflect.DeepEqual(checksStates, want.Checks) {
+		t.Fatalf("replay checks states: got %v, want %v", checksStates, want.Checks)
 	}
 }
 
@@ -331,6 +500,96 @@ func TestFileStateRoundTrip(t *testing.T) {
 	}
 	if !found || report.OK {
 		t.Fatalf("want saved_checkpoint_changed, got %+v", report.Findings)
+	}
+}
+
+// TestSelectionReport: a selection bundle says once, as a note naming no
+// checkpoint and no record, that it cannot be shown to be complete, and its
+// PASSED line says nothing about records outside it.
+func TestSelectionReport(t *testing.T) {
+	sc := loadScenario(t, "selection_bundle")
+	report, err := Verify(context.Background(), sc.bundle, sc.options(t, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found []Finding
+	for _, f := range report.Findings {
+		if f.Code == CodeSelection {
+			found = append(found, f)
+		}
+	}
+	if len(found) != 1 {
+		t.Fatalf("want one selection finding, got %+v", report.Findings)
+	}
+	f := found[0]
+	if f.Fails || f.Severity != SeverityInfo || f.Seq != nil || f.RecordID != nil || f.KeyID != nil || f.Message != SelectionMessage {
+		t.Fatalf("selection finding %+v", f)
+	}
+	var buf bytes.Buffer
+	if err := report.WriteText(&buf); err != nil {
+		t.Fatal(err)
+	}
+	text := buf.String()
+	for _, want := range []string{
+		"notes\n  " + SelectionMessage + "\n",
+		"PASSED: no record this selection holds changed after its checkpoint",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("report text lacks %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "disappeared") {
+		t.Fatalf("a selection's report claims nothing about records it does not hold:\n%s", text)
+	}
+}
+
+// TestManifestSelectionShape: an absent or null selection is none, an object
+// is one, and any other value makes the manifest malformed.
+func TestManifestSelectionShape(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join(scenarioDir, "selection_bundle", "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, value string
+		has, bad    bool
+	}{
+		{"absent", "", false, false},
+		{"null", "null", false, false},
+		{"object", `{"kind":"commit","repository":"acme/api","sha":"9f2c4e1d0b7a65f3c2e1d0b7a65f3c2e1d0b7a65","summary":"change.json"}`, true, false},
+		{"gitlab object", `{"kind":"change","forge":"gitlab","host":"gitlab.com","repository":"acme/platform/api","pull_request":12,"summary":"change.json"}`, true, false},
+		{"empty object", `{}`, true, false},
+		{"string", `"change"`, true, true},
+		{"array", `[{"kind":"change"}]`, true, true},
+		{"number", `7`, true, true},
+		{"false", `false`, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var members map[string]json.RawMessage
+			if err := json.Unmarshal(raw, &members); err != nil {
+				t.Fatal(err)
+			}
+			delete(members, "selection")
+			if tc.value != "" {
+				members["selection"] = json.RawMessage(tc.value)
+			}
+			changed, _ := json.Marshal(members)
+			var m Manifest
+			if err := json.Unmarshal(changed, &m); err != nil {
+				t.Fatal(err)
+			}
+			if got := m.HasSelection(); got != tc.has {
+				t.Fatalf("HasSelection() = %v, want %v", got, tc.has)
+			}
+			err := ValidateManifest(&m)
+			if tc.bad {
+				if err == nil || err.Error() != "manifest.json: selection is not an object" {
+					t.Fatalf("want selection is not an object, got %v", err)
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
 

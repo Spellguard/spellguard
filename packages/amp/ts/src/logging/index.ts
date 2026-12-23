@@ -14,6 +14,8 @@
  * Archive Backends (encrypted message storage):
  * - 'memory': In-memory for testing
  * - 's3': AWS S3 (supports S3-compatible services like MinIO)
+ * - any other: a backend the caller passes to initLoggingBackends, such as
+ *   objectStoreArchiveBackend over a platform binding (archive-object.ts)
  *
  * Configuration via environment variables:
  * - COMMITMENT_BACKEND: 'memory' | 'rekor' | 'none' (default: 'memory')
@@ -40,6 +42,7 @@ export type {
   BackendConfig,
   CommitmentBackend,
   LoggingResult,
+  SealedObjectPayload,
 } from '../types/index';
 
 // Re-export backend implementations
@@ -48,6 +51,15 @@ export { noneCommitmentBackend } from './none';
 export { rekorBackend } from './rekor';
 export { s3Backend } from './s3';
 export {
+  type ArchiveObject,
+  type ArchiveObjectStore,
+  SEALED_OBJECT_REF,
+  buildArchiveObject,
+  buildSealedObject,
+  objectStoreArchiveBackend,
+  readArchiveObject,
+} from './archive-object';
+export {
   archiveDigestFor,
   clearArchiveDigests,
   forgetArchiveDigest,
@@ -55,7 +67,11 @@ export {
 } from './archive-digests';
 
 // Re-export memory backend utilities for testing
-export { clearMemoryBackends, getAllCommitments } from './memory';
+export {
+  clearMemoryBackends,
+  getAllCommitments,
+  getMemorySealedObject,
+} from './memory';
 export {
   getArchiveCount as getMemoryArchiveCount,
   getCommitmentCount as getMemoryCommitmentCount,
@@ -89,8 +105,14 @@ export function getBackendConfig(): BackendConfig {
 
 /**
  * Initialize logging backends based on environment configuration.
+ *
+ * `overrides.archive` replaces the archive backend ARCHIVE_BACKEND would
+ * select: a backend that needs a platform binding rather than environment
+ * strings (the Cloudflare Verifier's R2 binding) is built by the caller.
  */
-export async function initLoggingBackends(): Promise<void> {
+export async function initLoggingBackends(
+  overrides: { archive?: ArchiveBackend } = {},
+): Promise<void> {
   const config = getBackendConfig();
 
   console.log('[AMP] Initializing backends...');
@@ -98,7 +120,12 @@ export async function initLoggingBackends(): Promise<void> {
   console.log(`[AMP]   Archive backend: ${config.archiveBackend}`);
 
   commitmentBackend = await initCommitmentBackend(config.commitmentBackend);
-  archiveBackend = await initArchiveBackend(config.archiveBackend);
+  if (overrides.archive) {
+    archiveBackend = overrides.archive;
+    await archiveBackend.init();
+  } else {
+    archiveBackend = await initArchiveBackend(config.archiveBackend);
+  }
 
   console.log('[AMP] Backends initialized');
 }
@@ -175,6 +202,32 @@ export async function archiveMessage(
   const result = await archiveBackend.archive(message, commitment, options);
   if (result !== null) archiveCount++;
   return result;
+}
+
+/**
+ * Store a sealed object (a v4 envelope that belongs to no archived message,
+ * such as an audit row's sealed policy checks) under the archive ref `ref`
+ * with the configured backend. Returns `ref`, or null when it wasn't stored:
+ * the backend failed, isn't connected, or doesn't store sealed objects.
+ */
+export async function archiveSealedObject(
+  ref: string,
+  messageId: string,
+  encryptedEnvelope: string,
+): Promise<string | null> {
+  if (!archiveBackend.archiveSealedObject) return null;
+  try {
+    return await archiveBackend.archiveSealedObject(ref, {
+      messageId,
+      encryptedEnvelope,
+      archivedAt: new Date().toISOString(),
+    });
+  } catch (error) {
+    console.error(
+      `[AMP] ${archiveBackend.name} could not store a sealed object: ${error}`,
+    );
+    return null;
+  }
 }
 
 /**

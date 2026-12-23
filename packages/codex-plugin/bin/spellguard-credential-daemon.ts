@@ -51,8 +51,15 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { AgentControlClient, isManagedBox } from '@spellguard/agent-control';
 import type { GithubGrantsBundleFrame } from '@spellguard/agent-control';
+import { emitCommitObservation } from '@spellguard/coding-agent-core/lib/commit-observation-emitter';
+import { openEditStore } from '@spellguard/coding-agent-core/lib/edit-store';
+import { resolveGitRoot } from '@spellguard/coding-agent-core/lib/git-root';
+import { parseShowDiff } from '@spellguard/coding-agent-core/lib/git-show-parser';
+import { checkLogAllRefUpdates } from '@spellguard/coding-agent-core/lib/log-all-ref-updates-probe';
+import { resolveSshRewriteRepo } from '@spellguard/coding-agent-core/lib/ssh-remote-detect';
+import { startCommitWatcher } from '@spellguard/coding-agent-core/monitors/commit-watcher';
+import { AGENT_REPORT_PROFILE } from '../src/lib/agent-report-profile';
 import { installCodexCredentialHelper } from '../src/lib/codex-credential-helper-install';
-import { emitCommitObservation } from '../src/lib/commit-observation-emitter';
 import {
   type SpellguardConfig,
   defaultConfigDir,
@@ -76,21 +83,18 @@ import {
   daemonArtifactId,
   startDaemonHealthReporter,
 } from '../src/lib/daemon-spawn';
-import { openEditStore } from '../src/lib/edit-store';
 import { ensureStableHelper } from '../src/lib/env-file-writer';
 import {
   clearGhSessionConfig,
   ghConfigDirPath,
   writeGhSessionConfig,
 } from '../src/lib/gh-config-dir';
-import { resolveGitRoot } from '../src/lib/git-root';
-import { parseShowDiff } from '../src/lib/git-show-parser';
 import {
   applyGithubGrantBundle,
   readActiveGithubGrantExpiryEntries,
   readActiveGithubGrantPrimaryToken,
+  wiringExtraHosts,
 } from '../src/lib/github-grant-generation';
-import { checkLogAllRefUpdates } from '../src/lib/log-all-ref-updates-probe';
 import type {
   LoginRelayUpdate,
   PtyHandle,
@@ -103,8 +107,6 @@ import {
   runLoginRelay,
 } from '../src/lib/login-relay-handler';
 import { FRAMEWORK } from '../src/lib/plugin-sync';
-import { resolveSshRewriteRepo } from '../src/lib/ssh-remote-detect';
-import { startCommitWatcher } from '../src/monitors/commit-watcher';
 import { wipeSupersededCredentials } from '../src/skills/spellguard-reset';
 
 // ── Git diff capture constants ────────────────────────────────────────────────
@@ -615,8 +617,9 @@ export async function handleGithubGrantBundle(
       ghConfigDir: deps.ghConfigDir,
       helperPath: deps.helperPath,
       sshRewriteRepo: deps.sshRewriteRepo,
+      extraHosts: wiringExtraHosts(configDir),
     });
-    const primary = frame.credentials[0];
+    const primary = frame.credentials.find((c) => c.provider === 'github');
     if (deps.ghConfigDir) {
       if (primary) {
         writeGhSessionConfig({
@@ -908,6 +911,7 @@ async function main() {
     markConfigSuspendedImpl: () => markConfigSuspended(configPath),
     readConfigImpl: readCfg,
     ghConfigDir,
+    configDir,
     helperPath: ensureStableHelper(configDir),
     sshRewriteRepo,
   };
@@ -993,7 +997,11 @@ async function main() {
     // daemon refresh), so it advertises the github_multi_org capability. The
     // server relaxes Phase B's single-org-per-agent restriction only for
     // capable agents.
-    capabilities: ['github_multi_org', 'github_grant_bundle_v1'],
+    capabilities: [
+      'github_multi_org',
+      'github_grant_bundle_v1',
+      'gitlab_grant_bundle_v1',
+    ],
     initialLastServerSeq: config.lastServerSeq,
     // Replay the cached projection so the first Resume after restart
     // matches the server's live row set and divergence detection stays quiet.
@@ -1219,6 +1227,7 @@ async function main() {
       agentId: config.agentId,
       agentSecret: config.agentSecret,
       baseUrl: config.spellguardBaseUrl,
+      configDir,
       log,
     });
   }
@@ -1331,6 +1340,8 @@ async function maybeStartCommitWatcher(args: {
   agentId: string;
   agentSecret: string;
   baseUrl: string;
+  /** The plugin's config directory: the report key lives there (#2279). */
+  configDir: string;
   log: (msg: string) => void;
 }): Promise<(() => Promise<void>) | undefined> {
   if (process.env.SPELLGUARD_COMMIT_OBSERVATIONS === '0') return undefined;
@@ -1402,6 +1413,12 @@ async function maybeStartCommitWatcher(args: {
             remoteUrl,
             commitEvent: event,
             sessionContext: { sessionId, agentId: args.agentId },
+            plugin: 'codex',
+            configDir: args.configDir,
+            reportProfile: AGENT_REPORT_PROFILE,
+            // #2275: the watcher runs outside every session, so it knows no
+            // request and says so.
+            request: { context: 'watcher', taskId: null },
           });
         } finally {
           store.close();

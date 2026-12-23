@@ -1,0 +1,50 @@
+{
+  "name": "@spellguard/coding-agent-core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Framework-neutral core shared by the Spellguard coding-agent plugins (Claude Code, Codex): the edit store, diff-overlap attribution, git command parsing, Bash-edit capture, the commit and push observation pipeline, and the .git/logs/HEAD commit watcher",
+  "engines": {
+    "node": ">=22"
+  },
+  "exports": {
+    "./hooks/*": {
+      "types": "./src/hooks/*.ts",
+      "default": "./src/hooks/*.ts"
+    },
+    "./lib/*": {
+      "types": "./src/lib/*.ts",
+      "default": "./src/lib/*.ts"
+    },
+    "./monitors/*": {
+      "types": "./src/monitors/*.ts",
+      "default": "./src/monitors/*.ts"
+    }
+  },
+  "files": ["src", "README.md", "LICENSE"],
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@spellguard/agent-control": "workspace:*",
+    "js-yaml": "^4.3.2"
+  },
+  "devDependencies": {
+    "@spellguard/management-api-types": "workspace:*",
+    "@types/js-yaml": "^4.0.9",
+    "@types/node": "^22.0.0",
+    "better-sqlite3": "^12.10.0",
+    "typescript": "^5.7.0"
+  },
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Spellguard/spellguard.git",
+    "directory": "packages/coding-agent-core"
+  },
+  "homepage": "https://spellguard.ai",
+  "bugs": {
+    "url": "https://github.com/Spellguard/spellguard/issues"
+  },
+  "keywords": ["spellguard", "ai-security", "coding-agent", "provenance"]
+}

@@ -45,6 +45,8 @@ export interface EvaluateRequest {
   tool: string;
   context: ChannelContext;
   content: ContentItem[];
+  /** The conversation the call belongs to, when the MCP host named one. */
+  correlationId?: string;
 }
 
 export interface EvaluateBatchRequest {
@@ -52,6 +54,8 @@ export interface EvaluateBatchRequest {
   platform: string;
   direction: 'inbound' | 'outbound';
   batch: true;
+  /** As on a single request; applies to every message. */
+  correlationId?: string;
   messages: Array<{
     messageId: string;
     content: ContentItem[];

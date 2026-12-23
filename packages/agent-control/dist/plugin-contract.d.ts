@@ -42,6 +42,38 @@ export interface FrameworkContract {
      * config directory. Present only where a native runtime consumes one.
      */
     readonly credentialSnapshot?: string;
+    /**
+     * Where this framework's own plugin manager puts the installed plugin's
+     * `dist/bin`, as globs relative to `<home>/<homeRoot>`, tried in order.
+     * Absent: the shared {@link PluginContract.installCacheGlob}.
+     */
+    readonly installCacheGlobs?: readonly string[];
+    /**
+     * Present for a framework that runs the shared coding-agent plugin under a
+     * host profile (Grok Build, Oh My Pi, Copilot): the value the CLI and the
+     * host's hook manifest set as `SPELLGUARD_HOOK_HOST`, so the plugin's bins
+     * act as this framework's agent. Equal to `canonical`.
+     */
+    readonly hookHost?: string;
+    /** Other names setup accepts for this framework, such as `cursor`. */
+    readonly aliases?: readonly string[];
+}
+/**
+ * A framework slug reserved for an integration Spellguard does not ship yet
+ * (operator decision D1, 2026-12-01). Setup, reset and plugin install refuse
+ * it with `framework_not_available`. It is never a canonical framework (not in
+ * {@link PluginContract.frameworks}, `agents.framework`, or any route enum), so
+ * a reserved framework cannot reach another framework's code path.
+ */
+export interface ReservedFrameworkContract {
+    /** Canonical underscore slug the integration will use. */
+    readonly canonical: string;
+    /** Hyphen slug for the CLI subcommand and config directory. */
+    readonly pathSlug: string;
+    /** Product name shown to people. */
+    readonly label: string;
+    /** Other names setup and host detection accept for it, such as `cursor`. */
+    readonly aliases: readonly string[];
 }
 export interface PluginContract {
     readonly version: number;
@@ -74,6 +106,8 @@ export interface PluginContract {
      */
     readonly installCacheGlob: string;
     readonly frameworks: readonly FrameworkContract[];
+    /** Framework slugs reserved for integrations not shipped yet. */
+    readonly reservedFrameworks: readonly ReservedFrameworkContract[];
     /**
      * The canonical config schema the CLI must write (REQ-006.4) and read back
      * without loss. Only the contract-bearing fields are pinned.

@@ -19,6 +19,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/spellguard/audit-verify/sealed"
 )
 
 const (
@@ -44,17 +46,44 @@ type Options struct {
 	HTTPClient *http.Client
 	// State holds checkpoints saved on earlier runs; nil means none.
 	State StateStore
-	// Concurrency bounds parallel checkpoint reads; 0 means 8.
+	// Concurrency bounds parallel checkpoint reads and, in a replay, the
+	// records whose archives are read and opened at once (each open may be
+	// an unwrap through SealUnwrapper); 0 means 8.
 	Concurrency int
+	// SealKeys open sealed (v4) archived messages during a replay, to check
+	// each one's keyed commitment against the signed message_hash. Empty
+	// means sealed archives are checked by their hash alone.
+	SealKeys []*sealed.PrivateKey
+	// SealTrusted names further keys a sealed record may be sealed to (the
+	// organization's other keys, a counterparty's); the SealKeys are always
+	// trusted. A record sealed to any other key is refused. A KMS key is
+	// trusted only with its ARN.
+	SealTrusted []sealed.TrustedKey
+	// SealUnwrapper, when set, opens sealed records through every trusted
+	// aws-kms-rsa key (SealTrusted), after the SealKeys.
+	SealUnwrapper sealed.Unwrapper
+	// SealKMS, when set, are the KMS keys the caller can actually use, in the
+	// order to try them (the CLI's keys with a known reader role, say): they
+	// are used instead of building one per trusted KMS key from
+	// SealUnwrapper. Each must also be trusted (SealTrusted).
+	SealKMS []sealed.KMSKey
+	// ShowSealedContent puts each opened message in the replay report.
+	ShowSealedContent bool
+	// Progress, when set, is called after each of a replay's records is
+	// checked, with how many are done and how many there are. Calls are
+	// serialized.
+	Progress func(done, total int)
 }
 
 var warnings = map[string]bool{
 	CodeStreamStale: true, CodeStreamGenerationChanged: true, CodeStateNotSaved: true,
 	CodeSignatureKeyUnknown: true, CodeSignaturePredatesKey: true,
 	CodeArchiveUnavailable: true, CodeCapsuleKeyUnknown: true, CodeCapsulePredatesKey: true,
+	CodeSealedNotOpened: true, CodeSealedNotSealed: true,
+	CodeSealedChecksUnavailable: true, CodeSealedChecksNotOpened: true,
 }
 
-var infos = map[string]bool{CodeCheckpointsBeyondExport: true, CodeCLLPending: true}
+var infos = map[string]bool{CodeCheckpointsBeyondExport: true, CodeCLLPending: true, CodeSelection: true}
 
 // checkpointProblems are findings about a checkpoint object itself; such an
 // object's hash is never saved.
@@ -232,7 +261,7 @@ func listAll(ctx context.Context, client *http.Client, urls []string, label, exp
 		if resp.status != http.StatusOK {
 			hint := ""
 			if resp.status == http.StatusForbidden {
-				hint = fmt.Sprintf(" (the export's links expire at %s; export again if they have expired)", expiresAt)
+				hint = fmt.Sprintf(" (the export's links expire at %s; export again if they have expired)", inert(expiresAt))
 			}
 			return nil, nil, fmt.Errorf("%s %d returned HTTP %d%s", label, page+1, resp.status, hint)
 		}
@@ -819,6 +848,10 @@ func Verify(ctx context.Context, b *Bundle, opts Options) (*Report, error) {
 	}
 
 	exported := map[string]bool{}
+	lines := map[string]int{}
+	for _, line := range b.Records {
+		lines[line.ID]++
+	}
 	for _, line := range b.Records {
 		exported[line.ID] = true
 		result := RecordResult{ID: line.ID, Status: StatusOK, Codes: []string{}}
@@ -898,9 +931,18 @@ func Verify(ctx context.Context, b *Bundle, opts Options) (*Report, error) {
 		if d, ok := disposalByID[line.ID]; ok {
 			tamper(CodeDisposedButPresent, fmt.Sprintf("Announced as deleted in checkpoint %d, but still in the export.", d.seq), ptr(d.seq))
 		}
+		// One id, one line: a second line could carry other values beside
+		// the first's valid signature, and which is genuine can't be told.
+		if lines[line.ID] > 1 {
+			tamper(CodeRecordDuplicated, fmt.Sprintf("The export holds record %s more than once.", line.ID), result.Seq)
+		}
 		report.Records = append(report.Records, result)
 	}
 
+	// A selection names no range it is complete for: say so, once.
+	if m.HasSelection() {
+		findings.add(CodeSelection, SelectionMessage, nil, "")
+	}
 	from := int64(1)
 	var to *int64 = ptr(maxManifest)
 	if m.Records != nil {

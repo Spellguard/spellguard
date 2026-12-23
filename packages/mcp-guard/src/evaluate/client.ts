@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import {
+  VerdictClient,
+  VerdictRequestFailure,
+  answerDenies,
+} from '@spellguard/ctls/verdict';
 import type { AuthClient } from '../auth/client';
 import type {
   Detection,
@@ -9,40 +14,8 @@ import type {
   EvaluateResponse,
   Redaction,
 } from '../types';
-import {
-  VERDICT_NONCE_HEADER,
-  VERDICT_SIGNATURE_HEADER,
-  checkVerdictSignature,
-  newVerdictNonce,
-} from './verdict-signature';
 
 const VERDICTS = new Set(['allow', 'block', 'flag']);
-
-/** A 401 on a token younger than this is a refusal, not an expiry. */
-export const FRESH_TOKEN_MS = 60_000;
-
-/**
- * Why a check produced no Verifier verdict.
- * - `unreachable`: network error, timeout or a 5xx. Fail-open applies.
- * - `refused`: a 4xx, a configuration problem. Always blocks.
- * - `malformed`: a 2xx the guard can't read as a verdict. Always blocks.
- * - `unverified`: a 2xx no attested Verifier signed. Always blocks: it is
- *   what an impostor answering in the Verifier's place looks like.
- */
-export type CheckFailureKind =
-  | 'unreachable'
-  | 'refused'
-  | 'malformed'
-  | 'unverified';
-
-export class CheckFailure extends Error {
-  constructor(
-    readonly kind: CheckFailureKind,
-    message: string,
-  ) {
-    super(message);
-  }
-}
 
 /** A block the guard decides itself, in the Verifier's verdict shape. */
 export function guardBlock(policy: string, detail: string): EvaluateResponse {
@@ -129,24 +102,28 @@ export function parseBatchVerdict(
   return parsed;
 }
 
-/** A 2xx answer's body, exactly as sent, for the signature check. */
-async function readAnswer(res: Response): Promise<string> {
-  try {
-    return await res.text();
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    throw new CheckFailure(
-      'unreachable',
-      `the Verifier's answer was cut off: ${message}`,
-    );
-  }
-}
-
 export class EvaluateClient {
+  private readonly verdicts: VerdictClient;
+
   constructor(
     private authClient: AuthClient,
     private options: { failOpen: boolean; timeout: number },
-  ) {}
+  ) {
+    // The one signed-request client (`@spellguard/ctls`), on the guard's
+    // proxy-connect session: a 401 on an old token reconnects, and a
+    // signature no known key matches asks Spellguard for the current keys.
+    this.verdicts = new VerdictClient(
+      {
+        verifierUrl: () => authClient.getVerifierUrl(),
+        token: () => authClient.getToken(),
+        tokenAgeMs: () => authClient.tokenAgeMs(),
+        renew: () => authClient.reconnect(),
+        keys: () => authClient.getVerifierKeys(),
+        refreshKeys: () => authClient.refreshVerifierKeys(),
+      },
+      { timeout: options.timeout },
+    );
+  }
 
   /** Check one payload. Never throws: a failure becomes a block (or unscanned when fail-open). */
   async evaluate(request: EvaluateRequest): Promise<EvaluateResponse> {
@@ -154,7 +131,7 @@ export class EvaluateClient {
       const body = await this.post('/v1/mcp/evaluate', request);
       const verdict = parseVerdict(body);
       if (!verdict) {
-        throw new CheckFailure(
+        throw new VerdictRequestFailure(
           'malformed',
           'the Verifier answered without a readable verdict',
         );
@@ -176,7 +153,7 @@ export class EvaluateClient {
       const results = parseBatchVerdict(body, ids);
       if (results) return { results, source: 'verifier' };
       fallback = this.failure(
-        new CheckFailure(
+        new VerdictRequestFailure(
           'malformed',
           'the Verifier answered without a verdict for every message',
         ),
@@ -212,7 +189,7 @@ export class EvaluateClient {
         !Array.isArray(body?.allowed) ||
         !body.allowed.every((n) => typeof n === 'string')
       ) {
-        throw new CheckFailure('malformed', 'unreadable tool list');
+        throw new VerdictRequestFailure('malformed', 'unreadable tool list');
       }
       return new Set(body.allowed as string[]);
     } catch (err) {
@@ -224,140 +201,34 @@ export class EvaluateClient {
     }
   }
 
-  /**
-   * POST to the Verifier with the management token. A 401 on a token old
-   * enough to have expired (a laptop that slept through its refresh) means
-   * reconnect once and retry. A 401 on a fresh token is not an expiry: the
-   * Verifier doesn't trust this Spellguard's tokens, and reconnecting would
-   * only open a new connection per call. That is a refusal.
-   *
-   * A 2xx is read only once its signature checks out (#1915). Other answers
-   * aren't checked: a refusal blocks anyway, and an impostor can always
-   * make the Verifier look unreachable by not answering.
-   */
-  private async post(path: string, body: unknown): Promise<unknown> {
-    let { res, nonce } = await this.send(path, body);
-    if (res.status === 401 && this.authClient.tokenAgeMs() >= FRESH_TOKEN_MS) {
-      await res.body?.cancel();
-      try {
-        await this.authClient.reconnect();
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        throw new CheckFailure(
-          'unreachable',
-          `the management token expired and reconnecting failed: ${message}`,
-        );
-      }
-      ({ res, nonce } = await this.send(path, body));
-    }
-    if (res.status >= 500) {
-      const text = await res.text().catch(() => '');
-      throw new CheckFailure(
-        'unreachable',
-        `the Verifier answered ${res.status}${text ? `: ${text.slice(0, 200)}` : ''}`,
-      );
-    }
-    if (!res.ok) {
-      const text = await res.text().catch(() => '');
-      throw new CheckFailure(
-        'refused',
-        `the Verifier refused the check (${res.status}${text ? `: ${text.slice(0, 200)}` : ''})`,
-      );
-    }
-    const text = await readAnswer(res);
-    await this.checkSignature(res, text, nonce);
-    try {
-      return JSON.parse(text);
-    } catch {
-      throw new CheckFailure(
-        'malformed',
-        'the Verifier answered with non-JSON',
-      );
-    }
+  private post(path: string, body: unknown): Promise<unknown> {
+    return this.verdicts.post(path, body);
   }
 
   /**
-   * Throw unless an attested Verifier signed this answer. A signature no
-   * known key matches may come from a key the Verifier rotated to since the
-   * guard last asked, so ask Spellguard for the current keys once and check
-   * again before refusing.
+   * The guard's answer when the Verifier gave no verdict to act on. The kinds
+   * are the shared client's (`@spellguard/ctls` verdict-client):
+   * `unreachable` (network error, timeout or a 5xx) passes unscanned when
+   * fail-open, unless the answer itself denies the call; `refused` (a 4xx),
+   * `malformed` and `unverified` (a 2xx no attested Verifier signed, which is
+   * what an impostor looks like) always block.
    */
-  private async checkSignature(
-    res: Response,
-    text: string,
-    nonce: string,
-  ): Promise<void> {
-    const check = () =>
-      checkVerdictSignature({
-        headerValue: res.headers.get(VERDICT_SIGNATURE_HEADER),
-        nonce,
-        body: text,
-        keys: this.authClient.getVerifierKeys(),
-      });
-    let verdict = check();
-    if (
-      !verdict.ok &&
-      (verdict.reason === 'bad_signature' || verdict.reason === 'no_keys')
-    ) {
-      await this.authClient.refreshVerifierKeys();
-      verdict = check();
-    }
-    if (verdict.ok) return;
-    const why = {
-      no_keys: 'Spellguard names no attested Verifier to check it against',
-      missing: 'it is not signed',
-      malformed: 'its signature is unreadable',
-      bad_signature: 'no attested Verifier signed it',
-    }[verdict.reason];
-    throw new CheckFailure(
-      'unverified',
-      `the Verifier's answer can't be trusted: ${why}`,
-    );
-  }
-
-  private async send(
-    path: string,
-    body: unknown,
-  ): Promise<{ res: Response; nonce: string }> {
-    const nonce = newVerdictNonce();
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), this.options.timeout);
-    try {
-      const res = await fetch(`${this.authClient.getVerifierUrl()}${path}`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${this.authClient.getToken()}`,
-          [VERDICT_NONCE_HEADER]: nonce,
-        },
-        body: JSON.stringify(body),
-        signal: controller.signal,
-      });
-      return { res, nonce };
-    } catch (err) {
-      const message = controller.signal.aborted
-        ? `no answer within ${this.options.timeout} ms`
-        : err instanceof Error
-          ? err.message
-          : String(err);
-      throw new CheckFailure(
-        'unreachable',
-        `the Verifier is unreachable: ${message}`,
-      );
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-
   private failure(err: unknown): EvaluateResponse {
     const failure =
-      err instanceof CheckFailure
+      err instanceof VerdictRequestFailure
         ? err
-        : new CheckFailure(
+        : new VerdictRequestFailure(
             'unreachable',
             err instanceof Error ? err.message : String(err),
           );
-    if (failure.kind === 'unreachable' && this.options.failOpen) {
+    // A 5xx that says "block" (the Verifier could not load the agent's
+    // policies) is the Verifier deciding, not the Verifier missing: it
+    // blocks even fail-open, as it does for the SDK's tool wrappers.
+    if (
+      failure.kind === 'unreachable' &&
+      this.options.failOpen &&
+      !answerDenies(failure.answer)
+    ) {
       console.error(
         `[mcp-guard] ${failure.message}; fail-open, so this passes unscanned.`,
       );

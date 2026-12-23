@@ -1,4 +1,4 @@
-import type { GithubCredentialScope } from '@spellguard/agent-control';
+import { type GithubCredentialScope } from '@spellguard/agent-control';
 /**
  * Phase C: one GitHub credential, keyed by lowercase GitHub org login.
  * The keyed `githubCredentials` map (below) lets a single agent machine hold

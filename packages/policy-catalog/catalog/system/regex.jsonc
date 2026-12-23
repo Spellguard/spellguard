@@ -22,7 +22,7 @@
             "label": "aws-access-key-leak"
           },
           {
-            "pattern": "eyJ[a-zA-Z0-9_-]{10,}\\.eyJ[a-zA-Z0-9_-]{10,}",
+            "pattern": "eyJ(?<!eyJ[a-zA-Z0-9_-]*?eyJ)[a-zA-Z0-9_-]{10,}\\.eyJ[a-zA-Z0-9_-]{10,}",
             "label": "jwt-token-leak"
           }
         ]

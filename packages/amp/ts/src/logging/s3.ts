@@ -19,9 +19,15 @@ import type {
   ArchiveOptions,
   ArchivePayload,
   AuditCommitment,
+  SealedObjectPayload,
   SecureMessage,
 } from '../types';
 import { forgetArchiveDigest, recordArchiveDigest } from './archive-digests';
+import {
+  buildArchiveObject,
+  buildSealedObject,
+  readArchiveObject,
+} from './archive-object';
 
 /**
  * Read S3 configuration from process.env lazily.
@@ -129,29 +135,13 @@ export const s3Backend: ArchiveBackend = {
     }
 
     try {
-      // When an encrypted envelope is provided, store it under a path that
-      // doesn't leak sender/recipient in the key name.
-      const archiveId = options?.encryptedEnvelope
-        ? `spellguard/archive/${message.id}.json`
-        : `spellguard/${commitment.sender}/${commitment.recipient}/${message.id}.json`;
-
-      const payload = options?.encryptedEnvelope
-        ? {
-            messageId: message.id,
-            encryptedEnvelope: options.encryptedEnvelope,
-            commitment: {
-              hash: commitment.hash,
-              attestationLevel: commitment.attestationLevel,
-            },
-            archivedAt: new Date().toISOString(),
-          }
-        : {
-            message,
-            commitment,
-            archivedAt: new Date().toISOString(),
-          };
-
-      const body = JSON.stringify(payload);
+      // With an encrypted envelope the key does not name the sender or
+      // recipient (archive-object.ts).
+      const { archiveId, body } = buildArchiveObject(
+        message,
+        commitment,
+        options,
+      );
       // The hash a signed audit record carries for this message's archive
       // object, recorded before the upload so a report made without waiting
       // for it still has it (archive-digests.ts).
@@ -186,6 +176,38 @@ export const s3Backend: ArchiveBackend = {
     }
   },
 
+  async archiveSealedObject(
+    ref: string,
+    payload: SealedObjectPayload,
+  ): Promise<string | null> {
+    const { bucket } = s3Config();
+    if (!connected || !bucket) {
+      console.warn('[AMP/S3] Not connected, skipping sealed object');
+      return null;
+    }
+    try {
+      const { archiveId, body } = buildSealedObject(ref, payload);
+      const path = `/${bucket}/${archiveId}`;
+      const response = await fetch(`${s3Endpoint()}${path}`, {
+        method: 'PUT',
+        headers: {
+          ...(await getS3Headers('PUT', path, body)),
+          'Content-Type': 'application/json',
+        },
+        body,
+        signal: AbortSignal.timeout(30000),
+      });
+      if (response.ok) return ref;
+      console.warn(
+        `[AMP/S3] Failed to store a sealed object: ${response.status}`,
+      );
+      return null;
+    } catch (error) {
+      console.error(`[AMP/S3] Error storing a sealed object: ${error}`);
+      return null;
+    }
+  },
+
   async retrieve(
     archiveId: string,
   ): Promise<ArchivePayload | SecureMessage | null> {
@@ -204,16 +226,8 @@ export const s3Backend: ArchiveBackend = {
       });
 
       if (response.ok) {
-        const data = await response.json();
         // New format has encryptedEnvelope; legacy format has message
-        if (
-          typeof data === 'object' &&
-          data !== null &&
-          'encryptedEnvelope' in data
-        ) {
-          return data as ArchivePayload;
-        }
-        return (data as { message: SecureMessage }).message;
+        return readArchiveObject(await response.json());
       }
 
       if (response.status === 404) {

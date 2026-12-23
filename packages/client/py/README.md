@@ -144,8 +144,19 @@ Anything else — `*.spellguard.ai`, a deployed worker whose name lacks the
 > outage where they previously ran unchecked. Set `fail_open=True` to keep the
 > old behaviour — read the tradeoff below before you do.
 
-`check_tool_policy()` asks the Verifier's `/v1/tools/check` whether a tool call
-may proceed, on both the input and the output phase.
+`check_tool_policy()` asks the Verifier whether a tool call may proceed, on
+both the input and the output phase. The wrappers are MCP Guard for the tools an
+agent defines in its own code: on the managed path (`type: "managed"`, where
+discovery hands the agent a management token and the attested Verifier key and
+id) they ask MCP Guard's route, `/v1/mcp/evaluate`, through
+`spellguard_ctls.verdict` (the Python twin of the client MCP Guard uses), and
+read a 2xx only once that Verifier signed it for the request. Each check is in
+the organization's tamper-evident audit log and on the agent's timeline, under
+**SDK Tools**, with the first 200 characters of the call's arguments or result.
+Spellguard keeps that preview in clear, but never for a call a policy blocked or
+redacted, or for an organization with a sealed audit archive. A directly configured
+agent without a management token asks the older `/v1/tools/check` with its
+channel token; the check and the audit row are the same.
 
 **A 2xx carrying a recognized `effect` is the Verifier's decision, and is
 returned verbatim.**
@@ -156,8 +167,8 @@ fail-closed answer — `503 {"effect": "block"}`, returned when it cannot load
 policy data. The client used to discard it because 503 is not 200, converting
 the one case the Verifier is designed to block into an allow. It is also why the
 rule does not simply run in both directions: a non-2xx carrying `allow` — or
-`flag`, which also lets the call through — is treated as `verifier_refused`, not
-as consent. A failed request must never grant permission.
+`flag`, which also lets the call through — is treated as no decision, not as
+consent. A failed request must never grant permission.
 
 **A check that cannot complete blocks.** The result is
 `ToolCheckResult(effect="block", reason=...)` with one of:
@@ -165,9 +176,10 @@ as consent. A failed request must never grant permission.
 | `reason` | Cause |
 |---|---|
 | `channel_unavailable` | No channel to the Verifier — registration failed, or `configure()` was never called. |
-| `verifier_unreachable` | The request never completed: connection failure, DNS, or the httpx timeout. |
-| `verifier_refused` | A non-2xx that carries no decision this client will act on — no `effect` at all (401 bad channel token, 403 agent mismatch, 400 bad body, 5xx), or an `allow`/`flag` that a non-2xx may not grant. |
+| `verifier_unreachable` | The request never completed (connection failure, DNS, or the httpx timeout), or a 5xx carried no decision this client will act on. |
+| `verifier_refused` | A 4xx that carries no decision this client will act on — no `effect` at all (401 bad token, 403 agent mismatch, 400 bad body), or an `allow`/`flag` that a non-2xx may not grant. |
 | `malformed_response` | The body was not JSON, or carried no recognized `effect`. |
+| `verifier_unverified` | On MCP Guard's route, a 2xx that no attested Verifier signed for this request: what an impostor answering in the Verifier's place looks like. |
 | `check_failed` | The check itself hit an unexpected error. The check never raises; this is how such an error reaches the caller. |
 
 #### Opting out
@@ -185,7 +197,7 @@ spellguard = create_spellguard(
         "management_url": "https://mgmt.example.com/v1",
         "self_url": "https://my-agent.example.com",
         "code_hash": "sha256:abc123",
-        # Tool calls run UNCHECKED whenever the policy check cannot complete.
+        # Tool calls run UNCHECKED whenever the Verifier cannot be reached.
         "fail_open": True,
     },
     on_message=on_message,
@@ -196,11 +208,14 @@ The lower-level `configure(SpellguardConfig(..., fail_open=True))` /
 `discover_and_configure(SpellguardDiscoveryConfig(..., fail_open=True))` take
 the same field.
 
-**What `fail_open=True` costs:** a tool call RUNS UNCHECKED whenever the policy
-check cannot complete. Every policy bound to that tool is silently skipped for
-the duration of the outage, and nothing else signals it. It does not overrule
-the Verifier — an explicit denial still wins, so a `503 {"effect": "block"}`
-still blocks.
+**What `fail_open=True` costs:** a tool call RUNS UNCHECKED whenever the
+Verifier cannot be reached (`channel_unavailable`, `verifier_unreachable`,
+`check_failed`). Every policy bound to that tool is silently skipped for the
+duration of the outage, and nothing else signals it. As in MCP Guard, it never
+applies to an answer the Verifier did give: `verifier_refused`,
+`malformed_response` and `verifier_unverified` still block. It does not
+overrule the Verifier either — an explicit denial still wins, so a
+`503 {"effect": "block"}` still blocks.
 
 | Variable | Value | Effect |
 |---|---|---|

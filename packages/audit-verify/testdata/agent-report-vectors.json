@@ -1,0 +1,125 @@
+{
+  "format": 1,
+  "note": "Test vectors for signed agent reports (#2279, SPEC.md). Public verification values only.",
+  "prefixes": {
+    "agent_report": "spellguard agent commit report v1\n",
+    "report_key_proof": "spellguard report key v1\n"
+  },
+  "configuration_digest": [
+    {
+      "name": "claude_code_canonical_redaction_and_paths",
+      "framework": "claude_code",
+      "paths": {
+        "home": "/home/dev",
+        "repo": "/home/dev/work/widgets"
+      },
+      "sources": {
+        "managed_settings": null,
+        "managed_mcp": null,
+        "user_settings": {
+          "model": "opus",
+          "permissions": {
+            "defaultMode": "acceptEdits"
+          },
+          "env": {
+            "API_KEY": "secret-a",
+            "PLAIN": "1"
+          },
+          "hooks": {
+            "pre": "/home/dev/work/widgets/hook.sh"
+          }
+        },
+        "project_settings": {
+          "permissions": {
+            "allow": ["Bash(git status)"]
+          }
+        },
+        "local_settings": null,
+        "project_mcp": {
+          "mcpServers": {
+            "docs": {
+              "url": "https://user:pw@mcp.example.com/sse?token=abc#f"
+            }
+          }
+        },
+        "user_mcp": null,
+        "local_mcp": "unreadable"
+      },
+      "expected": {
+        "format": 1,
+        "digest": "5637f54d09bcb85120d5c018b9448e62eb75562c58611b2522352542f8b44177",
+        "sources": {
+          "local_mcp": "unreadable",
+          "local_settings": null,
+          "managed_mcp": null,
+          "managed_settings": null,
+          "project_mcp": "5c17a80ae379d79f55183af64bfd3894f4f49b28b0b1f1b67cf3a5f4fb957aad",
+          "project_settings": "36b6af2b2a492f2cf31965f6b39f911a7064c08598e382c1dd2eaaf7deda549c",
+          "user_mcp": null,
+          "user_settings": "9598afca55c2723e3d74c19fba8dc1f0cab251877505d6212d956a724556c5f8"
+        },
+        "canonical": {
+          "local_mcp": "unreadable",
+          "local_settings": null,
+          "managed_mcp": null,
+          "managed_settings": null,
+          "project_mcp": "{\"mcpServers\":{\"docs\":{\"url\":\"https://mcp.example.com/sse\"}}}",
+          "project_settings": "{\"permissions\":{\"allow\":[\"Bash(git status)\"]}}",
+          "user_mcp": null,
+          "user_settings": "{\"env\":{\"API_KEY\":\"<redacted>\",\"PLAIN\":\"1\"},\"hooks\":{\"pre\":\"<repo>/hook.sh\"},\"model\":\"opus\",\"permissions\":{\"defaultMode\":\"acceptEdits\"}}"
+        }
+      }
+    },
+    {
+      "name": "codex_drop_notice_table",
+      "framework": "codex",
+      "paths": {
+        "home": "/Users/ada",
+        "repo": "/Users/ada/src/widgets"
+      },
+      "options": {
+        "user_config": {
+          "dropTopLevelKeys": ["notice"]
+        }
+      },
+      "sources": {
+        "managed_config": null,
+        "user_config": {
+          "model": "gpt-5-codex",
+          "approval_policy": "on-request",
+          "sandbox_mode": "workspace-write",
+          "notice": {
+            "hide_full_access_warning": true
+          }
+        },
+        "project_config": null
+      },
+      "expected": {
+        "format": 1,
+        "digest": "7813864d036d5750d11ede1449fb5556457fc2218140725cd93a61da95580a91",
+        "sources": {
+          "managed_config": null,
+          "project_config": null,
+          "user_config": "fe485e19345a64ca9399f3f6c59151cf916c4ad62b4a21593b13009062f5de07"
+        },
+        "canonical": {
+          "managed_config": null,
+          "project_config": null,
+          "user_config": "{\"approval_policy\":\"on-request\",\"model\":\"gpt-5-codex\",\"sandbox_mode\":\"workspace-write\"}"
+        }
+      }
+    }
+  ],
+  "signature_verification": {
+    "agent_id": "3d1e0000-0000-4000-8000-00000000a001",
+    "plugin": "claude_code",
+    "public_key": "IVL40Zt5HSRFMkLhXy6rbLfP-ntqXtMAl5YOBpiB2xI",
+    "fingerprint": "3097e2dee2cb4a34b53840cdb705aed71067c36f68db0e0f559c3f3fa043315f",
+    "proof": "-PpKl_6fjOdiMxdTB64AVa2ZGDAW0ETJIMjRvjPEwk6o8w0WtaKPz5fEGL8rF-F8xQT-hyK8XqYgma3C9L0uBg",
+    "key_statement": "{\"kind\":\"agent-report-key\",\"format\":1,\"agent\":{\"id\":\"3d1e0000-0000-4000-8000-00000000a001\",\"plugin\":\"claude_code\"},\"key\":{\"algorithm\":\"ed25519\",\"public_key\":\"IVL40Zt5HSRFMkLhXy6rbLfP-ntqXtMAl5YOBpiB2xI\",\"fingerprint\":\"3097e2dee2cb4a34b53840cdb705aed71067c36f68db0e0f559c3f3fa043315f\"},\"state\":\"active\",\"by\":{\"kind\":\"agent\",\"user_id\":null},\"reason\":\"first_key_for_secret\",\"at\":\"2026-12-10T10:14:05.412Z\"}",
+    "report_text": "{\"kind\":\"agent-commit-report\",\"format\":1,\"agent\":\"3d1e0000-0000-4000-8000-00000000a001\",\"plugin\":\"claude_code\",\"key\":\"3097e2dee2cb4a34b53840cdb705aed71067c36f68db0e0f559c3f3fa043315f\",\"repository\":{\"host\":\"github.com\",\"name\":\"acme/widgets\"},\"commit\":\"9f2caaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"arrival\":\"made\",\"attribution\":{\"agent_attributed_lines\":40,\"total_changed_lines\":52,\"files\":3},\"framework_version\":\"2.1.4\",\"plugin_version\":\"0.6.38\",\"model\":{\"value\":\"opus\",\"source\":\"settings\"},\"permissions\":{\"mode\":\"acceptEdits\",\"approval_policy\":null,\"sandbox_mode\":null,\"source\":\"hook\"},\"configuration\":{\"format\":1,\"digest\":\"5637f54d09bcb85120d5c018b9448e62eb75562c58611b2522352542f8b44177\",\"sources\":{\"local_mcp\":\"unreadable\",\"local_settings\":null,\"managed_mcp\":null,\"managed_settings\":null,\"project_mcp\":\"5c17a80ae379d79f55183af64bfd3894f4f49b28b0b1f1b67cf3a5f4fb957aad\",\"project_settings\":\"36b6af2b2a492f2cf31965f6b39f911a7064c08598e382c1dd2eaaf7deda549c\",\"user_mcp\":null,\"user_settings\":\"9598afca55c2723e3d74c19fba8dc1f0cab251877505d6212d956a724556c5f8\"}}}",
+    "report_text_sha256": "3f339502b15aecbb6545bd55ac9d4411bbb223a12b4b67f4e928646082236660",
+    "signature": "zKNax3RVFiJBrngpIkTj_CDu8Sp3THI0EUoQ9YYGupSYcLrKnJLN3cmhEr76J1piwxVkh17t19ekCZxFEUh6Ag",
+    "tampered_report_text": "{\"kind\":\"agent-commit-report\",\"format\":1,\"agent\":\"3d1e0000-0000-4000-8000-00000000a001\",\"plugin\":\"claude_code\",\"key\":\"3097e2dee2cb4a34b53840cdb705aed71067c36f68db0e0f559c3f3fa043315f\",\"repository\":{\"host\":\"github.com\",\"name\":\"acme/widgets\"},\"commit\":\"9f2caaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"arrival\":\"pulled\",\"attribution\":{\"agent_attributed_lines\":40,\"total_changed_lines\":52,\"files\":3},\"framework_version\":\"2.1.4\",\"plugin_version\":\"0.6.38\",\"model\":{\"value\":\"opus\",\"source\":\"settings\"},\"permissions\":{\"mode\":\"acceptEdits\",\"approval_policy\":null,\"sandbox_mode\":null,\"source\":\"hook\"},\"configuration\":{\"format\":1,\"digest\":\"5637f54d09bcb85120d5c018b9448e62eb75562c58611b2522352542f8b44177\",\"sources\":{\"local_mcp\":\"unreadable\",\"local_settings\":null,\"managed_mcp\":null,\"managed_settings\":null,\"project_mcp\":\"5c17a80ae379d79f55183af64bfd3894f4f49b28b0b1f1b67cf3a5f4fb957aad\",\"project_settings\":\"36b6af2b2a492f2cf31965f6b39f911a7064c08598e382c1dd2eaaf7deda549c\",\"user_mcp\":null,\"user_settings\":\"9598afca55c2723e3d74c19fba8dc1f0cab251877505d6212d956a724556c5f8\"}}}"
+  }
+}

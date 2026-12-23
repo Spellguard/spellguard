@@ -263,3 +263,95 @@ Disconnect the current user's GitHub identity for the active org
 - Idempotent: no
 - Input schema: `MeGithubDisconnectBody` (run `spellguard github disconnect --skeleton` for a starter body)
 - Examples: `spellguard github disconnect --input body.json`
+
+### spellguard gitlab
+
+Gitlab commands
+
+- Arguments: none
+- Flags: none
+- Environment: none
+- Output formats: `table`, `json`, `yaml`
+- Result fields: none
+- Requires auth: no
+- Permissions: none
+- Risk level: `read`
+- May prompt: no
+- Read only: no
+- Mutates state: no
+- Destructive: no
+- Idempotent: no
+
+### spellguard gitlab projects
+
+Projects commands
+
+- Arguments: none
+- Flags: none
+- Environment: none
+- Output formats: `table`, `json`, `yaml`
+- Result fields: none
+- Requires auth: no
+- Permissions: none
+- Risk level: `read`
+- May prompt: no
+- Read only: no
+- Mutates state: no
+- Destructive: no
+- Idempotent: no
+
+### spellguard gitlab projects list
+
+List GitLab projects (including nested subgroups) for a connected group
+
+- Arguments: `<connectionId>`
+- Flags: --search (string) - Filter GitLab projects by name or path
+- Environment: `SPELLGUARD_TOKEN`, `SPELLGUARD_PROFILE`, `SPELLGUARD_ORG`, `SPELLGUARD_BASE_URL`
+- Output formats: `table`, `json`, `yaml`
+- Result fields: none
+- Requires auth: yes
+- Permissions: `org_role:member`, `org_role:admin`, `org_role:owner`
+- Risk level: `read`
+- May prompt: no
+- Read only: yes
+- Mutates state: no
+- Destructive: no
+- Idempotent: yes
+- Examples: `spellguard gitlab projects list <connectionId>`
+
+### spellguard gitlab service-accounts
+
+ServiceAccounts commands
+
+- Arguments: none
+- Flags: none
+- Environment: none
+- Output formats: `table`, `json`, `yaml`
+- Result fields: none
+- Requires auth: no
+- Permissions: none
+- Risk level: `read`
+- May prompt: no
+- Read only: no
+- Mutates state: no
+- Destructive: no
+- Idempotent: no
+
+### spellguard gitlab service-accounts list
+
+List Spellguard-managed GitLab agent service accounts and Free-tier cap usage
+
+- Arguments: `<connectionId>`
+- Flags: none
+- Environment: `SPELLGUARD_TOKEN`, `SPELLGUARD_PROFILE`, `SPELLGUARD_ORG`, `SPELLGUARD_BASE_URL`
+- Output formats: `table`, `json`, `yaml`
+- Result fields: none
+- Requires auth: yes
+- Permissions: `org_role:admin`, `org_role:owner`
+- Risk level: `read`
+- May prompt: no
+- Read only: yes
+- Mutates state: no
+- Destructive: no
+- Idempotent: yes
+- Examples: `spellguard gitlab service-accounts list <connectionId>`

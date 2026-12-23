@@ -1,4 +1,4 @@
-import { type RepoIdentity } from './git-insteadof-rules';
+import { type RepoIdentity } from '@spellguard/coding-agent-core/lib/git-insteadof-rules';
 export interface CodexShellEnvPolicyArgs {
     /** Absolute path to the bundled `spellguard-git-helper`. */
     helperPath: string;
@@ -24,6 +24,13 @@ export interface CodexShellEnvPolicyArgs {
      * handling a detected SSH remote. See `git-insteadof-rules.ts`.
      */
     sshRewriteRepo?: RepoIdentity;
+    /**
+     * Sorted unique grant hosts beyond github.com (from
+     * `wiringExtraHosts(configDir)`). Each host gets URL-specific helper
+     * reset+set+useHttpPath slots after slot 5 and SSH->HTTPS rewrite rules
+     * after the github.com rewrite rules.
+     */
+    extraHosts?: readonly string[];
     /** Override `~/.codex` (CODEX_HOME) — tests point this at a temp dir. */
     codexHome?: string;
 }

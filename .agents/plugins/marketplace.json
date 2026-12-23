@@ -4,7 +4,7 @@
   "plugins": [
     {
       "name": "spellguard",
-      "version": "0.5.32",
+      "version": "0.5.45",
       "source": { "source": "local", "path": "./packages/codex-plugin" },
       "policy": { "installation": "AVAILABLE", "authentication": "ON_INSTALL" },
       "category": "Productivity"

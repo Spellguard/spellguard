@@ -10,11 +10,15 @@ import {
 } from '@spellguard/ctls';
 
 import { decryptPayload } from '../crypto/encrypt';
-import {
-  encryptForManagement,
-  isManagementEncryptionEnabled,
-} from '../crypto/management-encrypt';
+import { isManagementEncryptionEnabled } from '../crypto/management-encrypt';
 import { beginDelivery, endDelivery } from '../recycle-guard';
+import {
+  type ArchiveDecision,
+  commitUnarchived,
+  noteArchiveWrite,
+  prepareArchive,
+  rawArchiveDecision,
+} from './archive-seal';
 import {
   RecipientDeliveryError,
   buildAgentDeliveryBody,
@@ -409,6 +413,8 @@ async function runOutboundPolicyChecks(
   accumulator: PolicyCheckResult[],
   orgContext?: { senderOrgId?: string; recipientOrgId?: string },
   sessionServices: SessionServices = {},
+  /** The recipient's policies: a sealed recipient seals the sender's session. */
+  recipientPolicies?: ResolvedPolicyConfig | null,
 ): Promise<{
   denied: string | null;
   policies: Awaited<ReturnType<typeof getAgentPolicies>>;
@@ -467,6 +473,7 @@ async function runOutboundPolicyChecks(
     message.sender,
     stamped,
     senderPolicies,
+    [recipientPolicies],
   );
   const output = judgesOutputs(bindings)
     ? a2aMessageOutput(message.recipient, decryptedContent)
@@ -739,8 +746,10 @@ async function keepPageImages(
       });
       out.push({ name: attachment.name, partSeq: part.seq, ...kept });
     } catch (err) {
+      // The attachment's place, not its name: a file name can say what a
+      // document is about, and logs are kept outside the Verifier.
       console.warn(
-        `[Router] Page images of ${attachment.name} were not kept: ${err instanceof Error ? err.message : String(err)}`,
+        `[Router] Page images of attachment ${index + 1} were not kept: ${err instanceof Error ? err.message : String(err)}`,
       );
       out.push({ name: attachment.name, kept: 0, reason: 'unavailable' });
     }
@@ -823,6 +832,13 @@ async function routeMessageImpl(
     if (scope.reason === 'unavailable') {
       const commitment = generateCommitment(message);
       commitment.correlationId = generateCorrelationId();
+      // Not archived: for a sealed (or unknown) sender the commitment is
+      // keyed or unverifiable, and the record says so.
+      await commitUnarchived({
+        commitment,
+        content: message.encryptedPayload,
+        parties: [{ agentId: message.sender }],
+      });
       reportBilateralEvent(
         commitment,
         'block',
@@ -870,6 +886,13 @@ async function routeMessageImpl(
     );
     const commitment = generateCommitment(message);
     commitment.correlationId = correlationId;
+    // Not archived: for a sealed organization the commitment is keyed
+    // or unverifiable, and the record says so.
+    await commitUnarchived({
+      commitment,
+      content: message.encryptedPayload,
+      parties: [{ agentId: message.sender }],
+    });
     reportBilateralEvent(
       commitment,
       'block',
@@ -892,6 +915,13 @@ async function routeMessageImpl(
       );
       const commitment = generateCommitment(message);
       commitment.correlationId = correlationId;
+      // Not archived: for a sealed organization the commitment is keyed
+      // or unverifiable, and the record says so.
+      await commitUnarchived({
+        commitment,
+        content: message.encryptedPayload,
+        parties: [{ agentId: message.sender, policies: senderConfig }],
+      });
       reportBilateralEvent(
         commitment,
         'block',
@@ -923,6 +953,13 @@ async function routeMessageImpl(
       );
       const commitment = generateCommitment(message);
       commitment.correlationId = correlationId;
+      // Not archived: for a sealed organization the commitment is keyed
+      // or unverifiable, and the record says so.
+      await commitUnarchived({
+        commitment,
+        content: message.encryptedPayload,
+        parties: [{ agentId: message.sender, policies: senderConfig }],
+      });
       reportBilateralEvent(
         commitment,
         'block',
@@ -956,6 +993,7 @@ async function routeMessageImpl(
     outboundChecks,
     orgContext,
     sessionServices,
+    recipientConfig,
   );
   // The sender's audit event says what its session recorded, when it has one.
   const senderMetadata = senderSessionStatus
@@ -1006,10 +1044,13 @@ async function routeMessageImpl(
     const commitment = generateCommitment(message);
     commitment.correlationId = correlationId;
 
-    // Archive blocked content for post-mortem analysis
+    // Archive blocked content for post-mortem analysis. The sender's own
+    // policy blocked it, so only the sender's organization may read it
+    // (internal design notes, "Who a record is sealed to").
     if (decryptedContent) {
-      const envelope = await encryptForManagement(
-        JSON.stringify({
+      const archive = await prepareArchive({
+        commitment,
+        plaintext: JSON.stringify({
           sender: message.sender,
           recipient: message.recipient,
           content: decryptedContent,
@@ -1017,10 +1058,19 @@ async function routeMessageImpl(
           direction: 'outbound',
           attestationLevel: 'bilateral',
         }),
-      );
-      if (envelope) {
-        archiveMessage(message, commitment, { encryptedEnvelope: envelope });
+        parties: [{ agentId: message.sender, policies: senderPolicies }],
+      });
+      if (archive.kind === 'write' && archive.options) {
+        archiveMessage(message, commitment, archive.options);
       }
+    } else {
+      // Nothing to archive: for a sealed organization the commitment is
+      // keyed or unverifiable, and the record says so.
+      await commitUnarchived({
+        commitment,
+        content: message.encryptedPayload,
+        parties: [{ agentId: message.sender, policies: senderPolicies }],
+      });
     }
 
     reportOutboundEvent(
@@ -1089,6 +1139,13 @@ async function routeMessageImpl(
     );
     const commitment = generateCommitment(message);
     commitment.correlationId = correlationId;
+    // Not archived: for a sealed organization the commitment is keyed
+    // or unverifiable, and the record says so.
+    await commitUnarchived({
+      commitment,
+      content: message.encryptedPayload,
+      parties: [{ agentId: message.sender, policies: senderPolicies }],
+    });
     reportBilateralEvent(
       commitment,
       'block',
@@ -1128,6 +1185,16 @@ async function routeMessageImpl(
   if (attachmentStep.kind === 'block') {
     const commitment = generateCommitment(message);
     commitment.correlationId = correlationId;
+    // Not archived: for a sealed organization the commitment is keyed
+    // or unverifiable, and the record says so.
+    await commitUnarchived({
+      commitment,
+      content: message.encryptedPayload,
+      parties: [
+        { agentId: message.sender, policies: senderPolicies },
+        { agentId: message.recipient, policies: recipientConfig },
+      ],
+    });
     reportBilateralEvent(
       commitment,
       'block',
@@ -1194,10 +1261,12 @@ async function routeMessageImpl(
       const commitment = generateCommitment(message);
       commitment.correlationId = correlationId;
 
-      // Archive blocked content for post-mortem analysis
+      // Archive blocked content for post-mortem analysis. The sender sent it
+      // and the recipient's policy judged it, so both organizations may.
       if (contentForForwarding ?? decryptedContent) {
-        const envelope = await encryptForManagement(
-          JSON.stringify({
+        const archive = await prepareArchive({
+          commitment,
+          plaintext: JSON.stringify({
             sender: message.sender,
             recipient: message.recipient,
             content: contentForForwarding ?? decryptedContent,
@@ -1205,10 +1274,25 @@ async function routeMessageImpl(
             direction: 'outbound',
             attestationLevel: 'bilateral',
           }),
-        );
-        if (envelope) {
-          archiveMessage(message, commitment, { encryptedEnvelope: envelope });
+          parties: [
+            { agentId: message.sender, policies: senderPolicies },
+            { agentId: message.recipient, policies: recipientConfig },
+          ],
+        });
+        if (archive.kind === 'write' && archive.options) {
+          archiveMessage(message, commitment, archive.options);
         }
+      } else {
+        // Nothing to archive: for a sealed organization the commitment is
+        // keyed or unverifiable, and the record says so.
+        await commitUnarchived({
+          commitment,
+          content: message.encryptedPayload,
+          parties: [
+            { agentId: message.sender, policies: senderPolicies },
+            { agentId: message.recipient, policies: recipientConfig },
+          ],
+        });
       }
 
       // Report to recipient (Agent B): their inbound policy blocked the message
@@ -1244,11 +1328,14 @@ async function routeMessageImpl(
   // while it handles this message. Only a delivered message is recorded: a
   // blocked one never reached the agent. A recipient with no session policy
   // has no session and this is skipped.
+  // A sealed (or unknown) sender seals the recipient's session too: the
+  // sender's text must not outlive the 7-day bound in the recipient's ledger.
   const recipientSession = await openAgentSession(
     sessionServices,
     message.recipient,
     correlationId,
     recipientConfig,
+    [senderPolicies],
   );
   if (recipientSession) {
     const sender = {
@@ -1309,24 +1396,32 @@ async function routeMessageImpl(
   // Step 5 & 6: Log and archive (in parallel)
   // When management encryption is available, encrypt the decrypted content
   // so management can retrieve and decrypt it on demand for incident analysis.
-  let archiveOptions: { encryptedEnvelope: string } | undefined;
-  if (decryptedContent) {
-    const envelope = await encryptForManagement(
-      JSON.stringify({
-        sender: message.sender,
-        recipient: message.recipient,
-        content: contentForForwarding ?? decryptedContent,
-        timestamp: new Date(message.timestamp).toISOString(),
-        direction: 'outbound',
-        attestationLevel: 'bilateral',
-      }),
-    );
-    archiveOptions = envelope ? { encryptedEnvelope: envelope } : undefined;
-  }
+  // A sealed (or unknown) party gets v4 or nothing: never the raw message,
+  // which is encrypted only to this Verifier's own key.
+  const archiveParties = [
+    { agentId: message.sender, policies: senderPolicies },
+    { agentId: message.recipient, policies: recipientConfig },
+  ];
+  const archive: ArchiveDecision = decryptedContent
+    ? await prepareArchive({
+        commitment,
+        plaintext: JSON.stringify({
+          sender: message.sender,
+          recipient: message.recipient,
+          content: contentForForwarding ?? decryptedContent,
+          timestamp: new Date(message.timestamp).toISOString(),
+          direction: 'outbound',
+          attestationLevel: 'bilateral',
+        }),
+        parties: archiveParties,
+      })
+    : await rawArchiveDecision(commitment, archiveParties);
 
   const [commitResult, archiveResult] = await Promise.allSettled([
     logCommitment(commitment),
-    archiveMessage(message, commitment, archiveOptions),
+    archive.kind === 'write'
+      ? archiveMessage(message, commitment, archive.options)
+      : Promise.resolve(null),
   ]);
 
   // Step 7: Forward to recipient
@@ -1449,18 +1544,19 @@ async function routeMessageImpl(
       }
     }
 
+    const recipientBlockedReply = recipientOutboundChecks.some(
+      (c) => c.decision === 'deny',
+    );
+
     // The recipient's reply is its own output: recorded in its session after
     // its outbound verdict, marked denied when its policies withhold it.
     if (recipientSession) {
-      const replyDenied = recipientOutboundChecks.some(
-        (c) => c.decision === 'deny',
-      );
       replyMetadata = {
         session: await recordParts(recipientSession, [
           {
             leg: 'message:outbound',
             kind: typeof response === 'string' ? 'text' : 'json',
-            ...(replyDenied ? { label: deniedLabel(undefined) } : {}),
+            ...(recipientBlockedReply ? { label: deniedLabel(undefined) } : {}),
             from: {
               agentId: message.recipient,
               ...(recipientConfig?.organizationId
@@ -1492,13 +1588,18 @@ async function routeMessageImpl(
     }
 
     // Step 8: Run inbound policy checks on response
-    // The sender's inbound bindings see whatever the recipient's
-    // outbound bindings produced — including any redactions applied
-    // above — so a single redacted span is reflected in both audit
-    // entries and in the response that lands back on Agent A.
+    // Only when the recipient's own outbound policies did NOT block the reply:
+    // a reply withheld by Agent B's outbound policy never leaves Agent B's
+    // boundary, so Agent A's inbound bindings must not inspect it, quarantine
+    // on it, receive an inbound audit row for it, or hold its sealed archive
+    // (#2367).
+    // Otherwise, the sender's inbound bindings see whatever the recipient's
+    // outbound bindings produced — including any redactions applied above — so
+    // a single redacted span is reflected in both audit entries and in the
+    // response that lands back on Agent A.
     let inboundChecks: PolicyCheckResult[] = [];
     let finalResponse = responseAfterRecipientOutbound;
-    if (senderPolicies) {
+    if (senderPolicies && !recipientBlockedReply) {
       const responseContent =
         typeof responseAfterRecipientOutbound === 'string'
           ? responseAfterRecipientOutbound
@@ -1551,7 +1652,9 @@ async function routeMessageImpl(
     );
 
     // Archive the response content under a separate message ID so
-    // inbound audit entries can link to the actual response text.
+    // audit entries can link to the actual response text. When the
+    // recipient's outbound policy blocked the reply, only the recipient holds
+    // that content, so seal exclusively to the recipient (#2367).
     let responseCommitment = commitment;
     if (senderPolicies) {
       const responseContent =
@@ -1580,8 +1683,15 @@ async function routeMessageImpl(
       responseCommitment.correlationId = correlationId;
       replyCommitment = responseCommitment;
 
-      const respEnvelope = await encryptForManagement(
-        JSON.stringify({
+      const replyArchiveParties = recipientBlockedReply
+        ? [{ agentId: message.recipient, policies: recipientConfig }]
+        : [
+            { agentId: message.sender, policies: senderPolicies },
+            { agentId: message.recipient, policies: recipientConfig },
+          ];
+      const respArchive = await prepareArchive({
+        commitment: responseCommitment,
+        plaintext: JSON.stringify({
           sender: message.recipient,
           recipient: message.sender,
           content: responseContent,
@@ -1589,11 +1699,10 @@ async function routeMessageImpl(
           direction: 'inbound',
           attestationLevel: 'bilateral',
         }),
-      );
-      if (respEnvelope) {
-        archiveMessage(responseMsg, responseCommitment, {
-          encryptedEnvelope: respEnvelope,
-        });
+        parties: replyArchiveParties,
+      });
+      if (respArchive.kind === 'write' && respArchive.options) {
+        archiveMessage(responseMsg, responseCommitment, respArchive.options);
       }
     }
 
@@ -1783,7 +1892,11 @@ async function archiveMessage(
   options?: { encryptedEnvelope?: string },
 ): Promise<string | null> {
   try {
-    return await archiveToBackend(message, commitment, options);
+    const write = archiveToBackend(message, commitment, options);
+    // A raw object (no envelope) is stored under another key, which no
+    // archive ref names.
+    if (options?.encryptedEnvelope) noteArchiveWrite(commitment, write);
+    return await write;
   } catch (error) {
     console.error(
       `[Router] Failed to archive to ${getArchiveBackendName()}: ${error}`,

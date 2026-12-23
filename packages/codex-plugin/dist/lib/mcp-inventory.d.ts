@@ -1,4 +1,4 @@
-import { type McpServerSummary } from './mcp-server-summary';
+import { type McpServerSummary } from '@spellguard/coding-agent-core/lib/mcp-server-summary';
 export interface CollectMcpServersOptions {
     /** The project directory (default: the hook's working directory). */
     cwd?: string;

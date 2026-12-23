@@ -9,6 +9,12 @@ export type PiiRule =
       readonly kind: 'regex';
       readonly label: Exclude<PiiLabel, 'credit-card'>;
       readonly pattern: RegExp;
+      /**
+       * How detection messages name the rule, when not by the pattern's
+       * source: a pattern rewritten to run in linear time keeps the name it
+       * had, so its messages read as before.
+       */
+      readonly shownAs?: string;
     }
   | {
       readonly kind: 'credit-card';
@@ -38,7 +44,16 @@ export const DEFAULT_PII_RULES: readonly PiiRule[] = [
   {
     kind: 'regex',
     label: 'email',
-    pattern: /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}\b/,
+    // `\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}\b`, in linear time
+    // (#1849). The lookahead after `\b` skips a start with an earlier word
+    // start in the same run of address characters: that start matches
+    // whenever this one does, ending in the same place, so it was tried first.
+    // Its second branch keeps a start where an earlier match may have ended
+    // (just after `@domain.tld`, unless the run reaches a later `.tld` first),
+    // since matchAll resumes there.
+    shownAs: String.raw`\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}\b`,
+    pattern:
+      /\b(?=(?<!\b[A-Za-z0-9._%+-]+?)|(?=[A-Za-z0-9._%+-])(?<=\.[A-Z|a-z]{2,})(?:(?<=\|[A-Za-z]*)|(?![A-Za-z0-9.-]*?\.[A-Z|a-z]{2,}\b))(?<=@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}))[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}\b/,
   },
   {
     kind: 'regex',

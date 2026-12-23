@@ -147,7 +147,7 @@ func ValidateManifest(m *Manifest) error {
 				return bad("a key entry is malformed")
 			}
 			if keys[k.KeyID] {
-				return bad(fmt.Sprintf("key %s is listed twice", k.KeyID))
+				return bad(fmt.Sprintf("key %s is listed twice", inert(k.KeyID)))
 			}
 			keys[k.KeyID] = true
 		}
@@ -169,6 +169,10 @@ func ValidateManifest(m *Manifest) error {
 	}
 	if k := m.ManagementKey; k != nil && (k.KeyID == "" || k.URL == "") {
 		return bad("Management's key is malformed")
+	}
+	// A selection is an object; null is the same as no selection.
+	if m.HasSelection() && bytes.TrimSpace(m.Selection)[0] != '{' {
+		return bad("selection is not an object")
 	}
 	return nil
 }

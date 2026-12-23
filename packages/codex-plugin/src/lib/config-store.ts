@@ -24,7 +24,11 @@ import {
 } from 'node:fs';
 import { homedir, platform } from 'node:os';
 import { dirname, join } from 'node:path';
-import type { GithubCredentialScope } from '@spellguard/agent-control';
+import {
+  type GithubCredentialScope,
+  REPORT_KEY_FILES,
+  deleteReportKey,
+} from '@spellguard/agent-control';
 import { FRAMEWORK_SLUG } from './framework-slug';
 
 /**
@@ -819,11 +823,15 @@ export function clearConfig(
     gitTokensPath(configDir),
     join(configDir, 'gh-token'),
     join(configDir, 'gh'),
+    // #2279: the report key belongs to the agent this reset removes. The next
+    // setup's agent makes and registers its own.
+    ...REPORT_KEY_FILES.map((file) => join(configDir, file)),
   ]) {
     if (existsSync(resetArtifact)) {
       rmSync(resetArtifact, { force: true, recursive: true });
     }
   }
+  deleteReportKey(configDir);
 }
 
 function syncPath(path: string): void {

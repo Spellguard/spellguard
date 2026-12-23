@@ -169,6 +169,29 @@ also works and leaves personal SSH untouched.
 See `src/lib/git-insteadof-rules.ts` for the exact four rules and the git
 arbitration semantics they rely on.
 
+## Grok Build, Oh My Pi and GitHub Copilot
+
+This plugin is also the Spellguard plugin for Grok Build, Oh My Pi and GitHub
+Copilot CLI. Set one up with `spellguard setup grok-build`, `spellguard setup
+oh-my-pi` or `spellguard setup copilot`. Each gets its own agent and its own
+config directory, `~/.config/spellguard/<grok-build|oh-my-pi|copilot>/`, so it
+never reads the Claude Code agent's credentials.
+
+- **Grok Build** loads the plugin from `.grok-plugin/plugin.json` or
+  `.cursor-plugin/plugin.json` (the same file), which runs the hooks through
+  `bin/hook-host grok_build`.
+- **Copilot CLI** loads it from `.github/plugin/plugin.json`. `spellguard setup
+  copilot` writes the hooks to `~/.copilot/hooks/spellguard.json`.
+- **Oh My Pi** loads `~/.omp/agent/extensions/spellguard/index.js`, which
+  `spellguard setup oh-my-pi` writes. It loads `omp/spellguard-extension.js`
+  from the plugin checkout at `~/.omp/spellguard-plugin`.
+
+None of the three has an env file like `CLAUDE_ENV_FILE`. So before a git or
+gh command runs, the hook adds the Spellguard git settings at the front of it.
+You'll see these lines in the command the agent runs. A push from a host that
+names no directory must name its repository, as in `git -C /path push`.
+Design: [internal design notes](../../internal design notes).
+
 ## Troubleshooting
 
 - **"Spellguard requires HTTPS git remotes"** — the automatic SSH→HTTPS

@@ -171,7 +171,18 @@ export type GithubGrantScope = {
     mode: 'selected';
     repository_names: string[];
 };
-export interface GithubGrantCredentialDescriptor extends Omit<GithubCredentialDescriptor, 'scope_summary' | 'github_org_login' | 'installation_id' | 'status'> {
+export interface GithubGrantCredentialDescriptor extends Omit<GithubCredentialDescriptor, 'provider' | 'scope_summary' | 'github_org_login' | 'installation_id' | 'status'> {
+    provider: 'github' | 'gitlab';
+    /**
+     * Required when `provider === 'gitlab'`; MUST be absent when
+     * `provider === 'github'`. Lowercase hostname (e.g. `gitlab.com`).
+     */
+    host?: string;
+    /**
+     * Required when `provider === 'gitlab'`; MUST be absent when
+     * `provider === 'github'`. Lowercase canonical GitLab group path prefix.
+     */
+    path_prefix?: string;
     grant_id: string;
     scoped_token_id: string;
     installation_record_id: string;
@@ -1090,4 +1101,10 @@ export declare const AGENT_SUSPENDED_CLOSE_REASON = "quarantined";
  * it would read an unknown 4423 as a transient drop and keep its credentials.
  */
 export declare const AGENT_SUSPEND_CAPABILITY = "agent_suspend_v1";
+/**
+ * Capability advertised alongside `github_grant_bundle_v1` in `ResumeFrame`
+ * when a client can parse and apply `provider: 'gitlab'` members (with `host`
+ * and `path_prefix`) inside V5 `github_grants_bundle` frames.
+ */
+export declare const GITLAB_GRANT_BUNDLE_CAPABILITY = "gitlab_grant_bundle_v1";
 export {};

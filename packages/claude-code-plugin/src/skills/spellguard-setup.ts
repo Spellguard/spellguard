@@ -13,6 +13,8 @@ import {
   describeGithubCredentialScope,
   isManagedBox,
 } from '@spellguard/agent-control';
+import { probeAgentIdentity } from '@spellguard/coding-agent-core/lib/probe-identity';
+import { renderMessage } from '@spellguard/coding-agent-core/lib/render-message';
 import {
   type SpellguardConfig,
   defaultConfigDir,
@@ -24,11 +26,10 @@ import {
   type DaemonResult,
   ensureCredentialDaemonRunning,
 } from '../lib/daemon-spawn';
-import { FRAMEWORK } from '../lib/plugin-sync';
-import { probeAgentIdentity } from '../lib/probe-identity';
-import { renderMessage } from '../lib/render-message';
+import { hostEnvFile } from '../lib/hook-host';
 import { ensureSqliteBackend } from '../lib/sqlite-self-install';
 import { stopLocalDaemons } from '../lib/stop-daemons';
+import { syncFramework } from '../lib/sync-framework';
 
 /**
  * Fallback base URL used when SPELLGUARD_BASE_URL is not set. Set
@@ -143,13 +144,14 @@ function generateNonce(): string {
 
 /**
  * The initiating framework this plugin asserts at nonce-mint (P2-T7 / D17) is
- * just this plugin's canonical wire/DB slug ({@link FRAMEWORK}, underscore) —
+ * just this plugin's canonical wire/DB slug ({@link syncFramework}, underscore: Claude Code's,
+ * or that of the host this plugin acts for) —
  * the SAME value sent on the bootstrap_request frame. Recorded server-side on
  * the nonce via POST /v1/bootstrap/register-framework and used to scope the
  * dashboard's "select existing agent" list (FR-7) to same-framework agents
  * owned by the authenticated user. Plugin-asserted, NOT user-typed.
  */
-const INITIATING_FRAMEWORK = FRAMEWORK;
+const initiatingFramework = syncFramework;
 
 /**
  * Record this plugin's initiating framework on the freshly-minted nonce so the
@@ -171,7 +173,7 @@ export async function registerInitiatingFramework(
     await fetchImpl(`${base}/v1/bootstrap/register-framework`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ nonce, framework: INITIATING_FRAMEWORK }),
+      body: JSON.stringify({ nonce, framework: initiatingFramework() }),
     });
   } catch {
     // Best-effort — never block bootstrap on the select-existing affordance.
@@ -794,7 +796,7 @@ export async function runSpellguardSetup(
     : ensureCredentialDaemonRunning({
         config: writtenConfig,
         cwd: process.cwd(),
-        envFilePath: process.env.CLAUDE_ENV_FILE,
+        envFilePath: hostEnvFile(),
         spawnDaemon: args.spawnDaemon,
         configDir: args.daemonConfigDir,
       });
@@ -1061,7 +1063,7 @@ async function awaitBootstrapViaClient(opts: {
         // Record the correct agents.framework at creation (REQ-FI) instead of
         // the server's hardcoded default; plugin-sync reconciles to the same
         // canonical value on startup.
-        framework: FRAMEWORK,
+        framework: syncFramework(),
         // C10: on a select-existing reattach the server auto-delivers
         // re_bootstrap — do not send (and get rejected on) a bootstrap_request.
         ...(opts.expectReBootstrap ? { expectReBootstrap: true } : {}),

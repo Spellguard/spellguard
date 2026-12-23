@@ -1,10 +1,10 @@
 import type { SpawnOptions } from 'node:child_process';
 import { type GithubCredentialDescriptor } from '@spellguard/agent-control';
+import { type GitVersion } from '@spellguard/coding-agent-core/lib/git-version-check';
+import { type PlatformInfo } from '@spellguard/coding-agent-core/lib/platform-check';
+import { type SshDetectionResult } from '@spellguard/coding-agent-core/lib/ssh-remote-detect';
 import { type ReadConfigResult, type SpellguardConfig } from '../lib/config-store';
 import { type DaemonResult } from '../lib/daemon-spawn';
-import { type GitVersion } from '../lib/git-version-check';
-import { type PlatformInfo } from '../lib/platform-check';
-import { type SshDetectionResult } from '../lib/ssh-remote-detect';
 export type StatusResponse = Omit<GithubCredentialDescriptor, 'status'> & {
     status: GithubCredentialDescriptor['status'] | 'superseded';
 };

@@ -1,0 +1,32 @@
+#!/bin/sh
+# Runs one of this plugin's hooks for a host other than Claude Code.
+#
+#   hook-host <framework> <hook>
+#
+# <framework> is grok_build, oh_my_pi or copilot; <hook> is session-start,
+# pre-tool-use or post-tool-use. Grok Build's manifest, Copilot's hooks file
+# and Oh My Pi's extension call this, so the plugin acts as that framework's
+# Spellguard agent (src/lib/hook-host.ts) and answers in its format.
+set -eu
+HOST="${1:-}"
+HOOK="${2:-}"
+case "$HOST" in
+  grok_build|oh_my_pi|copilot) ;;
+  *)
+    echo "[spellguard] hook-host: unknown framework '$HOST'" >&2
+    printf '{}\n'
+    exit 0
+    ;;
+esac
+case "$HOOK" in
+  session-start|pre-tool-use|post-tool-use) ;;
+  *)
+    echo "[spellguard] hook-host: unknown hook '$HOOK'" >&2
+    printf '{}\n'
+    exit 0
+    ;;
+esac
+PLUGIN_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+SPELLGUARD_HOOK_HOST="$HOST"
+export SPELLGUARD_HOOK_HOST
+exec "$PLUGIN_ROOT/bin/hook-$HOOK"

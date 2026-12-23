@@ -20,7 +20,11 @@ Post-fix posture (G3 -- fail closed is the default direction): a body carrying a
 recognized ``effect`` is the Verifier's DECISION and is honoured whatever the
 status code; anything else blocks with a machine-readable ``reason``; and
 ``fail_open=True`` (or ``SPELLGUARD_TOOL_POLICY_FAIL_OPEN=true``) restores the
-allow for the no-decision cases only.
+allow only when the Verifier was not reached (unreachable, timeout, a 5xx, no
+channel), as in MCP Guard; a refusal or an unreadable answer still blocks.
+
+These drive /v1/tools/check, the route for an SDK without a management token;
+test_python_tool_policy_mcp_guard_route.py drives MCP Guard's route.
 """
 
 from __future__ import annotations
@@ -151,7 +155,8 @@ def _install_verifier(monkeypatch, tools_check):
                         "expiresAt": 0,
                     },
                 )
-            if "/v1/tools/check" in url:
+            # The managed path asks MCP Guard's route; both reach the responder.
+            if "/v1/tools/check" in url or "/v1/mcp/evaluate" in url:
                 counters["tool_checks"] += 1
                 counters["tool_check_timeouts"].append(effective)
                 counters["tool_check_tokens"].append(
@@ -241,7 +246,7 @@ class TestPythonVerifierDecisionHonoured:
         result = await check_tool_policy("input", "transferFunds", {})
 
         assert result.effect == "block"
-        assert result.reason == "verifier_refused"
+        assert result.reason == "verifier_unreachable"
 
     async def test_flag_refused_off_non_2xx(self, monkeypatch):
         _install_verifier(
@@ -252,7 +257,7 @@ class TestPythonVerifierDecisionHonoured:
         result = await check_tool_policy("input", "transferFunds", {})
 
         assert result.effect == "block"
-        assert result.reason == "verifier_refused"
+        assert result.reason == "verifier_unreachable"
 
     async def test_redact_passes_through_with_data(self, monkeypatch):
         _install_verifier(
@@ -284,7 +289,7 @@ class TestPythonNoDecisionBlocks:
         result = await check_tool_policy("input", "transferFunds", {})
 
         assert result.effect == "block"
-        assert result.reason == "verifier_refused"
+        assert result.reason == "verifier_unreachable"
 
     async def test_401_blocks(self, monkeypatch):
         _install_verifier(
@@ -429,7 +434,7 @@ class TestPythonFailOpenOptIn:
 
         assert result.effect == "allow"
 
-    async def test_config_fail_open_allows_refusal_without_effect(self, monkeypatch):
+    async def test_config_fail_open_allows_5xx_without_effect(self, monkeypatch):
         _install_verifier(
             monkeypatch, lambda: httpx.Response(500, json={"error": "boom"})
         )
@@ -438,6 +443,19 @@ class TestPythonFailOpenOptIn:
         result = await check_tool_policy("input", "transferFunds", {})
 
         assert result.effect == "allow"
+
+    async def test_config_fail_open_still_blocks_a_refusal(self, monkeypatch):
+        # A 4xx is an answer, not an outage: it blocks, as in MCP Guard.
+        _install_verifier(
+            monkeypatch,
+            lambda: httpx.Response(400, json={"error": "Missing required fields"}),
+        )
+        configure(_config(fail_open=True))
+
+        result = await check_tool_policy("input", "transferFunds", {})
+
+        assert result.effect == "block"
+        assert result.reason == "verifier_refused"
 
     async def test_env_var_allows_when_never_configured(self, monkeypatch):
         monkeypatch.setenv(TOOL_POLICY_FAIL_OPEN_ENV_VAR, "true")

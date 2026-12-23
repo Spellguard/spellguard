@@ -33,6 +33,12 @@ from spellguard_amp.types import UnilateralSendResult
 from .ai import get_current_correlation_id, get_current_hops
 from spellguard_ctls.client.verifier_verify import fetch_and_verify_verifier
 from spellguard_ctls.crypto.signing import sign
+from spellguard_ctls.verdict import (
+    VerdictClient,
+    VerdictRequestFailure,
+    VerdictSession,
+    VerifierKey,
+)
 
 from .types import (
     ClientChannel,
@@ -65,6 +71,12 @@ _PIN_REFRESH_INTERVAL_S = 60.0
 # When the management token discovery handed out is due for renewal
 # (time.monotonic()); 0 = no token from discovery, nothing to renew.
 _management_token_renew_at: float = 0.0
+# When discovery handed out the management token (time.monotonic()); 0 = unknown.
+_management_token_issued_at: float = 0.0
+# When a tool check last re-ran discovery for the Verifier's key; 0 = never.
+_last_verifier_key_refresh_at: float = 0.0
+# At most one key-driven re-discovery this often.
+_VERIFIER_KEY_REFRESH_MIN_S = 10.0
 # Renew a discovered management token this long before it expires, so a
 # registration never presents one that lapses in flight.
 _MANAGEMENT_TOKEN_RENEW_MARGIN_S = 300.0
@@ -102,12 +114,14 @@ def configure(config: SpellguardConfig) -> None:
     Must be called before ``get_or_create_channel()``.
     """
     global _current_config, _cached_channel, _management_token_renew_at
+    global _management_token_issued_at
     _current_config = config
     # Reset channel if config changes
     with _channel_lock:
         _cached_channel = None
     # A token configured directly has no known lifetime; discovery sets one.
     _management_token_renew_at = 0.0
+    _management_token_issued_at = 0.0
 
 
 async def get_or_create_channel() -> ClientChannel:
@@ -160,6 +174,7 @@ async def discover_and_configure(
     refresh).
     """
     global _discovery_config, _management_token_renew_at
+    global _management_token_issued_at
     # Kept for a pinned-key re-discovery (#1259).
     _discovery_config = config
 
@@ -230,6 +245,7 @@ async def discover_and_configure(
             code_hash=config.code_hash,
             expected_verifier_image_hash=discovery.get("verifierImageHash"),
             expected_verifier_public_key=discovery["verifierPublicKey"],
+            expected_verifier_id=discovery.get("verifierId"),
             agent_secret=config.agent_secret,
             signing_private_key=config.signing_private_key,
             management_token=discovery["managementToken"],
@@ -245,6 +261,7 @@ async def discover_and_configure(
     _management_token_renew_at = _token_renewal_time(
         discovery.get("expiresAt"), discovery.get("issuedAt")
     )
+    _management_token_issued_at = time.monotonic()
 
     logger.info(
         "[Spellguard] Discovered Verifier at %s (region: %s)",
@@ -319,12 +336,15 @@ def reset() -> None:
     """Reset client state (for testing)."""
     global _cached_channel, _current_config, _discovery_config
     global _last_pin_refresh_at, _management_token_renew_at
+    global _management_token_issued_at, _last_verifier_key_refresh_at
     with _channel_lock:
         _cached_channel = None
     _current_config = None
     _discovery_config = None
     _last_pin_refresh_at = 0.0
     _management_token_renew_at = 0.0
+    _management_token_issued_at = 0.0
+    _last_verifier_key_refresh_at = 0.0
 
 
 def _token_renewal_time(expires_at: Any, issued_at: Any) -> float:
@@ -975,6 +995,13 @@ def _resolve_tool_policy_fail_open() -> bool:
     return os.environ.get(TOOL_POLICY_FAIL_OPEN_ENV_VAR) == "true"
 
 
+# The reasons ``fail_open`` lets a call through for: the Verifier was not
+# reached. The others are answers, and they block, as in MCP Guard.
+_FAIL_OPEN_REASONS = frozenset(
+    {"channel_unavailable", "verifier_unreachable", "check_failed"}
+)
+
+
 def _tool_policy_unavailable(reason: str, detail: str) -> ToolCheckResult:
     """Build the result for a check that produced no decision.
 
@@ -986,17 +1013,23 @@ def _tool_policy_unavailable(reason: str, detail: str) -> ToolCheckResult:
 
       channel_unavailable  -- no channel to the Verifier (registration failed,
                               or configure() was never called).
-      verifier_unreachable -- the request never completed: connection failure,
-                              DNS, or the httpx timeout.
-      verifier_refused     -- the Verifier answered non-200 with no "effect"
-                              (401 bad channel token, 403 agent mismatch,
-                              400 bad body, 5xx).
+      verifier_unreachable -- the request never completed (connection
+                              failure, DNS, or the httpx timeout), or the
+                              Verifier answered 5xx with no "effect".
+      verifier_refused     -- the Verifier answered 4xx with no "effect" (401
+                              bad token, 403 agent mismatch, 400 bad body).
       malformed_response   -- the body was not JSON, or carried no recognized
                               "effect".
+      verifier_unverified  -- on MCP Guard's route, a 2xx no attested Verifier
+                              signed for this request: what an impostor
+                              answering in the Verifier's place looks like.
       check_failed         -- the check itself hit an error nobody
                               anticipated (#1418).
+
+    ``fail_open`` applies only to channel_unavailable, verifier_unreachable and
+    check_failed.
     """
-    if _resolve_tool_policy_fail_open():
+    if reason in _FAIL_OPEN_REASONS and _resolve_tool_policy_fail_open():
         logger.warning(
             "[Spellguard] Tool policy check unavailable (%s: %s) -- failing "
             "OPEN because fail_open is set; this tool call runs UNCHECKED.",
@@ -1042,12 +1075,19 @@ def _read_tool_check_decision(response: httpx.Response) -> ToolCheckResult | Non
         body = response.json()
     except Exception:
         return None
+    return _tool_check_decision(body, response.is_success)
+
+
+def _tool_check_decision(body: Any, ok: bool) -> ToolCheckResult | None:
+    """The decision in an answer's body, by the rule above: any recognized
+    effect from a 2xx, only a denying one otherwise. Both routes answer with
+    "effect" (the Verifier's ``toolCheckAnswer``)."""
     if not isinstance(body, dict):
         return None
     effect = body.get("effect")
     if not isinstance(effect, str) or effect not in _TOOL_CHECK_EFFECTS:
         return None
-    if not response.is_success and effect not in _CALL_DENYING_EFFECTS:
+    if not ok and effect not in _CALL_DENYING_EFFECTS:
         return None
     message = body.get("message")
     return ToolCheckResult(
@@ -1064,7 +1104,17 @@ async def check_tool_policy(
     result: Any = None,
 ) -> ToolCheckResult:
     """
-    Check tool call content against policies via the Verifier's /v1/tools/check.
+    Check tool call content against policies.
+
+    The SDK's tool wrappers are MCP Guard's checks for tools the agent defines
+    in its own code: on the managed path (a management token and the attested
+    Verifier key and id from discovery) they ask MCP Guard's route,
+    ``/v1/mcp/evaluate``, with the client MCP Guard's TypeScript twin uses
+    (``spellguard_ctls.verdict``), and read an answer only once the Verifier
+    signed it. Without those they ask ``/v1/tools/check`` with the channel
+    token. Either way the Verifier runs the same check and writes the same
+    tamper-evident audit row; the first also records the call as traffic on the
+    agent's timeline.
 
     **Fails CLOSED.** A check that cannot complete -- unreachable Verifier,
     timeout, refusal, malformed body, or no channel at all -- returns
@@ -1112,6 +1162,8 @@ async def _request_tool_policy_decision(
     failed every tool check closed until something else re-registered.
     Matches the TypeScript twin (``packages/client/ts/src/attestation.ts``).
     """
+    if _uses_mcp_guard_route(_current_config):
+        return await _ask_mcp_guard_route(phase, tool_name, params, result)
     first = await _ask_tool_policy(phase, tool_name, params, result)
     if first is not _STALE_CHANNEL:
         return first
@@ -1179,6 +1231,150 @@ async def _ask_tool_policy(
         return _tool_policy_unavailable(
             "malformed_response", "response carried no recognized effect"
         )
+    if response.status_code >= 500:
+        return _tool_policy_unavailable(
+            "verifier_unreachable", f"HTTP {response.status_code}"
+        )
     return _tool_policy_unavailable(
         "verifier_refused", f"HTTP {response.status_code}"
+    )
+
+
+# The platform the tool wrappers name on MCP Guard's route.
+SDK_TOOLS_PLATFORM = "sdk"
+
+# The Verifier's rule for a correlation id on a tool check
+# (packages/verifier/src/session/keys.ts): 1-128 of [A-Za-z0-9._:-].
+_TOOL_CHECK_CORRELATION_ID = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
+
+# The reason a tool check records for each kind of failed request.
+_FAILURE_REASONS = {
+    "unreachable": "verifier_unreachable",
+    "refused": "verifier_refused",
+    "malformed": "malformed_response",
+    "unverified": "verifier_unverified",
+}
+
+
+def _uses_mcp_guard_route(config: SpellguardConfig | None) -> bool:
+    """Whether this agent can check signed answers on MCP Guard's route: it
+    holds a management token, and knows which Verifier key and id sign its
+    verdicts (all three from discovery)."""
+    return bool(
+        config is not None
+        and config.management_token
+        and config.expected_verifier_public_key
+        and config.expected_verifier_id
+    )
+
+
+async def _rediscover() -> None:
+    if _discovery_config is None:
+        raise RuntimeError("no discovery config to renew the management token from")
+    await discover_and_configure(_discovery_config)
+
+
+async def _refresh_verifier_key() -> None:
+    global _last_verifier_key_refresh_at
+    if _discovery_config is None:
+        return
+    now = time.monotonic()
+    if (
+        _last_verifier_key_refresh_at
+        and now - _last_verifier_key_refresh_at < _VERIFIER_KEY_REFRESH_MIN_S
+    ):
+        return
+    _last_verifier_key_refresh_at = now
+    try:
+        await _rediscover()
+    except Exception as exc:  # noqa: BLE001 - the caller checks again either way
+        logger.warning(
+            "[Spellguard] Could not fetch the current Verifier key (%s)", exc
+        )
+
+
+def _verifier_keys() -> list[VerifierKey]:
+    config = _current_config
+    if (
+        config is None
+        or not config.expected_verifier_id
+        or not config.expected_verifier_public_key
+    ):
+        return []
+    return [
+        VerifierKey(
+            verifier_id=config.expected_verifier_id,
+            public_key=config.expected_verifier_public_key,
+        )
+    ]
+
+
+def _sdk_verdict_session() -> VerdictSession:
+    """The SDK's credentials as the shared verdict client reads them; each read
+    is live, so a re-discovery takes effect on the client's retry."""
+    return VerdictSession(
+        verifier_url=lambda: (
+            _current_config.verifier_url if _current_config else ""
+        ).rstrip("/"),
+        token=lambda: (
+            (_current_config.management_token or "") if _current_config else ""
+        ),
+        token_age_s=lambda: (
+            time.monotonic() - _management_token_issued_at
+            if _management_token_issued_at
+            else 0.0
+        ),
+        renew=_rediscover,
+        keys=_verifier_keys,
+        refresh_keys=_refresh_verifier_key,
+    )
+
+
+async def _ask_mcp_guard_route(
+    phase: str,
+    tool_name: str,
+    params: Any,
+    result: Any,
+) -> ToolCheckResult:
+    """Ask MCP Guard's route, as MCP Guard does for a tool server's call: the
+    call's text in ``content`` (the timeline's preview), and the structured
+    arguments and result so the Verifier judges and commits exactly what it
+    did on /v1/tools/check."""
+    # The channel registers the agent and renews a due management token.
+    try:
+        channel = await get_or_create_channel()
+    except Exception as exc:  # noqa: BLE001 - every failure is a missing channel
+        return _tool_policy_unavailable("channel_unavailable", str(exc))
+
+    text = json.dumps(params if phase == "input" else result)
+    body: dict[str, Any] = {
+        "agentId": channel.agent_id,
+        "platform": SDK_TOOLS_PLATFORM,
+        "direction": "outbound" if phase == "input" else "inbound",
+        "tool": tool_name,
+        "content": [{"type": "text", "value": text}],
+    }
+    if params is not None:
+        body["params"] = params
+    if phase == "output" and result is not None:
+        body["result"] = result
+    correlation_id = get_current_correlation_id()
+    if correlation_id and _TOOL_CHECK_CORRELATION_ID.match(correlation_id):
+        body["correlationId"] = correlation_id
+
+    client = VerdictClient(_sdk_verdict_session(), timeout=60.0)
+    try:
+        answer = await client.post("/v1/mcp/evaluate", body)
+    except VerdictRequestFailure as failure:
+        # The Verifier's own 503 {"effect": "block"} is a decision.
+        denial = _tool_check_decision(failure.answer, False)
+        if denial is not None:
+            return denial
+        return _tool_policy_unavailable(_FAILURE_REASONS[failure.kind], str(failure))
+
+    decision = _tool_check_decision(answer, True)
+    if decision is not None:
+        return decision
+    return _tool_policy_unavailable(
+        "malformed_response", "response carried no recognized effect"
     )

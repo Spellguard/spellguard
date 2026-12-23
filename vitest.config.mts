@@ -36,7 +36,10 @@ export default _sqlite;
  * `cloudflare:workers` is a runtime-only module provided by workerd; vitest
  * (running on Node) cannot resolve it. Stub it with a no-op `DurableObject`
  * base class so modules that import it can be unit-tested for their pure
- * exports without spinning up workerd.
+ * exports without spinning up workerd. `cloudflare:sockets` is one too: the
+ * database client's direct path loads it when it opens a socket
+ * (`workers/db/direct-socket.ts`), which no unit test does, so its stub
+ * refuses.
  */
 function cloudflareWorkersStubPlugin(): Plugin {
   return {
@@ -46,8 +49,18 @@ function cloudflareWorkersStubPlugin(): Plugin {
       if (id === 'cloudflare:workers') {
         return '\0virtual:cloudflare-workers';
       }
+      if (id === 'cloudflare:sockets') {
+        return '\0virtual:cloudflare-sockets';
+      }
     },
     load(id) {
+      if (id === '\0virtual:cloudflare-sockets') {
+        return `
+export function connect() {
+  throw new Error('cloudflare:sockets exists only in the Workers runtime');
+}
+`;
+      }
       if (id === '\0virtual:cloudflare-workers') {
         return `
 export class DurableObject {

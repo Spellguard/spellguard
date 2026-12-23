@@ -6,7 +6,10 @@
 // section by section, as does the TypeScript implementation beside it.
 package auditverify
 
-import "encoding/json"
+import (
+	"bytes"
+	"encoding/json"
+)
 
 // Format is the only checkpoint, record and bundle format this package reads.
 const Format = 1
@@ -72,11 +75,27 @@ type Manifest struct {
 	Keys *ManifestKeys `json:"keys,omitempty"`
 	// Archives links archived message objects, for replaying a session.
 	Archives []ManifestArchive `json:"archives,omitempty"`
+	// Checks links the session's sealed policy-checks objects, by log id,
+	// for replaying a session with the organization's keys.
+	Checks []ManifestChecks `json:"checks,omitempty"`
 	// CLL holds the stream's CLL checkpoints; absent before it has any.
 	CLL *ManifestCLL `json:"cll,omitempty"`
 	// ManagementKey is Management's audit key, which signs human approval
 	// capsules; read through the keys listing. Absent before it is published.
 	ManagementKey *ManifestKey `json:"management_key,omitempty"`
+	// Selection is present when the bundle holds a selection of records
+	// rather than a range (SPEC.md, "Selection bundles"), such as
+	// {"kind":"change","repository":"acme/api","pull_request":7,
+	// "summary":"change.json"}. The checker reads only that it is there.
+	// Absent or null means no selection; any other value that is not a JSON
+	// object makes the manifest malformed.
+	Selection json.RawMessage `json:"selection,omitempty"`
+}
+
+// HasSelection reports whether the manifest names a selection.
+func (m *Manifest) HasSelection() bool {
+	raw := bytes.TrimSpace(m.Selection)
+	return len(raw) > 0 && !bytes.Equal(raw, []byte("null"))
 }
 
 // ManifestCLL lists a stream's CLL checkpoints: listings of Prefix, paged as
@@ -101,6 +120,12 @@ type ManifestCLLCheckpoint struct {
 type ManifestArchive struct {
 	ArchiveRef string `json:"archive_ref"`
 	URL        string `json:"url"`
+}
+
+// ManifestChecks links one record's sealed policy-checks object.
+type ManifestChecks struct {
+	LogID string `json:"log_id"`
+	URL   string `json:"url"`
 }
 
 // ExportedRecord is one line of records.jsonl.
@@ -159,6 +184,7 @@ const (
 	CodeRecordInvalid            = "record_invalid"
 	CodeRecordChanged            = "record_changed"
 	CodeRecordUnlisted           = "record_unlisted"
+	CodeRecordDuplicated         = "record_duplicated"
 	CodeDisposedButPresent       = "disposed_but_present"
 	CodeRecordDeletedUnexplained = "record_deleted_unexplained"
 	CodeDisposalMismatch         = "disposal_mismatch"
@@ -180,7 +206,26 @@ const (
 	CodeCLLCheckpointInvalid     = "cll_checkpoint_invalid"
 	CodeCLLRootMismatch          = "cll_root_mismatch"
 	CodeCLLPending               = "cll_pending"
+	CodeSelection                = "selection"
+	// Replaying with the organization's keys (SPEC.md, "Replaying sealed
+	// archives").
+	CodeSealedNotOpened          = "sealed_not_opened"
+	CodeSealedNotSealed          = "sealed_not_sealed"
+	CodeSealedUntrustedRecipient = "sealed_untrusted_recipient"
+	CodeSealedRefused            = "sealed_refused"
+	CodeSealedCommitmentMismatch = "sealed_commitment_mismatch"
+	// A record's sealed policy checks (SPEC.md, "Replaying sealed
+	// archives").
+	CodeSealedChecksChanged     = "sealed_checks_changed"
+	CodeSealedChecksUnavailable = "sealed_checks_unavailable"
+	CodeSealedChecksNotOpened   = "sealed_checks_not_opened"
+	CodeSealedChecksRefused     = "sealed_checks_refused"
 )
+
+// SelectionMessage is the selection finding's message: a selection verifies
+// record by record, and nothing shows that it holds every record about the
+// change.
+const SelectionMessage = "This bundle holds a selection: Spellguard chose these records from its index. The audit checker verifies each record the bundle holds. It cannot show that no other record about this change exists."
 
 // Signature states of an exported record.
 const (

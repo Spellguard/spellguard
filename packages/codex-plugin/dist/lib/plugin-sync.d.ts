@@ -1,4 +1,4 @@
-import type { McpServerSummary } from './mcp-server-summary';
+import type { McpServerSummary } from '@spellguard/coding-agent-core/lib/mcp-server-summary';
 /**
  * Canonical framework slug for the WIRE/DB (`agents.framework`) — distinct from
  * the on-disk path slug in `framework-slug.ts`. Shared by both the startup
@@ -12,6 +12,7 @@ export declare const FRAMEWORK = "codex";
  * agent reported plugin 0.0.1 (found on #2219).
  */
 export declare const PLUGIN_MANIFEST = ".codex-plugin/plugin.json";
+export declare function readPluginVersion(): string;
 export declare function syncFrameworkIdentity(options: {
     agentId: string;
     managementUrl: string;

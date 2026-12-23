@@ -1,6 +1,6 @@
 {
   "name": "spellguard",
-  "version": "0.6.35",
+  "version": "0.6.48",
   "description": "Spellguard agent credential management for Claude Code (GitHub MVP).",
   "author": {
     "name": "Spellguard"
@@ -25,14 +25,14 @@
           {
             "type": "command",
             "command": "${CLAUDE_PLUGIN_ROOT}/bin/hook-pre-tool-use",
-            "timeout": 5
+            "timeout": 15
           }
         ]
       }
     ],
     "PostToolUse": [
       {
-        "matcher": "Bash|PowerShell|Edit|Write",
+        "matcher": "Bash|Edit|Write|bash|Shell|shell|local_shell|exec|exec_command|Execute|execute_command|run_command|run_terminal_cmd|run_terminal_command|run_in_terminal|run_shell_command|PowerShell",
         "hooks": [
           {
             "type": "command",

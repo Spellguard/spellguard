@@ -140,6 +140,20 @@ The agent sees an MCP error that names the policy. Image and audio content in
 results carries no text and isn't checked. The guard proxies tools only; an
 upstream's resources and prompts aren't exposed.
 
+## What is recorded
+
+Each check the Verifier makes is a row in your organization's tamper-evident
+audit log, with the tool's name and whether it was the call or its result,
+and a row on the agent's traffic, with the first 200 characters of the
+arguments or result. That preview is kept in clear, but never for a call a
+policy blocked or redacted, or for an organization with a sealed audit archive.
+A host can name the conversation a call belongs to by setting
+`ai.spellguard/correlationId` in the `tools/call` request's `_meta`. The
+checks then join that conversation's audit trail and session. A block the
+guard makes by itself (a payload over the limit, or an unreachable Verifier)
+never reaches the Verifier: it is on the agent's traffic, not in the audit
+log.
+
 ## Verified answers
 
 The guard sends a fresh random nonce with every check. The Verifier signs its
@@ -163,6 +177,41 @@ stops the server it started, when the host closes its connection, when it gets
 SIGINT, SIGTERM or SIGHUP, or when the wrapped server exits. When its token
 can't be refreshed (after the machine sleeps, say), it reconnects with the
 agent secret.
+
+## Use it as a library
+
+`@spellguard/mcp-guard/core` is the guard without the command: `McpGuard`
+serves MCP over any transport you give it, in front of any server a
+`TransportUpstream` reaches. It imports nothing Node-only, so it also runs in
+a Cloudflare Worker (with `nodejs_compat`):
+
+```ts
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { McpGuard, TransportUpstream } from '@spellguard/mcp-guard/core';
+
+const [toServer, serverSide] = InMemoryTransport.createLinkedPair();
+await myServer.connect(serverSide);
+
+const guard = new McpGuard({
+  agentId,
+  agentSecret,
+  managementUrl: 'https://console.spellguard.ai',
+  upstream: new TransportUpstream(toServer),
+  connection: { upstreamType: 'local', upstreamUrl: 'orders (in-process)' },
+});
+const [toGuard, guardSide] = InMemoryTransport.createLinkedPair();
+await guard.start(guardSide);
+
+const client = new Client({ name: 'my-agent', version: '1.0.0' });
+await client.connect(toGuard);
+// ... client.callTool(...) is checked as the command's calls are.
+await guard.stop();
+```
+
+`connection` names the server on the agent's connection; the next start
+with the same name reuses it. Stop the guard when you're done with it: it
+holds a token refresh timer and flushes its traffic reports on stop.
 
 ## License
 

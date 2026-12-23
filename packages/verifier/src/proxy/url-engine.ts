@@ -86,8 +86,15 @@ const COMMON_CC_SECOND_LEVEL_TLDS = new Set([
   'org',
 ]);
 
+// The two lookbehinds skip a start inside a label, or after a whole label,
+// that began at an earlier word start: the earlier start matches whenever
+// this one does, ending in the same place. Without them, `a.a.a.…` is
+// scanned again from every `a`, quadratic in its length (#1849). The
+// lookahead before them is needed: V8 checks only the character before a
+// `\b` that is followed by a word character, so without it the lookbehinds
+// would run, and scan back, at every `-` in `a----…`.
 const BARE_DOMAIN_PATTERN =
-  /\b(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?\.)+[a-zA-Z]{2,63}\b/gi;
+  /\b(?=[a-zA-Z0-9])(?<!(?:^|\W)[a-zA-Z0-9][a-zA-Z0-9-]*?)(?<!(?:^|\W)[a-zA-Z0-9](?:[a-zA-Z0-9-]*?[a-zA-Z0-9])?\.)(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?\.)+[a-zA-Z]{2,63}\b/gi;
 
 // Default suspicious TLDs often used for phishing/spam
 const DEFAULT_SUSPICIOUS_TLDS = new Set([

@@ -34,6 +34,7 @@
  */
 
 import { safeRegex } from './builtin-engine';
+import { afterSpaceOnLine, inOrderOnLine } from './linear-patterns';
 import type {
   PolicyDetection,
   PolicyEngine,
@@ -42,8 +43,13 @@ import type {
 
 // ─── shell-command-allowlist ───────────────────────────────────────────────────
 
-/** Extract the first token of a shell command (the base command name). */
-const COMMAND_PATTERN = /(?:^|[\n;|&`$(])\s*([a-zA-Z0-9._/-]+)/gm;
+/**
+ * Extract the first token of a shell command (the base command name). A line
+ * break inside whitespace that follows an earlier separator is not a new
+ * start: the earlier one reaches the same token (#1849).
+ */
+const COMMAND_PATTERN =
+  /(?:^|[\n;|&`$(])(?<!(?:^|[\n;|&`$(])\s*?\s)\s*([a-zA-Z0-9._/-]+)/gm;
 
 function evaluateShellCommandAllowlist(
   ctx: PolicyEvalContext,
@@ -80,15 +86,21 @@ function evaluateShellCommandAllowlist(
 /** Built-in dangerous argument patterns. */
 const DANGEROUS_ARG_PATTERNS: ReadonlyArray<{ re: RegExp; msg: string }> = [
   { re: /--exec\s+['"`]?[^'"`\s]/, msg: '--exec flag with payload' },
-  { re: /-exec\s+[^;]+;/, msg: 'find -exec shell injection' },
-  { re: /\$\([^)]+\)/, msg: 'subshell expansion $()' },
+  {
+    re: /-exec\s(?<!-exec\s[^;]*?-exec\s)[^;]+;/,
+    msg: 'find -exec shell injection',
+  },
+  { re: /\$\((?<!\$\([^)]*?\$\()[^)]+\)/, msg: 'subshell expansion $()' },
   { re: /`[^`]+`/, msg: 'backtick subshell expansion' },
   { re: /\|\s*(?:sh|bash|zsh|dash|ksh)\b/, msg: 'pipe to shell' },
   { re: /\|\s*(?:python3?|perl|ruby|node)\b/i, msg: 'pipe to interpreter' },
   { re: /xargs\s+(?:sh|bash|rm|curl|wget)/i, msg: 'xargs with shell/rm/curl' },
   { re: /\beval\s+['"`$]/, msg: 'eval with dynamic argument' },
-  { re: /curl\s+.*\|\s*(?:sh|bash)/i, msg: 'curl-pipe-shell pattern' },
-  { re: /wget\s+.*-O\s*-\s*\|/i, msg: 'wget pipe pattern' },
+  {
+    re: afterSpaceOnLine(/curl/i, /\|\s*(?:sh|bash)/i),
+    msg: 'curl-pipe-shell pattern',
+  },
+  { re: afterSpaceOnLine(/wget/i, /-O\s*-\s*\|/i), msg: 'wget pipe pattern' },
   // biome-ignore lint/suspicious/noControlCharactersInRegex: intentional — detecting ANSI terminal escape injection
   { re: /\x1b\[[0-9;]*[a-zA-Z]/, msg: 'ANSI escape sequence injection' },
   { re: /\0/, msg: 'null byte injection' },
@@ -184,7 +196,10 @@ const JAVASCRIPT_ESCAPE_PATTERNS: ReadonlyArray<{ re: RegExp; msg: string }> = [
     re: /\bvm\s*\.\s*(?:runInNewContext|runInThisContext|Script)/i,
     msg: 'vm module execution',
   },
-  { re: /\bwasm\b.*\binstantiate/i, msg: 'WebAssembly instantiation' },
+  {
+    re: inOrderOnLine(/\bwasm\b/i, /\binstantiate/i),
+    msg: 'WebAssembly instantiation',
+  },
 ];
 
 function evaluateCodeSandboxEscape(ctx: PolicyEvalContext): PolicyDetection[] {

@@ -2,11 +2,11 @@
 
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { RepoIdentity } from '@spellguard/coding-agent-core/lib/git-insteadof-rules';
 import {
   clearCodexShellEnvPolicy,
   installCodexShellEnvPolicy,
 } from './codex-shell-env-policy';
-import type { RepoIdentity } from './git-insteadof-rules';
 
 /**
  * Install / clear the Spellguard git credential helper + author identity for
@@ -53,6 +53,8 @@ export function installCodexCredentialHelper(args: {
    * adds the full-repo-path IDENTITY rules (3 & 4). See `git-insteadof-rules.ts`.
    */
   sshRewriteRepo?: RepoIdentity;
+  /** Sorted unique grant hosts beyond github.com (from `wiringExtraHosts`). */
+  extraHosts?: readonly string[];
   /** Override `~/.codex` / CODEX_HOME (tests). */
   codexHome?: string;
 }): void {
@@ -67,6 +69,7 @@ export function installCodexCredentialHelper(args: {
       gitAuthorEmail: args.gitAuthorEmail,
       sshRewrite: args.sshRewrite,
       sshRewriteRepo: args.sshRewriteRepo,
+      extraHosts: args.extraHosts,
       codexHome: args.codexHome,
     });
   } catch {

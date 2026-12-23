@@ -8,6 +8,7 @@ import {
   fstatSync,
   lstatSync,
   openSync,
+  readFileSync,
   readSync,
   readlinkSync,
   rmSync,
@@ -29,8 +30,16 @@ import type {
   GithubGrantsBundleFrame,
 } from '@spellguard/agent-control';
 import { parseServerFrame } from '@spellguard/agent-control';
+import {
+  type ParsedGitRemote,
+  canonicalizeGitRemote,
+  gitRoutingKey,
+  isGrantHost,
+  isPathPrefix,
+  isPathSegment,
+  parseGitRemote,
+} from '@spellguard/coding-agent-core/lib/git-remote-canonicalizer';
 import { readConfig, readPrivateConfigFile, writeConfig } from './config-store';
-import { canonicalizeGitRemote } from './git-remote-canonicalizer';
 
 /** The single machine-wide git author identity a grant set is issued under. */
 interface GitAuthorIdentity {
@@ -333,13 +342,23 @@ export async function applyGithubGrantBundle(
       grant.scope.mode === 'selected'
         ? grant.scope.repository_names.join(',')
         : '';
+    const host =
+      grant.provider === 'gitlab'
+        ? (grant.host ?? '').toLowerCase()
+        : 'github.com';
+    const pathPrefix =
+      grant.provider === 'gitlab'
+        ? (grant.path_prefix ?? grant.github_org_login).toLowerCase()
+        : grant.github_org_login.toLowerCase();
     manifest.push(
       [
-        grant.github_org_login.toLowerCase(),
+        gitRoutingKey(host, pathPrefix),
         grant.grant_id,
         `tokens/${tokenName}`,
         grant.scope.mode,
         repositories,
+        host,
+        pathPrefix,
       ].join('\t'),
     );
   }
@@ -434,7 +453,12 @@ export type ActiveGithubGrantPrimaryTokenResolution =
 interface NormalizedGrant {
   grantId: string;
   agentId: string;
+  /** Routing key: the prefix on github.com, `host/prefix` elsewhere. */
   owner: string;
+  /** Grant host; a grant without one is a github.com grant. */
+  host: string;
+  /** Lowercase path prefix; '' until validation defaults it to `owner`. */
+  pathPrefix: string;
   mode: string;
   repositories: string[];
   scopedTokenId: string;
@@ -563,6 +587,13 @@ function managedGrant(raw: Record<string, unknown>): NormalizedGrant {
     grantId: raw.grantId as string,
     agentId: raw.agentId as string,
     owner: raw.owner as string,
+    // Go's managed writer omits both when empty (omitempty), so a missing
+    // value and '' mean the same thing: host github.com, prefix = owner.
+    host:
+      raw.host === undefined || raw.host === ''
+        ? 'github.com'
+        : (raw.host as string),
+    pathPrefix: raw.pathPrefix === undefined ? '' : (raw.pathPrefix as string),
     mode: raw.mode as string,
     repositories: raw.repositoryNames as string[],
     scopedTokenId: raw.scopedTokenId as string,
@@ -571,12 +602,38 @@ function managedGrant(raw: Record<string, unknown>): NormalizedGrant {
 }
 
 function frameworkGrant(raw: Record<string, unknown>): NormalizedGrant | null {
-  if (raw.provider !== 'github' || raw.status !== 'valid') return null;
+  if (
+    (raw.provider !== 'github' && raw.provider !== 'gitlab') ||
+    raw.status !== 'valid'
+  ) {
+    return null;
+  }
   const scope = isRecord(raw.scope) ? raw.scope : {};
+  if (raw.provider === 'gitlab') {
+    if (typeof raw.host !== 'string' || typeof raw.path_prefix !== 'string') {
+      return null;
+    }
+    const host = raw.host.toLowerCase();
+    const pathPrefix = raw.path_prefix.toLowerCase();
+    return {
+      grantId: raw.grant_id as string,
+      agentId: raw.agent_id as string,
+      owner: gitRoutingKey(host, pathPrefix),
+      host,
+      pathPrefix,
+      mode: scope.mode as string,
+      repositories: scope.repository_names as string[],
+      scopedTokenId: raw.scoped_token_id as string,
+      expiresAt: raw.expires_at as string,
+    };
+  }
   return {
     grantId: raw.grant_id as string,
     agentId: raw.agent_id as string,
     owner: raw.github_org_login as string,
+    // Descriptor grants for GitHub use github.com; prefix is the lowercase login.
+    host: 'github.com',
+    pathPrefix: '',
     mode: scope.mode as string,
     repositories: scope.repository_names as string[],
     scopedTokenId: raw.scoped_token_id as string,
@@ -591,18 +648,46 @@ function validNormalizedGrant(
   if (!UUID_PATTERN.test(grant.grantId) || !UUID_PATTERN.test(grant.agentId)) {
     return false;
   }
-  if (!grant.owner || grant.owner.trim() !== grant.owner) return false;
+  if (
+    typeof grant.owner !== 'string' ||
+    !grant.owner ||
+    grant.owner.trim() !== grant.owner
+  )
+    return false;
+  if (
+    typeof grant.host !== 'string' ||
+    typeof grant.pathPrefix !== 'string' ||
+    !isGrantHost(grant.host) ||
+    grant.host === 'gist.github.com'
+  ) {
+    return false;
+  }
   if (
     !grant.scopedTokenId.trim() ||
     !Number.isFinite(Date.parse(grant.expiresAt))
   ) {
     return false;
   }
-  // GitHub login display casing is not canonical. The generation manifest and
-  // repository scope use lowercase routing keys, so normalize only the
-  // descriptor owner before performing those exact comparisons. Repository
-  // paths themselves remain required to be lowercase below.
-  grant.owner = grant.owner.toLowerCase();
+  const github = grant.host === 'github.com';
+  if (github) {
+    // GitHub login display casing is not canonical. The generation manifest
+    // and repository scope use lowercase routing keys, so normalize only the
+    // descriptor owner before performing those exact comparisons. Repository
+    // paths themselves remain required to be lowercase below. On github.com
+    // the prefix is exactly one segment and equals the owner.
+    grant.owner = grant.owner.toLowerCase();
+    if (!isPathSegment(grant.owner)) return false;
+    if (grant.pathPrefix === '') grant.pathPrefix = grant.owner;
+    if (grant.pathPrefix !== grant.owner) return false;
+  } else {
+    // Any other host: the owner column is the routing key host/prefix, and
+    // the prefix is 1+ lowercase segments.
+    if (grant.pathPrefix === '') grant.pathPrefix = grant.owner;
+    if (!isPathPrefix(grant.pathPrefix)) return false;
+    if (grant.owner !== gitRoutingKey(grant.host, grant.pathPrefix)) {
+      return false;
+    }
+  }
   if (!allowExpired && Date.parse(grant.expiresAt) <= Date.now()) return false;
   if (grant.mode === 'all') {
     if (
@@ -621,8 +706,15 @@ function validNormalizedGrant(
   const repositories = new Set<string>();
   for (const repo of grant.repositories) {
     if (typeof repo !== 'string' || repo !== repo.toLowerCase()) return false;
-    const [owner, name, ...extra] = repo.split('/');
-    if (owner !== grant.owner || !name || extra.length > 0) return false;
+    if (github) {
+      const [owner, name, ...extra] = repo.split('/');
+      if (owner !== grant.owner || !name || extra.length > 0) return false;
+    } else {
+      // A nested project path under the prefix: prefix/<1+ more segments>.
+      if (!repo.startsWith(`${grant.pathPrefix}/`)) return false;
+      const rest = repo.slice(grant.pathPrefix.length + 1);
+      if (!rest.split('/').every(isPathSegment)) return false;
+    }
     if (repositories.has(repo)) return false;
     repositories.add(repo);
   }
@@ -720,9 +812,12 @@ function primaryTokenFromGeneration(
     }
     seenOwners.add(grant.owner);
     seenTokens.add(grant.scopedTokenId);
-    primaryGrantId ??= grant.grantId;
+    // `gh` CLI only accepts GitHub tokens — never return a GitLab PAT here.
+    if (grant.host === 'github.com') {
+      primaryGrantId ??= grant.grantId;
+    }
   }
-  if (!primaryGrantId) return { state: 'unavailable' };
+  if (!primaryGrantId) return { state: 'available', token: null };
   try {
     const raw = readPrivateConfigFile(
       join(frozen.path, 'tokens', primaryGrantId),
@@ -742,7 +837,21 @@ function matchManifestGrant(
   grant: NormalizedGrant,
   seen: Set<string>,
 ): NormalizedGrant | null {
-  if (fields.length !== 5) return null;
+  // 5 columns is a pre-G4 GitHub row; 7 columns carries the location, whose
+  // routing key must be column 1. Anything else is malformed.
+  let host: string;
+  let pathPrefix: string;
+  if (fields.length === 5) {
+    host = 'github.com';
+    pathPrefix = fields[0];
+  } else if (fields.length === 7) {
+    host = fields[5];
+    pathPrefix = fields[6];
+    if (fields[0] !== gitRoutingKey(host, pathPrefix)) return null;
+  } else {
+    return null;
+  }
+  if (host !== grant.host || pathPrefix !== grant.pathPrefix) return null;
   const [owner, grantId, tokenRelative, mode, repositories] = fields;
   if (seen.has(grantId) || grantId !== grant.grantId) return null;
   if (owner !== grant.owner || mode !== grant.mode) return null;
@@ -757,15 +866,16 @@ function resolveFromGeneration(
   frozen: Extract<FrozenGeneration, { state: 'selected' }>,
   state: unknown,
   manifest: string,
-  remote: { owner: string; repo: string },
+  remote: ParsedGitRemote,
   agentId: string,
 ): ActiveGithubGrantResolution {
   const header = parseGenerationHeader(state, manifest, frozen);
   if (!header) return { state: 'unavailable' };
   const seen = new Set<string>();
   const seenOwners = new Set<string>();
-  const fullRepo = `${remote.owner}/${remote.repo}`;
+  const pathSegments = remote.path.split('/').length;
   let selected: NormalizedGrant | undefined;
+  let selectedDepth = 0;
   for (let index = 0; index < header.lines.length; index++) {
     const fields = header.lines[index].split('\t');
     // STRUCTURE only (allowExpired). Expiry is decided once, below, for the
@@ -780,10 +890,19 @@ function resolveFromGeneration(
     const matched = matchManifestGrant(frozen.path, fields, grant, seen);
     if (!matched) return { state: 'unavailable' };
     seenOwners.add(grant.owner);
+    // A grant covers the remote when it names the remote's host, the path
+    // sits under its prefix (github.com: exactly owner/repo), and its scope
+    // takes the path. The longest covering prefix, by segments, wins.
+    const depth = matched.pathPrefix.split('/').length;
     const covers =
-      matched.owner === remote.owner &&
-      (matched.mode === 'all' || matched.repositories.includes(fullRepo));
-    if (covers && !selected) selected = matched;
+      matched.host === remote.host &&
+      remote.path.startsWith(`${matched.pathPrefix}/`) &&
+      (matched.host !== 'github.com' || pathSegments === 2) &&
+      (matched.mode === 'all' || matched.repositories.includes(remote.path));
+    if (covers && depth > selectedDepth) {
+      selected = matched;
+      selectedDepth = depth;
+    }
   }
   if (!selected) return { state: 'unavailable' };
   return {
@@ -814,19 +933,89 @@ export function resolveActiveGithubGrantCredential(
     options.afterCurrentReadlink,
   );
   if (selected.state !== 'selected') return selected;
-  // No GitHub remote to resolve against is an ATTRIBUTION failure, not a
-  // credential failure: nothing was asked about a credential yet.
-  const remote = remoteUrl ? canonicalizeGitRemote(remoteUrl) : null;
+  // No remote to resolve against is an ATTRIBUTION failure, not a credential
+  // failure: nothing was asked about a credential yet.
+  const remote = remoteUrl ? parseGitRemote(remoteUrl) : null;
   if (!remote) return { state: 'unattributed' };
+  let manifest: string | null = null;
+  try {
+    manifest = readPrivateConfigFile(join(selected.path, 'manifest.tsv'));
+  } catch {
+    manifest = null;
+  }
+  // A remote on a host this generation holds no grant for is not a remote
+  // Spellguard holds a credential for: unattributed, exactly as before host-aware
+  // generations (a push to it stays blocked).
+  if (
+    remote.host !== 'github.com' &&
+    (manifest === null || !manifestGrantHosts(manifest).has(remote.host))
+  ) {
+    return { state: 'unattributed' };
+  }
+  if (manifest === null) return { state: 'unavailable' };
   try {
     const state = JSON.parse(
       readPrivateConfigFile(join(selected.path, 'state.json')),
     );
-    const manifest = readPrivateConfigFile(join(selected.path, 'manifest.tsv'));
     return resolveFromGeneration(selected, state, manifest, remote, agentId);
   } catch {
     return { state: 'unavailable' };
   }
+}
+
+/**
+ * The grant hosts a manifest names, read leniently: a 5-column (pre-G4) row
+ * is github.com; a 7-column row contributes column 6 when it passes the
+ * grant-host rule and column 1 is its routing key. Every other line is
+ * skipped. gist.github.com is never a grant host.
+ */
+function manifestGrantHosts(manifest: string): Set<string> {
+  const hosts = new Set<string>();
+  for (const line of manifest.split('\n')) {
+    if (line === '') continue;
+    const fields = line.split('\t');
+    if (fields.length === 5) {
+      hosts.add('github.com');
+    } else if (
+      fields.length === 7 &&
+      fields[0] === gitRoutingKey(fields[5], fields[6]) &&
+      isGrantHost(fields[5]) &&
+      fields[5] !== 'gist.github.com'
+    ) {
+      hosts.add(fields[5]);
+    }
+  }
+  return hosts;
+}
+
+/**
+ * The extra hosts the session's git wiring registers the Spellguard helper
+ * for: the active generation's grant hosts other than github.com (which, with
+ * gist.github.com, is always wired), sorted. Mirrors Go
+ * `grantgen.WiringExtraHosts`: `<configDir>/github-grants/current` decides
+ * unless it is absent, then the shared root's; an unreadable manifest yields
+ * none. Opens no token file.
+ */
+export function wiringExtraHosts(configDir: string): string[] {
+  for (const dir of [configDir, dirname(configDir)]) {
+    const current = join(dir, 'github-grants', 'current');
+    try {
+      lstatSync(current);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
+      return [];
+    }
+    let manifest: string;
+    try {
+      manifest = readFileSync(join(current, 'manifest.tsv'), 'utf8');
+    } catch {
+      return [];
+    }
+    return [...manifestGrantHosts(manifest)]
+      .filter((host) => host !== 'github.com')
+      .sort();
+  }
+  return [];
 }
 
 /**

@@ -168,6 +168,19 @@ export {
 } from './verdict/verdict-signature';
 
 export {
+  FRESH_TOKEN_MS,
+  VerdictClient,
+  VerdictRequestFailure,
+  type VerdictRequestFailureKind,
+  type VerdictSession,
+  type VerdictSignatureFailure,
+  type VerifierKey,
+  answerDenies,
+  checkVerdictSignature,
+  isVerifierKey,
+} from './verdict/verdict-client';
+
+export {
   HOSTED_GUARD_POLICY_MAX_REQUEST_BYTES,
   HOSTED_GUARD_POLICY_MAX_RESPONSE_BYTES,
   HOSTED_GUARD_POLICY_PATH,
@@ -183,6 +196,63 @@ export {
   isHostedGuardRule,
   readHostedGuardPolicyBody,
 } from './verdict/hosted-guard';
+
+// Remote MCP Guard inspection, protocol guard-inspection/1
+export {
+  GUARD_PUBLICATION_KEY_LIMITS,
+  type GuardPublicationKeyProblem,
+  guardPublicationKeyProblem,
+  GUARD_INSPECTION_CANDIDATE_TTL_MS,
+  GUARD_INSPECTION_COMBINED_FORM_GROWTH_BYTES,
+  GUARD_INSPECTION_MAX_CANDIDATE_BYTES,
+  GUARD_INSPECTION_MAX_COMBINED_FORM_BYTES,
+  GUARD_INSPECTION_MAX_ENVELOPE_BYTES,
+  GUARD_INSPECTION_MAX_FINDINGS,
+  GUARD_INSPECTION_MAX_MESSAGE_BYTES,
+  GUARD_INSPECTION_MAX_PARTS,
+  GUARD_INSPECTION_MAX_REQUEST_BYTES,
+  GUARD_INSPECTION_MAX_RESPONSE_BYTES,
+  GUARD_INSPECTION_MAX_SKEW_MS,
+  GUARD_INSPECTION_MESSAGE_TTL_MS,
+  GUARD_INSPECTION_PROTOCOL,
+  GUARD_INSPECTION_PROTOCOLS,
+  GUARD_INSPECTION_REVISION_TTL_MS,
+  GUARD_SCANNER_REVISION_PATTERN,
+  type DecodedGuardInspectionBody,
+  type GuardInspectionCaller,
+  type GuardInspectionCandidateEnvelope,
+  type GuardInspectionCandidateVerdict,
+  type GuardInspectionDecision,
+  type GuardInspectionDirection,
+  type GuardInspectionEnvelope,
+  type GuardInspectionFinding,
+  type GuardInspectionKey,
+  type GuardInspectionMessageEnvelope,
+  type GuardInspectionMessageVerdict,
+  type GuardInspectionOperation,
+  type GuardInspectionPart,
+  type GuardInspectionPrincipal,
+  type GuardInspectionPublication,
+  type GuardInspectionRefusal,
+  type GuardInspectionRefusalCode,
+  type GuardInspectionRevision,
+  type GuardInspectionRevisionEnvelope,
+  type GuardInspectionUpstream,
+  type GuardInspectionVerdict,
+  type GuardItemKind,
+  type GuardPrincipalKind,
+  canonicalJsonText,
+  decodeGuardInspectionBody,
+  encodeGuardInspectionBody,
+  guardInspectionPartsDigest,
+  guardInspectionProtocolOf,
+  guardPolicyRevision,
+  isGuardInspectionEnvelope,
+  isGuardInspectionRefusal,
+  isGuardInspectionRevision,
+  isGuardInspectionRule,
+  isGuardInspectionVerdict,
+} from './verdict/guard-inspection';
 
 // ═══════════════════════════════════════════════════════════════════
 // Signed Verifier → management requests (#1344)

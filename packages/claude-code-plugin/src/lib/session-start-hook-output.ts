@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { RenderInput } from './render-message';
+import type { RenderInput } from '@spellguard/coding-agent-core/lib/render-message';
 
 /**
  * Build the `additionalContext` string a SessionStart hook should emit on

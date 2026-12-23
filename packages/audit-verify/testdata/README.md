@@ -49,12 +49,69 @@ bucket renamed and the owner id zeroed:
 - `real-list-after-marker.xml`: the same prefix listed after the key of seq 1,
   which returns nothing. S3 lists keys strictly after `key-marker`.
 
+## `sealed-v4/`
+
+Sealed archive (format v4) vectors, shared by the sealer in
+`@spellguard/sealed-archive` and both openers, that package and `go/sealed`
+(SPEC.md, "Sealed archives"):
+
+- `vectors.json`:
+  - `keys` and `rsaKeys`: X25519 keys and two RSA keys standing in for AWS
+    KMS keys (published on purpose; they open only these vectors, and both
+    sides refuse them as recipients);
+  - `archive`, `commitmentKey`, `kms` (one KMS and one X25519 recipient) and
+    `kinds` (`policy-checks`, `a2a-task`, `a2a-message`), each with the fixed
+    randomness that produced it, so a sealer must reproduce each envelope
+    byte for byte. RSA-OAEP is randomized, so the KMS wraps were made with a
+    fixed OAEP seed by the generator: a sealer reproduces everything else,
+    and an opener opens them with the RSA key as its unwrapper;
+  - `kmsFallthrough`: a record sealed to both KMS keys that must open with
+    the second when the first key's holder fails (`unwrap: "fails"`), in
+    either order;
+  - `negative`: envelopes an opener must refuse, each with the key to try
+    (or `keys`, several tried in order, a holder marked `fails` refusing),
+    the trust entries (`{kid, type, keyArn}`) and the refusal code;
+  - `rsaKeyChecks`: KMS public keys and the check's id or code;
+  - `replay`: sealed archives for the replay scenarios (`../generate.mjs`);
+  - `disclosure`, `disclosureKms`, `disclosureWithChecks`: disclosure wraps
+    built by the TypeScript package's `buildDisclosureWrap`, which the Go
+    opener's `OpenDisclosed` must open, and `disclosureNegative`, which it
+    must refuse.
+- The RSA test key standing in for an AWS KMS key is in `vectors.json`
+  (`rsaKeys[].privateKeyPkcs8`, PKCS #8 DER in base64), published on purpose;
+  the generator reuses it. It isn't a `.pem` file: the repository ignores
+  those, and a PEM private key trips secret scanners.
+- `rfc9180-base-x25519-sha256-aes256gcm.json`: the official RFC 9180 vector for
+  this suite (mode_base, KEM 0x0020, KDF 0x0001, AEAD 0x0002), from the CFRG
+  `test-vectors.json`, so the HPKE libraries are checked on their own.
+
+To change them, edit `sealed-v4/generate.ts`, then run it and format the JSON;
+the replay scenarios read `replay`, so regenerate them after:
+
+```sh
+pnpm exec tsx packages/audit-verify/testdata/sealed-v4/generate.ts
+pnpm exec biome format --write packages/audit-verify/testdata/sealed-v4
+node packages/audit-verify/testdata/generate.mjs
+pnpm exec biome format --write packages/audit-verify/testdata/scenarios
+```
+
 ## `aac-vectors/` and `cll-vectors/`
 
 The Evidence Layer's own conformance vectors, copied at a fixed commit from
 their source repositories, with their licenses; each directory's README names
 the commit and how to fetch them again. Both audit checkers run the capsule
-and Producer Envelope vectors through the checks they use for capsules. The Go
-checker, which implements those checks itself, also runs the CLL MMR and
+and Producer Envelope vectors through the checks they use for capsules. The Go checker, which implements those checks itself, also runs the CLL MMR and
 checkpoint vectors. `cross-language/` holds values the TypeScript reference
 libraries produced, which the Go checker must reproduce.
+
+## `agent-report-vectors.json`
+
+Vectors for signed agent reports (SPEC.md, "Checking an agent's signature"):
+
+- `configuration_digest`: canonical RFC 8785 text, per-source SHA-256 digests,
+  and final configuration digests for `claude_code` and `codex` plugin inputs
+  with path replacement, secret redaction, URL stripping, unreadable sources
+  and dropped UI state.
+- `signature_verification`: a public Ed25519 key, its fingerprint, key proof,
+  `agent-report-key` statement, signed commit report text, valid signature, and
+  tampered text. Holds public verification values only.

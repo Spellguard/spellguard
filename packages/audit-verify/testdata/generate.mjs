@@ -15,7 +15,7 @@ import {
   createPublicKey,
   sign as cryptoSign,
 } from 'node:crypto';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 // The Evidence Layer's reference libraries make the capsules and CLL
@@ -32,6 +32,16 @@ import {
 } from '@action-state-group/cll';
 
 const OUT = join(dirname(fileURLToPath(import.meta.url)), 'scenarios');
+// Sealed archives for the replay scenarios, sealed by sealed-v4/generate.ts
+// for this stream's organization.
+const SEALED = JSON.parse(
+  readFileSync(
+    join(dirname(fileURLToPath(import.meta.url)), 'sealed-v4', 'vectors.json'),
+    'utf8',
+  ),
+).replay;
+// Where a replay scenario stores a row's sealed policy-checks object.
+const CHECKS_KEY = (id) => `spellguard/checks/${id}.json`;
 const BUCKET = 'spellguard-audit-checkpoints-test';
 const REGION = 'us-west-2';
 const HOST = `${BUCKET}.s3.${REGION}.amazonaws.com`;
@@ -628,10 +638,13 @@ async function render(sc) {
   versions.push(...sc.s3.extraVersions.map((make) => make(objects)));
   const deleteMarkers = sc.s3.deleteMarkers.map((make) => make(objects));
 
-  // Archived message objects, for replay scenarios.
+  // Archived message objects (and sealed checks objects, `checks:<log
+  // id>`), for replay scenarios.
   for (const [ref, body] of Object.entries(sc.archives?.objects ?? {})) {
     versions.push({
-      key: `spellguard/archive/${ref}.json`,
+      key: ref.startsWith('checks:')
+        ? CHECKS_KEY(ref.slice('checks:'.length))
+        : `spellguard/archive/${ref}.json`,
       version_id: `a-${ref}`,
       last_modified: iso(T0),
       lock_mode: null,
@@ -756,16 +769,25 @@ async function render(sc) {
       sha256: sc.manifest.sha256Overrides[o.seq] ?? o.sha256,
       url: sc.manifest.urlOverrides[o.seq] ?? objectUrl(o.key),
     })),
-    records: {
+    records: sc.manifest.records ?? {
       from_seq: 1,
       to_seq: sc.manifest.unbounded ? null : maxManifestSeq,
       pending: true,
     },
+    ...(sc.manifest.selection ? { selection: sc.manifest.selection } : {}),
     ...(sc.archives
       ? {
           archives: sc.archives.links.map((ref) => ({
             archive_ref: ref,
             url: objectUrl(`spellguard/archive/${ref}.json`),
+          })),
+        }
+      : {}),
+    ...(sc.checks
+      ? {
+          checks: sc.checks.links.map((id) => ({
+            log_id: id,
+            url: objectUrl(CHECKS_KEY(id)),
           })),
         }
       : {}),
@@ -1400,6 +1422,301 @@ add('replay_archive_unavailable', (sc) => {
   sc.expected.replay.archives[recordId(11)] = 'unavailable';
 });
 
+// ── Replaying sealed archives ────────────────────────────────────────────────
+
+// Session "session-1" again, its signed records' archives now sealed (SPEC.md,
+// "Replaying sealed archives"). Each signed record names the sealed object's
+// SHA-256 and its keyed commitment as message_hash. The replay is given the
+// organization's laptop key and trusts its offline backup key without
+// holding it: r11 and r12 open, r13 is sealed to the backup key only. A
+// record's `body` replaces the archived object's.
+const sealedReplayScenario = (sc, sealedRecords = {}) => {
+  replayScenario(sc);
+  const records = { ...SEALED.records, ...sealedRecords };
+  for (const i of [11, 12, 13]) {
+    const v = records[`r${i}`];
+    const body =
+      v.body ??
+      JSON.stringify({
+        messageId: `message-${i}`,
+        encryptedEnvelope: v.envelope,
+      });
+    const messageHash = v.messageHash ?? v.commitment;
+    sc.signed[i] = signedRecord(i, {
+      changes: {
+        correlation_id: 'session-1',
+        message_hash: messageHash,
+        archive_sha256: sha(body),
+      },
+    });
+    resign(sc, i, { correlation_id: 'session-1', message_hash: messageHash });
+    sc.archives.objects[`message-${i}`] = body;
+  }
+  if (SEALED.organization !== ORG) {
+    throw new Error('sealed replay vectors are for another organization');
+  }
+  sc.expected.replay.keys = ['org-a laptop'];
+  sc.expected.replay.trusted = ['org-a offline backup'];
+  sc.expected.replay.codes = ['sealed_not_opened'];
+  sc.expected.replay.sealed = {
+    [recordId(11)]: 'opened/matches',
+    [recordId(12)]: 'opened/matches',
+    [recordId(13)]: 'not_opened',
+  };
+};
+
+add('replay_sealed', (sc) => {
+  sealedReplayScenario(sc);
+});
+
+// r12's signed message_hash is not the keyed commitment of what it seals.
+add('replay_sealed_commitment_mismatch', (sc) => {
+  sealedReplayScenario(sc, {
+    r12: { ...SEALED.records.r12, messageHash: sha('another message') },
+  });
+  sc.expected.replay.ok = false;
+  sc.expected.replay.codes = [
+    'sealed_commitment_mismatch',
+    'sealed_not_opened',
+  ];
+  sc.expected.replay.sealed[recordId(12)] = 'opened/mismatch';
+});
+
+// r11 is also sealed to a key the replay was neither given nor told to trust.
+add('replay_sealed_untrusted_recipient', (sc) => {
+  sealedReplayScenario(sc, { r11: SEALED.records.r11_untrusted });
+  sc.expected.replay.ok = false;
+  sc.expected.replay.codes = [
+    'sealed_not_opened',
+    'sealed_untrusted_recipient',
+  ];
+  sc.expected.replay.sealed[recordId(11)] = 'refused';
+});
+
+// r13 is sealed to the organization's AWS KMS key alone; the replay trusts
+// that key with its ARN and opens r13 through an unwrapper (the Go checker's
+// --unwrap-command; its test uses the vectors' RSA key).
+add('replay_sealed_kms', (sc) => {
+  sealedReplayScenario(sc, { r13: SEALED.records.r13_kms });
+  sc.expected.replay.trusted = ['org-a offline backup', 'org-a aws kms key'];
+  sc.expected.replay.codes = [];
+  sc.expected.replay.sealed[recordId(13)] = 'opened/matches';
+});
+
+// r13 is sealed to two KMS keys, and the first key's holder refuses (the key
+// is disabled, or the reader can't assume its role): the replay opens r13
+// through the second key rather than stopping at the first.
+add('replay_sealed_kms_two_keys', (sc) => {
+  sealedReplayScenario(sc, { r13: SEALED.records.r13_kms_two });
+  sc.expected.replay.trusted = [
+    'org-a offline backup',
+    'org-a aws kms key (refused)',
+    'org-a aws kms key 2',
+  ];
+  sc.expected.replay.codes = [];
+  sc.expected.replay.sealed[recordId(13)] = 'opened/matches';
+});
+
+// r12 is sealed for the stream's organization and org B together; the replay
+// trusts org B's key, so it opens.
+add('replay_sealed_two_organizations', (sc) => {
+  sealedReplayScenario(sc, { r12: SEALED.records.r12_two_orgs });
+  sc.expected.replay.trusted = ['org-a offline backup', 'org-b laptop'];
+});
+
+// r12 is sealed for another organization, to a key the replay holds.
+add('replay_sealed_other_organization', (sc) => {
+  sealedReplayScenario(sc, { r12: SEALED.records.r12_other_org });
+  sc.expected.replay.ok = false;
+  sc.expected.replay.codes = ['sealed_not_opened', 'sealed_refused'];
+  sc.expected.replay.sealed[recordId(12)] = 'refused';
+});
+
+// r11's row also has sealed policy checks (SPEC.md, "Replaying sealed
+// archives"): its metadata.seal names the checks object's envelope hash, and
+// the export links the object by log id. `checks` is the sealed-v4 vector
+// for them; `body` replaces the stored object; `link: false` leaves the
+// export without a link.
+const sealedChecksScenario = (sc, checks, { body, link = true } = {}) => {
+  sealedReplayScenario(sc);
+  const id = recordId(11);
+  const row = JSON.parse(sc.texts[11]);
+  sc.texts[11] = recordText(11, {
+    ...row,
+    metadata: {
+      seal: {
+        checks: `checks-${id}`,
+        checksSha256: checks.envelopeSha256,
+        checksStatus: 'sealed',
+      },
+    },
+  });
+  sc.archives.objects[`checks:${id}`] =
+    body ??
+    JSON.stringify({ messageId: id, encryptedEnvelope: checks.envelope });
+  sc.checks = { links: link ? [id] : [] };
+  sc.expected.replay.checks = { [id]: 'opened' };
+};
+
+add('replay_sealed_checks', (sc) => {
+  sealedChecksScenario(sc, SEALED.checks.r11);
+});
+
+// The checks are sealed to the organization's AWS KMS key alone, opened
+// through an unwrapper.
+add('replay_sealed_checks_kms', (sc) => {
+  sealedChecksScenario(sc, SEALED.checks.r11_kms);
+  sc.expected.replay.trusted = ['org-a offline backup', 'org-a aws kms key'];
+});
+
+// The stored checks object is not the one the row's metadata names.
+add('replay_sealed_checks_changed', (sc) => {
+  sealedChecksScenario(sc, SEALED.checks.r11, {
+    body: JSON.stringify({
+      messageId: recordId(11),
+      encryptedEnvelope: SEALED.checks.r11_kms.envelope,
+    }),
+  });
+  sc.expected.replay.ok = false;
+  sc.expected.replay.codes = ['sealed_checks_changed', 'sealed_not_opened'];
+  sc.expected.replay.checks[recordId(11)] = 'changed';
+});
+
+// The export has no link for the checks: a warning.
+add('replay_sealed_checks_unavailable', (sc) => {
+  sealedChecksScenario(sc, SEALED.checks.r11, { link: false });
+  sc.expected.replay.codes = ['sealed_checks_unavailable', 'sealed_not_opened'];
+  sc.expected.replay.checks[recordId(11)] = 'unavailable';
+});
+
+// The KMS-sealed checks with no unwrapper given: not opened, a warning.
+add('replay_sealed_checks_not_opened', (sc) => {
+  sealedChecksScenario(sc, SEALED.checks.r11_kms);
+  sc.expected.replay.trusted = [
+    'org-a offline backup',
+    'org-a aws kms key (no unwrapper)',
+  ];
+  sc.expected.replay.codes = ['sealed_checks_not_opened', 'sealed_not_opened'];
+  sc.expected.replay.checks[recordId(11)] = 'not_opened';
+});
+
+// The checks are sealed for the stream's organization and org B together: a
+// row's checks are its own organization's alone, so they are refused.
+add('replay_sealed_checks_two_organizations', (sc) => {
+  sealedChecksScenario(sc, SEALED.checks.r11_two_orgs);
+  sc.expected.replay.trusted = ['org-a offline backup', 'org-b laptop'];
+  sc.expected.replay.ok = false;
+  sc.expected.replay.codes = ['sealed_checks_refused', 'sealed_not_opened'];
+  sc.expected.replay.checks[recordId(11)] = 'refused';
+});
+
+// r12's archived object is an older envelope (v3) Spellguard can read: not
+// sealed, a warning, since the organization may have sealed only later.
+add('replay_sealed_older_format', (sc) => {
+  sealedReplayScenario(sc, {
+    r12: {
+      ...SEALED.records.r12,
+      body: JSON.stringify({
+        messageId: 'message-12',
+        encryptedEnvelope: JSON.stringify({
+          version: 3,
+          nonce: 'bm9uY2U=',
+          ciphertext: 'Y2lwaGVydGV4dA==',
+          wrappedDEK: { kms: 'a21z', management: 'bWFuYWdlbWVudA==' },
+        }),
+      }),
+    },
+  });
+  sc.expected.replay.codes = ['sealed_not_opened', 'sealed_not_sealed'];
+  sc.expected.replay.sealed[recordId(12)] = 'not_sealed';
+});
+
+// r12's envelope says version 4 twice, the last time as 3: neither sealed nor
+// an older format, so refused rather than read as v3.
+add('replay_sealed_ambiguous_version', (sc) => {
+  const v = SEALED.records.r12;
+  sealedReplayScenario(sc, {
+    r12: {
+      ...v,
+      body: JSON.stringify({
+        messageId: 'message-12',
+        encryptedEnvelope: `${v.envelope.slice(0, -1)},"version":3}`,
+      }),
+    },
+  });
+  sc.expected.replay.ok = false;
+  sc.expected.replay.codes = ['sealed_not_opened', 'sealed_refused'];
+  sc.expected.replay.sealed[recordId(12)] = 'refused';
+});
+
+// r12's signature is not the Verifier's: its sealed archive is never opened.
+add('replay_sealed_signature_invalid', (sc) => {
+  sealedReplayScenario(sc);
+  const s = sc.signed[12].signature;
+  sc.texts[12] = recordText(12, {
+    ...JSON.parse(sc.texts[12]),
+    verifier_signature: `${s.slice(0, -2)}${s.endsWith('00') ? '01' : '00'}`,
+  });
+  const { replay } = sc.expected;
+  fail(sc, ['signature_invalid'], { ok: 9, tampered: 1 });
+  sc.expected.replay = replay;
+  sc.expected.signatures = { ...BASE_SIGNATURES, valid: 7, invalid: 1 };
+  sc.expected.replay.ok = false;
+  sc.expected.replay.codes = ['sealed_not_opened', 'signature_invalid'];
+  sc.expected.replay.archives[recordId(12)] = 'not_signed';
+  delete sc.expected.replay.sealed[recordId(12)];
+});
+
+// A forged line for r13 ahead of its real one: unsigned, with another sender
+// and r12's sealed archive, and a signed_record naming that archive. It must
+// not borrow the real line's valid signature: the export fails, and the
+// replay neither matches nor opens the forged line's archive.
+add('replay_duplicate_record', (sc) => {
+  sealedReplayScenario(sc);
+  const row = JSON.parse(sc.texts[13]);
+  const signed = JSON.parse(sc.signed[13].text);
+  const v12 = SEALED.records.r12;
+  sc.pending = sc.pending.filter((i) => i !== 13);
+  sc.extraLines.push(
+    {
+      id: recordId(13),
+      checkpoint_seq: null,
+      record: JSON.stringify({
+        ...row,
+        sender_id: 'mallory',
+        archive_ref: 'message-12',
+        message_hash: v12.commitment,
+        verifier_signature: null,
+      }),
+      signed_record: JSON.stringify({
+        ...signed,
+        archive_ref: 'message-12',
+        message_hash: v12.commitment,
+        archive_sha256: sha(sc.archives.objects['message-12']),
+      }),
+    },
+    {
+      id: recordId(13),
+      checkpoint_seq: null,
+      record: sc.texts[13],
+      signed_record: sc.signed[13].text,
+    },
+  );
+  const { replay } = sc.expected;
+  fail(sc, ['record_duplicated'], { pending: 1, tampered: 2 });
+  sc.expected.replay = replay;
+  sc.expected.replay.ok = false;
+  sc.expected.replay.codes = ['record_duplicated', 'sealed_not_opened'];
+  sc.expected.replay.order = [6, 11, 12, 13, 13].map(recordId);
+  sc.expected.replay.line_archives = [
+    'not_signed',
+    'matches',
+    'matches',
+    'not_signed',
+    'matches',
+  ];
+});
+
 // ── Evidence Layer: capsules and CLL checkpoints ─────────────────────────────
 
 const CAPSULE_COUNTS = { valid: 8, none: 4, unverified: 0, invalid: 0 };
@@ -1895,6 +2212,30 @@ async function makeStatementCapsule({
 }
 
 const STATEMENT_CAPSULE = await makeStatementCapsule();
+const GITLAB_STATEMENT_TEXT = JSON.stringify({
+  kind: 'commit',
+  format: 1,
+  repository: {
+    forge: 'gitlab',
+    host: 'gitlab.com',
+    id: 4242,
+    name: 'acme/platform/api',
+  },
+  pull_request: { id: 987654, number: 12 },
+  commit: {
+    sha: STATEMENT_SHA,
+    branch_digest: sha('branch\nfeat/gitlab'),
+    arrival: 'made',
+  },
+  salt: sha('salt gitlab 4'),
+});
+const GITLAB_STATEMENT_CHANGES = {
+  event_type: 'commit.reported',
+  message_hash: sha(GITLAB_STATEMENT_TEXT),
+};
+const GITLAB_STATEMENT_CAPSULE = await makeStatementCapsule({
+  changes: GITLAB_STATEMENT_CHANGES,
+});
 const BLOCKED_CHANGES = {
   response_level: 'block',
   policy_checks: [BLOCKING_CHECK],
@@ -2051,6 +2392,59 @@ add('management_statement_ms_before_key_upload', (sc) => {
   expect(sc, {
     codes: ['capsule_predates_key'],
     capsules: { valid: 8, none: 3, unverified: 1 },
+  });
+});
+
+// A selection bundle (SPEC.md, "Selection bundles"): the records about one
+// change, which Spellguard chose from its index, with every checkpoint link
+// and the empty records range, so no record outside the selection is
+// required. Here: the Management statement r4, the signed r7, and r13, not
+// checkpointed yet. Each verifies as in a full export; r2 and r3, deleted, and
+// every other record are outside the range, so none is missing or deleted.
+// Both checkers say once that a selection cannot be shown to be complete.
+add('selection_bundle', (sc) => {
+  managementStatement(sc);
+  sc.present = [STATEMENT, 7];
+  sc.pending = [13];
+  sc.manifest.records = { from_seq: 1, to_seq: 0, pending: false };
+  sc.manifest.selection = {
+    kind: 'change',
+    repository: 'acme/api',
+    pull_request: 7,
+    summary: 'change.json',
+  };
+  expect(sc, {
+    codes: ['selection'],
+    counts: { ok: 2, pending: 1, deleted: 0 },
+    capsules: { valid: 3, none: 0 },
+  });
+});
+
+// A GitLab selection bundle (#2282 G11-Export): a signed GitLab commit
+// statement with a nested namespace path (`acme/platform/api`), `forge: gitlab`,
+// `host: gitlab.com`, and `pull_request: { id, number: iid }`. Both the Go and
+// TypeScript audit checkers verify it offline identically to a GitHub bundle.
+add('gitlab_selection_bundle', (sc) => {
+  managementStatement(sc);
+  sc.texts[STATEMENT] = statementRecordText(GITLAB_STATEMENT_CHANGES, {
+    statement: GITLAB_STATEMENT_TEXT,
+  });
+  sc.capsules[STATEMENT] = GITLAB_STATEMENT_CAPSULE;
+  sc.present = [STATEMENT, 7];
+  sc.pending = [13];
+  sc.manifest.records = { from_seq: 1, to_seq: 0, pending: false };
+  sc.manifest.selection = {
+    kind: 'change',
+    forge: 'gitlab',
+    host: 'gitlab.com',
+    repository: 'acme/platform/api',
+    pull_request: 12,
+    summary: 'change.json',
+  };
+  expect(sc, {
+    codes: ['selection'],
+    counts: { ok: 2, pending: 1, deleted: 0 },
+    capsules: { valid: 3, none: 0 },
   });
 });
 

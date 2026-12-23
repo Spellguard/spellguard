@@ -12,7 +12,7 @@ const { version } = JSON.parse(
 );
 
 await build({
-  entryPoints: ['src/cli.ts', 'src/index.ts'],
+  entryPoints: ['src/cli.ts', 'src/index.ts', 'src/core.ts'],
   bundle: true,
   platform: 'node',
   format: 'esm',

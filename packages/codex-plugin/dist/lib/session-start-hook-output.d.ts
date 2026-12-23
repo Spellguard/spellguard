@@ -1,4 +1,4 @@
-import type { RenderInput } from './render-message';
+import type { RenderInput } from '@spellguard/coding-agent-core/lib/render-message';
 /**
  * Build the `additionalContext` string a SessionStart hook should emit on
  * stdout so a user-actionable Spellguard status reaches the user.
@@ -15,7 +15,7 @@ import type { RenderInput } from './render-message';
  *
  * Mirrors the Claude Code plugin's `sessionStartAdditionalContext`; the two
  * SessionStart wrappers + this framing helper are a sanctioned CLI-specific
- * parity delta (see scripts/verify-codex-claude-parity.sh).
+ * difference between the two plugins.
  *
  * Returns `null` for a purely informational run (healthy credential /
  * identity-only / "not configured" info) — nothing to relay.

@@ -10,6 +10,23 @@ import {
   isAgentGoneStatus,
   isManagedBox,
 } from '@spellguard/agent-control';
+import { isSshRewriteEnabled } from '@spellguard/coding-agent-core/lib/git-insteadof-rules';
+import {
+  type GitVersion,
+  detectGitVersion,
+  isGitVersionSupported,
+} from '@spellguard/coding-agent-core/lib/git-version-check';
+import {
+  type PlatformInfo,
+  isPlatformSupported,
+} from '@spellguard/coding-agent-core/lib/platform-check';
+import { renderMessage } from '@spellguard/coding-agent-core/lib/render-message';
+import {
+  type SshDetectionResult,
+  detectSshRemote,
+  detectSshRemoteAfterRewrite,
+  repoIdentityFromSshDetection,
+} from '@spellguard/coding-agent-core/lib/ssh-remote-detect';
 import { probeCodexHooksFlag } from '../lib/codex-config-probe';
 import { installCodexCredentialHelper } from '../lib/codex-credential-helper-install';
 import {
@@ -27,23 +44,10 @@ import {
 } from '../lib/daemon-spawn';
 import { ensureStableHelper } from '../lib/env-file-writer';
 import { ghConfigDirPath } from '../lib/gh-config-dir';
-import { isSshRewriteEnabled } from '../lib/git-insteadof-rules';
-import {
-  type GitVersion,
-  detectGitVersion,
-  isGitVersionSupported,
-} from '../lib/git-version-check';
+import { wiringExtraHosts } from '../lib/github-grant-generation';
 import { healLeakedGlobalGitConfig } from '../lib/heal-leaked-global-gitconfig';
 import { migrateLegacyConfig } from '../lib/migrate-legacy-config';
-import { type PlatformInfo, isPlatformSupported } from '../lib/platform-check';
 import { syncFrameworkIdentity } from '../lib/plugin-sync';
-import { renderMessage } from '../lib/render-message';
-import {
-  type SshDetectionResult,
-  detectSshRemote,
-  detectSshRemoteAfterRewrite,
-  repoIdentityFromSshDetection,
-} from '../lib/ssh-remote-detect';
 
 // The canonical wire shape is defined in @spellguard/agent-control
 // (packages/agent-control/src/protocol.ts).
@@ -370,6 +374,7 @@ export async function runSessionStart(
         ghConfigDir,
         helperPath: ensureStableHelper(configDir),
         sshRewriteRepo,
+        extraHosts: wiringExtraHosts(configDir),
       });
     }
   };
@@ -497,7 +502,16 @@ export async function runSessionStart(
     agentSecret,
     fetchImpl,
   });
-  let statusResult: Awaited<ReturnType<(typeof api)['GET']>>;
+  // This one route's answer. `ReturnType` of the bare `GET` would work through
+  // every route of the API, which TypeScript gives up on as the API grows.
+  let statusResult: Awaited<
+    ReturnType<
+      typeof api.GET<
+        '/credentials/github/status',
+        { params: { query: { scoped_token_id: string } } }
+      >
+    >
+  >;
   try {
     statusResult = await api.GET('/credentials/github/status', {
       params: { query: { scoped_token_id: scopedTokenId } },
@@ -599,6 +613,7 @@ export async function runSessionStart(
         ghConfigDir,
         helperPath: ensureStableHelper(configDir),
         sshRewriteRepo,
+        extraHosts: wiringExtraHosts(configDir),
       });
     }
   }

@@ -13,8 +13,10 @@ import type {
   ArchivePayload,
   AuditCommitment,
   CommitmentBackend,
+  SealedObjectPayload,
   SecureMessage,
 } from '../types';
+import { buildSealedObject } from './archive-object';
 
 // In-memory storage
 const commitmentStore = new Map<
@@ -22,6 +24,8 @@ const commitmentStore = new Map<
   { commitment: AuditCommitment; entryId: string; timestamp: number }
 >();
 const archiveStore = new Map<string, ArchivePayload | SecureMessage>();
+/** Sealed objects by archive ref (a row's sealed policy checks). */
+const sealedObjectStore = new Map<string, SealedObjectPayload>();
 
 /**
  * In-memory commitment backend.
@@ -101,6 +105,17 @@ export const memoryArchiveBackend: ArchiveBackend = {
     return archiveStore.get(archiveId) || null;
   },
 
+  async archiveSealedObject(
+    ref: string,
+    payload: SealedObjectPayload,
+  ): Promise<string | null> {
+    // Built as an object store would build it, so a bad ref is refused here
+    // too, and the stored payload is what the body says.
+    const { body } = buildSealedObject(ref, payload);
+    sealedObjectStore.set(ref, JSON.parse(body) as SealedObjectPayload);
+    return ref;
+  },
+
   isConnected(): boolean {
     return true;
   },
@@ -112,6 +127,12 @@ export const memoryArchiveBackend: ArchiveBackend = {
 export function clearMemoryBackends(): void {
   commitmentStore.clear();
   archiveStore.clear();
+  sealedObjectStore.clear();
+}
+
+/** A sealed object the memory backend holds, by its ref (for testing). */
+export function getMemorySealedObject(ref: string): SealedObjectPayload | null {
+  return sealedObjectStore.get(ref) ?? null;
 }
 
 /**

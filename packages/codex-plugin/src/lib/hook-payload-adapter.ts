@@ -19,27 +19,28 @@
 import { execSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import {
-  type SpellguardConfig,
-  defaultConfigDir,
-  readConfig,
-} from './config-store';
-import {
+  type CommandGithubPush,
   type CommandGithubTargets,
   attributeCommandGithubTargets,
   commandMutatesGithub,
   hasExplicitGithubMutationTarget,
-} from './github-command-target';
-import {
-  type GithubCredentialState,
-  resolveActiveGithubGrantCredential,
-  resolveLegacyGithubCredential,
-} from './github-grant-generation';
+} from '@spellguard/coding-agent-core/lib/github-command-target';
 import {
   type ShellCommandRead,
   powerShellRisk,
   readShellCommand,
   shellExecutionDirectoryOf,
-} from './shell-tool';
+} from '@spellguard/coding-agent-core/lib/shell-tool';
+import {
+  type SpellguardConfig,
+  defaultConfigDir,
+  readConfig,
+} from './config-store';
+import {
+  type GithubCredentialState,
+  resolveActiveGithubGrantCredential,
+  resolveLegacyGithubCredential,
+} from './github-grant-generation';
 
 export interface ClaudeCodeHookPayload {
   session_id?: string;
@@ -80,6 +81,12 @@ export interface AdaptedHookInput {
    * refresh that replaces it only happens if git is allowed to run.
    */
   localCredentialAvailable: boolean;
+  /**
+   * True when the local plugin config has `revoked: true` (#2280), so the
+   * blocked-push report can distinguish `revoked_on_machine` from
+   * `credential_unavailable`.
+   */
+  localConfigRevoked: boolean;
   /** The authoritative credential answer for this command's GitHub targets. */
   githubCredentialState: GithubCredentialState;
   /**
@@ -94,6 +101,14 @@ export interface AdaptedHookInput {
    * block (#2073, #2185); absent when it can.
    */
   unreadableShellCommand?: string;
+  /**
+   * Each `git push` the command runs, for the push secret scan (#2277) and
+   * blocked push reports (#2280). Set whenever attribution resolved pushes,
+   * each tagged with its own credential state.
+   */
+  githubPushes?: Array<
+    CommandGithubPush & { credentialState?: GithubCredentialState }
+  >;
   agentSecret: string;
   clientSessionId: string;
   /** Full `${spellguardBaseUrl}/v1/observations` URL. */
@@ -243,14 +258,16 @@ export function adaptHookPayload(
     : attributeCommandGithubTargets(toolName, toolArgs, cwd, exec);
   const remoteUrl = attribution?.remoteUrl;
 
+  const configDir = opts.configDir ?? defaultConfigDir();
   const credential: ResolvedGithubCredential = attribution
-    ? resolveGithubCredential(
-        config,
-        opts.configDir ?? defaultConfigDir(),
-        attribution.targets,
-        remoteUrl,
-      )
+    ? resolveGithubCredential(config, configDir, attribution.targets, remoteUrl)
     : { state: 'unattributed', scopedTokenId: '' };
+  const pushes = attribution?.pushes?.map((push) => ({
+    ...push,
+    credentialState: config.revoked
+      ? ('unavailable' as const)
+      : resolveOneRemote(config, configDir, push.remoteUrl).state,
+  }));
   // Identity-only, locally revoked, out-of-scope, and incomplete V5 states
   // still reach PreToolUse so GitHub mutations fail closed. No secret is read
   // from the V5 token artifact; only the state.json scoped token id is adapted.
@@ -269,6 +286,7 @@ export function adaptHookPayload(
     agentId: config.agentId,
     scopedTokenId: credential.scopedTokenId,
     localCredentialAvailable,
+    localConfigRevoked: Boolean(config.revoked),
     githubCredentialState: credential.state,
     githubTargetReason:
       attribution?.targets.state === 'unattributed'
@@ -281,6 +299,7 @@ export function adaptHookPayload(
       : 'resolved',
     unreadableShellCommand:
       shell.kind === 'unreadable' ? shell.message : undefined,
+    githubPushes: pushes && pushes.length > 0 ? pushes : undefined,
     agentSecret: config.agentSecret,
     clientSessionId: payload.session_id ?? '',
     endpoint: `${baseUrl}/v1/observations`,

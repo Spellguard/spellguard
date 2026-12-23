@@ -6,6 +6,10 @@
  * Evaluates MCP proxy traffic against agent policies using the existing
  * evaluatePolicies pipeline. Supports single and batch evaluation modes.
  *
+ * It is MCP Guard's route, and the one route for a tool call's check: the MCP
+ * guards and the SDK's tool wrappers (platform `sdk`) all call it, and every
+ * answer is signed (proxy/verdict-signing.ts).
+ *
  * Route: POST /v1/mcp/evaluate
  * Auth: Management JWT via Authorization: Bearer <token>
  */
@@ -15,18 +19,27 @@ import type { Context } from 'hono';
 import { verifyAndExtractAgentPublicKey } from '../auth/management-jwt';
 import { getAgentPolicies } from '../management/policy-cache';
 import { readCorrelationId } from '../session/keys';
-import { mapResponseLevel, resolveResponseLevel } from './effect-handlers';
+import type { SessionServices } from '../session/runtime';
+import { previewAllowed } from './archive-seal';
 import {
-  evaluatePolicies,
-  evaluateToolCallPolicies,
-  filterByScope,
-} from './policy-evaluator';
+  type ResponseLevel,
+  mapResponseLevel,
+  resolveResponseLevel,
+} from './effect-handlers';
+import { evaluatePolicies, filterByScope } from './policy-evaluator';
 import type { PolicyCheckResult } from './policy-evaluator';
 import type {
   ContentPart,
   NormalizedIdentityClaims,
   ResolvedPolicyBinding,
+  ResolvedPolicyConfig,
 } from './policy-evaluator-types';
+import {
+  type ToolCallOrigin,
+  type ToolCheckAnswer,
+  checkToolCall,
+  toolCheckAnswer,
+} from './tool-check';
 
 // ── Request / Response Types ──────────────────────────────────────────
 
@@ -38,10 +51,33 @@ interface McpEvaluateRequestSingle {
   context?: Record<string, unknown>;
   content: ContentPart[];
   /**
-   * Optional conversation id, validated like the tool check's and passed to
-   * the engines. This leg has no session ledger (design §4.3).
+   * Optional conversation id, validated like the tool check's. A tool call's
+   * check joins that conversation's session ledger, as the SDK's tool check
+   * does; a channel message has none (internal design notes
+   * §4.3).
    */
   correlationId?: unknown;
+  /**
+   * A tool call's arguments as the caller holds them, sent by a caller that
+   * has them structured (the SDK's tool wrappers, on both checks). With
+   * `params` or `result` present the check reads them rather than parsing
+   * `content`, so the call is judged, hashed and recorded exactly as the SDK
+   * sends it. `content` is still the call as text, for the traffic preview.
+   */
+  params?: unknown;
+  /** The tool's result as the caller holds it, on an inbound check. */
+  result?: unknown;
+}
+
+/**
+ * The platform the SDK's tool wrappers name: the call is the agent's own
+ * tool, defined in its code, checked as MCP Guard checks a tool server's.
+ */
+export const SDK_TOOLS_PLATFORM = 'sdk';
+
+/** Who made the call, from the platform the caller names. */
+function callOrigin(platform: unknown): ToolCallOrigin {
+  return platform === SDK_TOOLS_PLATFORM ? 'sdk' : 'mcp';
 }
 
 interface McpBatchMessage {
@@ -75,7 +111,13 @@ interface Redaction {
   replacement: string;
 }
 
-interface McpEvaluateResult {
+/**
+ * A verdict. A tool call's also carries the SDK's reading of it
+ * (`ToolCheckAnswer`: `effect`, which keeps `redact` apart from `flag`, the
+ * denying policy's `message`, and a rate limit's `retryAfter`), so the SDK's
+ * tool wrappers read the same decision on either route.
+ */
+interface McpEvaluateResult extends Partial<ToolCheckAnswer> {
   result: 'allow' | 'block' | 'flag';
   detections: Detection[];
   redactions: Redaction[];
@@ -83,6 +125,18 @@ interface McpEvaluateResult {
 
 interface McpEvaluateResultWithId extends McpEvaluateResult {
   messageId: string;
+}
+
+/**
+ * One check: the caller's answer, and the policies' decision as resolved.
+ * `answer.result` reads both a flag and a redaction as `flag`; the traffic
+ * report needs them apart (`trafficPreview`).
+ */
+interface Evaluation {
+  answer: McpEvaluateResult;
+  level: ResponseLevel;
+  /** A tool call's audit row. A channel message's check writes none. */
+  auditLogId?: string;
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────
@@ -144,12 +198,21 @@ async function resolveBindings(
 ): Promise<{
   bindings: ResolvedPolicyBinding[];
   identity?: NormalizedIdentityClaims[];
+  /** The agent's policies, for a tool call's check (proxy/tool-check.ts). */
+  config?: ResolvedPolicyConfig;
+  /**
+   * Whether a content preview may leave the Verifier with the traffic
+   * report: only for an organization known not to be sealed
+   * (internal design notes).
+   */
+  previewAllowed: boolean;
   error?: string;
 }> {
   const agentPolicies = await getAgentPolicies(agentId);
   if (!agentPolicies) {
     return {
       bindings: [],
+      previewAllowed: false,
       error: 'Policy data unavailable for agent',
     };
   }
@@ -159,6 +222,8 @@ async function resolveBindings(
   return {
     bindings: directionBindings,
     identity: agentPolicies.identityContext,
+    config: agentPolicies,
+    previewAllowed: previewAllowed(agentPolicies),
   };
 }
 
@@ -204,46 +269,106 @@ function evaluationToolName(
   return typeof context?.tool === 'string' ? context.tool : undefined;
 }
 
+/** What a single evaluation needs besides its content. */
+interface EvaluationInput {
+  agentId: string;
+  direction: 'inbound' | 'outbound';
+  bindings: ResolvedPolicyBinding[];
+  scope: 'messages' | 'tools';
+  toolName?: string;
+  identity?: NormalizedIdentityClaims[];
+  correlationId?: string;
+  /** The agent's policies; a tool call's check needs all of them. */
+  config?: ResolvedPolicyConfig;
+  sessionServices: SessionServices;
+  /** Who made a tool call: an MCP guard, or the SDK's tool wrappers. */
+  origin: ToolCallOrigin;
+  /** A tool call's structured arguments and result, when the caller sent them. */
+  toolCall?: { params?: unknown; result?: unknown };
+}
+
 /**
  * Evaluate a single content payload against resolved bindings.
+ *
+ * A tool call is the same check the SDK's tool wrapper asks for (the call's
+ * arguments outbound, its result inbound), so it runs the one tool check
+ * (proxy/tool-check.ts): the same policies on the same payload, the
+ * conversation's session, quarantine, and a tamper-evident `tool-check` audit
+ * row. A channel message is checked on the message leg.
  */
 async function evaluateSingle(
-  agentId: string,
-  direction: 'inbound' | 'outbound',
   content: ContentPart[],
-  bindings: ResolvedPolicyBinding[],
-  scope: 'messages' | 'tools',
-  toolName?: string,
-  identity?: NormalizedIdentityClaims[],
-  correlationId?: string,
-): Promise<McpEvaluateResult> {
+  input: EvaluationInput,
+): Promise<Evaluation> {
+  const { agentId, direction, bindings, scope, toolName } = input;
   const flatContent = flattenContent(content);
+
+  if (scope === 'tools' && toolName && input.config) {
+    const { toolCall } = input;
+    const outcome = await checkToolCall(
+      {
+        agentId,
+        phase: direction === 'outbound' ? 'input' : 'output',
+        toolName,
+        // The structured call when the caller sent it (the SDK sends the
+        // arguments on both checks, as it did on /v1/tools/check). Otherwise
+        // outbound content is the call's arguments, and inbound content is
+        // the tool's result, which is not a set of parameters.
+        ...(toolCall
+          ? {
+              params: toolCall.params,
+              ...(direction === 'inbound' ? { result: toolCall.result } : {}),
+            }
+          : direction === 'outbound'
+            ? { params: toolArguments(content) ?? flatContent }
+            : { result: flatContent }),
+        correlationId: input.correlationId,
+        agentPolicies: input.config,
+        via: 'mcp',
+        origin: input.origin,
+      },
+      input.sessionServices,
+    );
+    return {
+      answer: {
+        result: mapResponseLevel(outcome.responseLevel),
+        detections: mapDetections(outcome.policyChecks),
+        redactions: mapRedactions(outcome.policyChecks),
+        ...toolCheckAnswer(outcome),
+      },
+      level: outcome.responseLevel,
+      auditLogId: outcome.auditLogId,
+    };
+  }
+
   const scopedBindings = filterByScope(bindings, scope);
 
   if (scopedBindings.length === 0) {
-    return { result: 'allow', detections: [], redactions: [] };
+    return {
+      answer: { result: 'allow', detections: [], redactions: [] },
+      level: 'allow',
+    };
   }
 
-  const options = { agentId, direction, toolName, identity, correlationId };
-  const checks =
-    scope === 'tools'
-      ? await evaluateToolCallPolicies(scopedBindings, flatContent, {
-          ...options,
-          // Outbound content is the call's arguments. Inbound content is the
-          // tool's result, which is not a set of parameters.
-          toolParams:
-            direction === 'outbound' ? toolArguments(content) : undefined,
-        })
-      : await evaluatePolicies(scopedBindings, flatContent, options);
+  const checks = await evaluatePolicies(scopedBindings, flatContent, {
+    agentId,
+    direction,
+    toolName,
+    identity: input.identity,
+    correlationId: input.correlationId,
+  });
 
   const responseLevel = resolveResponseLevel(
     checks.map((c) => c.responseLevel),
   );
 
   return {
-    result: mapResponseLevel(responseLevel),
-    detections: mapDetections(checks),
-    redactions: mapRedactions(checks),
+    answer: {
+      result: mapResponseLevel(responseLevel),
+      detections: mapDetections(checks),
+      redactions: mapRedactions(checks),
+    },
+    level: responseLevel,
   };
 }
 
@@ -320,6 +445,45 @@ function validateContentArray(content: unknown): content is ContentPart[] {
 
 // ── Traffic Reporting ────────────────────────────────────────────────
 
+/**
+ * The result as the traffic report carries it. A detection's `detail` is the
+ * engine's message, which can quote the content (a matched phrase, a URL, a
+ * path), and Management stores it with the traffic record. So for an
+ * organization not known to be off (sealed, or its state unknown) it stays
+ * behind, like the content preview (internal design notes,
+ * "Content outside the archive"); the dashboard then shows the detection's
+ * type. The answer to the caller is not changed.
+ */
+function reportedResult(
+  result: McpEvaluateResult,
+  contentAllowed: boolean,
+): McpEvaluateResult {
+  if (contentAllowed) return result;
+  return {
+    ...result,
+    detections: result.detections.map(({ detail: _detail, ...d }) => d),
+  };
+}
+
+/**
+ * The content the traffic report may carry: Management keeps it in clear, as
+ * the row's Summary. None for an organization not known to be unsealed, and
+ * none for a call a policy blocked or redacted (#2467): what the policy
+ * stopped is what must not sit readable in the traffic store. A tool call's
+ * full content is in the encrypted archive, behind its audit row
+ * (`archiveLegContent`).
+ */
+function trafficPreview(
+  content: ContentPart[],
+  level: ResponseLevel,
+  contentAllowed: boolean,
+): string | undefined {
+  if (!contentAllowed) return undefined;
+  return level === 'allow' || level === 'flag'
+    ? flattenContent(content)
+    : undefined;
+}
+
 function optionalString(value: unknown): string | undefined {
   return typeof value === 'string' && value.length > 0 && value.length <= 200
     ? value
@@ -340,6 +504,7 @@ function reportTraffic(
   context?: Record<string, unknown>,
   contentPreview?: string,
   tool?: string,
+  auditLogId?: string,
 ): void {
   const managementUrl = process.env.MANAGEMENT_URL?.replace(/\/v1\/?$/, '');
   if (!managementUrl) return;
@@ -362,6 +527,9 @@ function reportTraffic(
       channelName: optionalString(context?.channelName),
       connectionId: optionalString(context?.connectionId),
       tool: tool ?? context?.tool,
+      // The call's audit row, which holds its content in the archive: the
+      // agent's timeline opens it from this record.
+      auditLogId,
       contentPreview:
         typeof contentPreview === 'string'
           ? contentPreview.slice(0, 200)
@@ -379,9 +547,14 @@ function reportTraffic(
  * POST /v1/mcp/evaluate
  *
  * Evaluates MCP proxy traffic against the agent's policies.
- * Supports single and batch evaluation modes.
+ * Supports single and batch evaluation modes. `sessionServices` are the
+ * Verifier's session ledger services, which a tool call's check uses as the
+ * SDK's tool check does; without them a call has no session.
  */
-export async function handleMcpEvaluate(c: Context): Promise<Response> {
+export async function handleMcpEvaluate(
+  c: Context,
+  sessionServices: SessionServices = {},
+): Promise<Response> {
   // 1. Auth
   const authResult = await validateAuth(c);
   if (!authResult.valid) {
@@ -447,16 +620,25 @@ export async function handleMcpEvaluate(c: Context): Promise<Response> {
   const {
     bindings,
     identity,
+    config,
+    previewAllowed: sendPreview,
     error: bindingsError,
   } = await resolveBindings(body.agentId, body.direction);
 
   if (bindingsError) {
-    // Fail-closed: cannot evaluate without policy data
+    // Fail-closed: cannot evaluate without policy data. `effect: 'block'` is
+    // a decision the callers honour even fail-open: the Verifier is up and
+    // says no (`@spellguard/ctls` verdict-client, `answerDenies`).
     return c.json(
-      { error: { code: 'BINDINGS_UNAVAILABLE', message: bindingsError } },
+      {
+        effect: 'block',
+        error: { code: 'BINDINGS_UNAVAILABLE', message: bindingsError },
+      },
       503,
     );
   }
+
+  const origin = callOrigin(body.platform);
 
   // 6. Dispatch based on batch vs single mode
   if (isBatchRequest(body)) {
@@ -513,25 +695,33 @@ export async function handleMcpEvaluate(c: Context): Promise<Response> {
         );
       }
 
-      const evalResult = await evaluateSingle(
-        body.agentId,
-        body.direction,
-        msg.content,
+      const {
+        answer: evalResult,
+        level,
+        auditLogId,
+      } = await evaluateSingle(msg.content, {
+        agentId: body.agentId,
+        direction: body.direction,
         bindings,
-        evaluationScope(msg.context),
-        evaluationToolName(msg.context),
+        scope: evaluationScope(msg.context),
+        toolName: evaluationToolName(msg.context),
         identity,
         correlationId,
-      );
+        config,
+        sessionServices,
+        origin,
+      });
 
       reportTraffic(
         bearerToken,
         body.agentId,
         body.direction,
-        evalResult,
+        reportedResult(evalResult, sendPreview),
         body.platform,
         msg.context,
-        flattenContent(msg.content),
+        trafficPreview(msg.content, level, sendPreview),
+        undefined,
+        auditLogId,
       );
 
       results.push({
@@ -556,26 +746,38 @@ export async function handleMcpEvaluate(c: Context): Promise<Response> {
     );
   }
 
-  const evalResult = await evaluateSingle(
-    body.agentId,
-    body.direction,
-    body.content,
+  const {
+    answer: evalResult,
+    level,
+    auditLogId,
+  } = await evaluateSingle(body.content, {
+    agentId: body.agentId,
+    direction: body.direction,
     bindings,
-    evaluationScope(body.context, body.tool),
-    evaluationToolName(body.context, body.tool),
+    scope: evaluationScope(body.context, body.tool),
+    toolName: evaluationToolName(body.context, body.tool),
     identity,
     correlationId,
-  );
+    config,
+    sessionServices,
+    origin,
+    // The SDK's call is structured even when it has no arguments, so a
+    // tool called with none commits what /v1/tools/check did.
+    ...(origin === 'sdk' || 'params' in body || 'result' in body
+      ? { toolCall: { params: body.params, result: body.result } }
+      : {}),
+  });
 
   reportTraffic(
     bearerToken,
     body.agentId,
     body.direction,
-    evalResult,
+    reportedResult(evalResult, sendPreview),
     body.platform,
     body.context,
-    flattenContent(body.content),
+    trafficPreview(body.content, level, sendPreview),
     typeof body.tool === 'string' ? body.tool : undefined,
+    auditLogId,
   );
 
   return c.json(evalResult);

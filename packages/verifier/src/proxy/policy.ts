@@ -190,7 +190,7 @@ export function createDefaultInboundPolicy(): InboundPolicy {
 
 function describeDefaultPiiRule(rule: PiiRule): string {
   return rule.kind === 'regex'
-    ? rule.pattern.source
+    ? (rule.shownAs ?? rule.pattern.source)
     : 'credit-card (Luhn-validated)';
 }
 

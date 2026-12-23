@@ -54,7 +54,14 @@ import type {
   GithubGrantsBundleFrame,
   LoginCodeFrame,
 } from '@spellguard/agent-control';
-import { emitCommitObservation } from '../src/lib/commit-observation-emitter';
+import { emitCommitObservation } from '@spellguard/coding-agent-core/lib/commit-observation-emitter';
+import { openEditStore } from '@spellguard/coding-agent-core/lib/edit-store';
+import { resolveGitRoot } from '@spellguard/coding-agent-core/lib/git-root';
+import { parseShowDiff } from '@spellguard/coding-agent-core/lib/git-show-parser';
+import { checkLogAllRefUpdates } from '@spellguard/coding-agent-core/lib/log-all-ref-updates-probe';
+import { resolveSshRewriteRepo } from '@spellguard/coding-agent-core/lib/ssh-remote-detect';
+import { startCommitWatcher } from '@spellguard/coding-agent-core/monitors/commit-watcher';
+import { AGENT_REPORT_PROFILE } from '../src/lib/agent-report-profile';
 import {
   type SpellguardConfig,
   defaultConfigDir,
@@ -78,7 +85,6 @@ import {
   daemonArtifactId,
   startDaemonHealthReporter,
 } from '../src/lib/daemon-spawn';
-import { openEditStore } from '../src/lib/edit-store';
 import {
   ensureStableHelper,
   writeGitConfigEnv,
@@ -88,14 +94,13 @@ import {
   ghConfigDirPath,
   writeGhSessionConfig,
 } from '../src/lib/gh-config-dir';
-import { resolveGitRoot } from '../src/lib/git-root';
-import { parseShowDiff } from '../src/lib/git-show-parser';
 import {
   applyGithubGrantBundle,
   readActiveGithubGrantExpiryEntries,
   readActiveGithubGrantPrimaryToken,
+  wiringExtraHosts,
 } from '../src/lib/github-grant-generation';
-import { checkLogAllRefUpdates } from '../src/lib/log-all-ref-updates-probe';
+import { currentHookHost, hostEnvFile } from '../src/lib/hook-host';
 import type {
   LoginRelayUpdate,
   PtyHandle,
@@ -106,9 +111,7 @@ import {
   makeNodePtySpawner,
   runLoginRelay,
 } from '../src/lib/login-relay-handler';
-import { FRAMEWORK } from '../src/lib/plugin-sync';
-import { resolveSshRewriteRepo } from '../src/lib/ssh-remote-detect';
-import { startCommitWatcher } from '../src/monitors/commit-watcher';
+import { syncFramework } from '../src/lib/sync-framework';
 import { wipeSupersededCredentials } from '../src/skills/spellguard-reset';
 
 // ── Git diff capture constants ────────────────────────────────────────────────
@@ -578,9 +581,10 @@ export async function handleGithubGrantBundle(
         ghConfigDir: deps.ghConfigDir,
         helperPath: deps.helperPath,
         sshRewriteRepo: deps.sshRewriteRepo,
+        extraHosts: wiringExtraHosts(configDir),
       });
     }
-    const primary = frame.credentials[0];
+    const primary = frame.credentials.find((c) => c.provider === 'github');
     if (deps.ghConfigDir) {
       if (primary) {
         writeGhSessionConfig({
@@ -812,7 +816,7 @@ export async function startLoginRelay(deps: {
 /**
  * R2-10 (FIX 1) — the steady-state SECRET-mode agent-control connect credentials
  * for THIS plugin's daemon. Threads the plugin's OWN `framework` slug
- * (`FRAMEWORK`, the wire/DB slug — same value plugin-sync + the bootstrap frame
+ * (`syncFramework()`, the wire/DB slug — same value plugin-sync + the bootstrap frame
  * send) so the control plane's lobby forwards it into the DO's per-connection
  * `ChannelIdentity` and attributes every `login_relay_update` sent over this
  * connection to the box's matching per-framework `frameworks_installed` row.
@@ -835,7 +839,7 @@ export function buildSecretModeCredentials(cfg: {
     mode: 'secret',
     agentId: cfg.agentId,
     agentSecret: cfg.agentSecret,
-    framework: FRAMEWORK,
+    framework: syncFramework(),
   };
 }
 
@@ -933,9 +937,13 @@ async function main() {
   // CLAUDE_ENV_FILE is inherited from the hook's environment. If absent,
   // credential env-file updates are skipped (the socket remains useful for
   // seq-cursor persistence and revocation marking).
-  const envFilePath = process.env.CLAUDE_ENV_FILE ?? '';
+  // Only Claude Code's agent writes it (hook-host.ts): another host's git
+  // wiring travels with each command instead.
+  const envFilePath = hostEnvFile() ?? '';
   if (!envFilePath) {
-    log('CLAUDE_ENV_FILE not set; credential env-file updates will be skipped');
+    log(
+      'no CLAUDE_ENV_FILE for this host; credential env-file updates will be skipped',
+    );
   }
 
   const readCfg = () => readConfig(configPath);
@@ -1092,7 +1100,11 @@ async function main() {
     // daemon refresh), so it advertises the github_multi_org capability. The
     // server relaxes Phase B's single-org-per-agent restriction only for
     // capable agents.
-    capabilities: ['github_multi_org', 'github_grant_bundle_v1'],
+    capabilities: [
+      'github_multi_org',
+      'github_grant_bundle_v1',
+      'gitlab_grant_bundle_v1',
+    ],
     initialLastServerSeq: config.lastServerSeq,
     // Replay the cached projection so the first Resume after restart
     // matches the server's live row set and divergence detection stays quiet.
@@ -1366,6 +1378,7 @@ async function main() {
       agentId: config.agentId,
       agentSecret: config.agentSecret,
       baseUrl: config.spellguardBaseUrl,
+      configDir,
       log,
     });
   }
@@ -1495,6 +1508,8 @@ async function maybeStartCommitWatcher(args: {
   agentId: string;
   agentSecret: string;
   baseUrl: string;
+  /** The plugin's config directory: the report key lives there (#2279). */
+  configDir: string;
   log: (msg: string) => void;
 }): Promise<(() => Promise<void>) | undefined> {
   if (process.env.SPELLGUARD_COMMIT_OBSERVATIONS === '0') return undefined;
@@ -1566,6 +1581,16 @@ async function maybeStartCommitWatcher(args: {
             remoteUrl,
             commitEvent: event,
             sessionContext: { sessionId, agentId: args.agentId },
+            plugin: currentHookHost().framework,
+            configDir: args.configDir,
+            // Only Claude Code signs agent reports (hook-host.ts).
+            reportProfile:
+              currentHookHost().framework === 'claude_code'
+                ? AGENT_REPORT_PROFILE
+                : undefined,
+            // #2275: the watcher runs outside every session, so it knows no
+            // request and says so.
+            request: { context: 'watcher', taskId: null },
           });
         } finally {
           store.close();

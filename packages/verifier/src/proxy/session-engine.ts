@@ -36,6 +36,7 @@ import {
 import {
   type SessionImageMeta,
   SessionUnreadableError,
+  forgetDecisionImages,
 } from '../session/session-store';
 import type { SessionLeg, SessionPart } from '../session/types';
 import { evaluateConduct } from './conduct-engine';
@@ -667,6 +668,11 @@ async function evaluateSemantic(
   const started = Date.now();
   let response: DecisionResponse | undefined;
   let answers: NormalizedAnswers;
+  const imageRefs = images.map(({ partSeq, page, ordinal }) => ({
+    partSeq,
+    page,
+    ordinal,
+  }));
   try {
     response = await ctx.decisionModel.decide(
       {
@@ -674,16 +680,7 @@ async function evaluateSemantic(
         state,
         questions,
         ...(images.length > 0 && ctx.session
-          ? {
-              images: {
-                sessionKey: ctx.session.key,
-                refs: images.map(({ partSeq, page, ordinal }) => ({
-                  partSeq,
-                  page,
-                  ordinal,
-                })),
-              },
-            }
+          ? { images: { sessionKey: ctx.session.key, refs: imageRefs } }
           : {}),
       },
       {
@@ -714,6 +711,10 @@ async function evaluateSemantic(
         })
       : undefined;
     return spent ? { ...unavailable, usage: spent } : unavailable;
+  } finally {
+    // A sealed organization's session keeps page images only until the
+    // decision that needed them is made.
+    await forgetDecisionImages(ctx.session, imageRefs);
   }
   Object.assign(evidence, responseEvidence(response, Date.now() - started));
   const usage = decisionUsage(config.model, response);

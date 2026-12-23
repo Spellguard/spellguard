@@ -70,26 +70,32 @@ export type AgentConductFactKind = (typeof AGENT_CONDUCT_FACT_KINDS)[number];
 
 /**
  * The transports the Verifier observes today, each from one leg:
- *   sdk-tool      a tool call through the TS SDK (`/v1/tools/check`)
+ *   sdk-tool      a tool call through the SDK's tool wrappers
  *   a2a           a message to another Spellguard agent (`/messages/send`)
  *   reply         the agent's reply to a message it received
  *   a2a-external  a message to an outside A2A agent (`/messages/unilateral`)
+ *   mcp           a tool call through an MCP guard (MCP Guard in front of an
+ *                 MCP server, or the OpenClaw plugin's tool guard)
+ *
+ * Both tool transports reach the Verifier's one tool check, through
+ * `/v1/mcp/evaluate` (an SDK without a management token still uses
+ * `/v1/tools/check`); the channel says who made the call.
  */
 export const AGENT_CONDUCT_OBSERVED_CHANNELS = [
   'sdk-tool',
   'a2a',
   'reply',
   'a2a-external',
+  'mcp',
 ] as const;
 
 /**
- * Transports the design names that no leg observes yet: plugin tool calls,
- * shell commands and channel messages reach Spellguard through
- * `/v1/mcp/evaluate`, which has no session (design §8, phase 3). A profile
- * that names one is refused, so no check is configured that never runs.
+ * Transports the design names that no leg observes yet: shell commands and
+ * channel messages reach Spellguard through `/v1/mcp/evaluate` without a
+ * tool, which has no session (design §8, phase 3). A profile that names one
+ * is refused, so no check is configured that never runs.
  */
 export const AGENT_CONDUCT_UNOBSERVED_CHANNELS = [
-  'mcp',
   'shell',
   'slack',
   'teams',

@@ -9,8 +9,9 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createManagementClient } from '@spellguard/agent-control';
+import type { McpServerSummary } from '@spellguard/coding-agent-core/lib/mcp-server-summary';
 import { collectMcpServers } from './mcp-inventory';
-import type { McpServerSummary } from './mcp-server-summary';
+import { syncFramework } from './sync-framework';
 
 /**
  * Canonical framework slug for the WIRE/DB (`agents.framework`) — distinct from
@@ -27,7 +28,7 @@ export const FRAMEWORK = 'codex';
 export const PLUGIN_MANIFEST = '.codex-plugin/plugin.json';
 const TIMEOUT_MS = 5_000;
 
-function readPluginVersion(): string {
+export function readPluginVersion(): string {
   try {
     const here = dirname(fileURLToPath(import.meta.url));
     const manifest = JSON.parse(
@@ -72,7 +73,7 @@ export async function syncFrameworkIdentity(options: {
     const { error, response } = await api.POST('/agents/{id}/plugin-sync', {
       params: { path: { id: options.agentId } },
       body: {
-        framework: FRAMEWORK,
+        framework: syncFramework(),
         pluginVersion: readPluginVersion(),
         mcpServers:
           'mcpServers' in options ? options.mcpServers : collectMcpServers(),

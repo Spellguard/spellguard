@@ -14,7 +14,7 @@ export {
 } from './hooks/pre-tool-use-observation';
 export { runPostToolUse } from './hooks/post-tool-use-observation';
 export { runMonitorTick } from './monitors/credential-monitor';
-export { observeGitOperation } from './lib/observation-pipeline';
+export { observeGitOperation } from '@spellguard/coding-agent-core/lib/observation-pipeline';
 export { probeCodexHooksFlag } from './lib/codex-config-probe';
 export {
   installCodexCredentialHelper,

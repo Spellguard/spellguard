@@ -1,8 +1,9 @@
-import { type GitOp } from '../lib/git-command-parser';
+import { type GitOp } from '@spellguard/coding-agent-core/lib/git-command-parser';
+import { ObservationQueue } from '@spellguard/coding-agent-core/lib/observation-emitter';
+import type { OperationType } from '@spellguard/coding-agent-core/lib/observation-emitter';
+import { type ObserveResult } from '@spellguard/coding-agent-core/lib/observation-pipeline';
 import type { GithubCredentialState } from '../lib/github-grant-generation';
-import { ObservationQueue } from '../lib/observation-emitter';
-import type { OperationType } from '../lib/observation-emitter';
-import { type ObserveResult } from '../lib/observation-pipeline';
+import { type GithubPushTarget, type PushSecretScanDeps } from '../lib/push-secret-scan';
 export interface PreToolUseInput {
     toolName: string;
     toolArgs: string[];
@@ -17,6 +18,12 @@ export interface PreToolUseInput {
      * V5 is unusable.
      */
     localCredentialAvailable?: boolean;
+    /**
+     * True when the local plugin config has `revoked: true` (#2280), so a
+     * blocked-push report distinguishes `revoked_on_machine` from
+     * `credential_unavailable`.
+     */
+    localConfigRevoked?: boolean;
     /**
      * The credential answer for this command's GitHub targets. `expired` passes
      * through: git runs, the Spellguard credential helper refreshes on use, and a
@@ -55,6 +62,17 @@ export interface PreToolUseInput {
     toolUseId?: string;
     /** Override the rootDir for the timing sidecar. Defaults to `~/.spellguard`. */
     editsRootDir?: string;
+    /**
+     * Each `git push` in the command, with where it runs and its remote, for
+     * the push secret scan (#2277). Absent when the command pushes nothing.
+     */
+    githubPushes?: GithubPushTarget[];
+    /** Test seam: where the stored switch answers and the spool live. */
+    secretScanConfigDir?: string;
+    /** Test seam: the scan's limits. */
+    secretScanLimits?: PushSecretScanDeps['limits'];
+    /** Test seam: the environment the scan's git runs with. */
+    secretScanEnv?: NodeJS.ProcessEnv;
 }
 /**
  * PreToolUse can return a block decision to Claude Code to prevent

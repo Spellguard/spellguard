@@ -7,6 +7,7 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // groupDigits writes 18204 as 18,204.
@@ -25,6 +26,35 @@ func groupDigits(n int) string {
 	return out.String()
 }
 
+// Inert escapes what a terminal could act on in one line of text: control
+// characters (newlines and tabs included), Unicode line separators,
+// text-direction controls and invalid UTF-8. Print an error from this package
+// through it, since its message can quote values from the bundle.
+func Inert(s string) string { return inert(s) }
+
+// inert escapes what a terminal could act on in one line of a text report:
+// control characters (newlines and tabs included), Unicode line separators,
+// text-direction controls and invalid UTF-8. A report's values come from the
+// bundle and the archive, which whoever serves them chooses.
+func inert(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		switch {
+		case r == utf8.RuneError && size == 1:
+			fmt.Fprintf(&b, "\\x%02x", s[i])
+		case r < 0x20 || (r >= 0x7f && r <= 0x9f) || r == 0x2028 || r == 0x2029 ||
+			r == 0x061c || r == 0x200e || r == 0x200f ||
+			(r >= 0x202a && r <= 0x202e) || (r >= 0x2066 && r <= 0x2069):
+			fmt.Fprintf(&b, "\\u%04x", r)
+		default:
+			b.WriteString(s[i : i+size])
+		}
+		i += size
+	}
+	return b.String()
+}
+
 func orDash(s *string) string {
 	if s == nil {
 		return "-"
@@ -36,8 +66,8 @@ func orDash(s *string) string {
 func (r *Report) WriteText(w io.Writer) error {
 	var b strings.Builder
 	total := r.Counts.OK + r.Counts.Pending + r.Counts.Deleted + r.Counts.Missing + r.Counts.Tampered
-	fmt.Fprintf(&b, "stream       organization %s, generation %s\n", r.Stream.Organization, r.Stream.Generation)
-	fmt.Fprintf(&b, "bucket       s3://%s (%s)\n", r.Stream.Bucket, r.Stream.Region)
+	fmt.Fprintf(&b, "stream       organization %s, generation %s\n", inert(r.Stream.Organization), inert(r.Stream.Generation))
+	fmt.Fprintf(&b, "bucket       s3://%s (%s)\n", inert(r.Stream.Bucket), inert(r.Stream.Region))
 	c := r.Checkpoints
 	if c.Count > 0 {
 		fmt.Fprintf(&b, "checkpoints  %s, uploaded %s to %s; earliest lock expires %s\n",
@@ -117,7 +147,7 @@ func (r *Report) WriteText(w io.Writer) error {
 				if label == "" {
 					label = "RECORD"
 				}
-				subject = *f.RecordID + "  "
+				subject = inert(*f.RecordID) + "  "
 			} else if f.KeyID != nil {
 				label = "KEY"
 			} else if strings.HasPrefix(f.Code, "cll_") {
@@ -125,7 +155,7 @@ func (r *Report) WriteText(w io.Writer) error {
 			} else if f.Seq != nil {
 				label = "CHECKPOINT"
 			}
-			fmt.Fprintf(&b, "  %-10s %s%s\n", label, subject, f.Message)
+			fmt.Fprintf(&b, "  %-10s %s%s\n", label, subject, inert(f.Message))
 		}
 	}
 	if len(warns) > 0 {
@@ -144,9 +174,9 @@ func (r *Report) WriteText(w io.Writer) error {
 			}
 			subject := ""
 			if f.RecordID != nil {
-				subject = *f.RecordID + "  "
+				subject = inert(*f.RecordID) + "  "
 			}
-			fmt.Fprintf(&b, "  %s%s\n", subject, f.Message)
+			fmt.Fprintf(&b, "  %s%s\n", subject, inert(f.Message))
 			if shown[f.Code] == 3 && total[f.Code] > 3 {
 				more := total[f.Code] - 3
 				fmt.Fprintf(&b, "  ...and %s more %s like %s\n", groupDigits(more), plural(more, "record", "records"), plural(more, "it", "them"))
@@ -156,7 +186,7 @@ func (r *Report) WriteText(w io.Writer) error {
 	if len(infos) > 0 {
 		b.WriteString("\nnotes\n")
 		for _, f := range infos {
-			fmt.Fprintf(&b, "  %s\n", f.Message)
+			fmt.Fprintf(&b, "  %s\n", inert(f.Message))
 		}
 	}
 	if r.Counts.Missing > 0 {
@@ -164,7 +194,24 @@ func (r *Report) WriteText(w io.Writer) error {
 			"less than an hour old, export and verify again after the next checkpoint; a record\n" +
 			"still missing then was removed without notice.\n")
 	}
-	if r.OK {
+	selection := false
+	for _, f := range infos {
+		if f.Code == CodeSelection {
+			selection = true
+		}
+	}
+	if r.OK && selection {
+		// A selection is checked record by record: nothing outside it was
+		// looked for, so nothing is said about records that disappeared.
+		switch {
+		case r.Signatures.Valid > 0 && r.Capsules.Valid > 0:
+			b.WriteString("\nPASSED: no record this selection holds changed after its checkpoint, and every\nsigned record holds the values its Verifier signed and stated as a capsule.\n")
+		case r.Signatures.Valid > 0:
+			b.WriteString("\nPASSED: no record this selection holds changed after its checkpoint, and every\nsigned record holds the values its Verifier signed.\n")
+		default:
+			b.WriteString("\nPASSED: no record this selection holds changed after its checkpoint.\n")
+		}
+	} else if r.OK {
 		if r.Signatures.Valid > 0 && r.Capsules.Valid > 0 {
 			b.WriteString("\nPASSED: no record changed or disappeared after its checkpoint, and every signed\nrecord holds the values its Verifier signed and stated as a capsule.\n")
 		} else if r.Signatures.Valid > 0 {

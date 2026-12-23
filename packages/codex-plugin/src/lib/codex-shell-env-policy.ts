@@ -9,12 +9,13 @@ import {
 } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { parse, stringify } from 'smol-toml';
 import {
   type RepoIdentity,
+  extraHostHelperEntries,
   isSshRewriteEnabled,
   sshRewriteEntries,
-} from './git-insteadof-rules';
+} from '@spellguard/coding-agent-core/lib/git-insteadof-rules';
+import { parse, stringify } from 'smol-toml';
 
 /**
  * Codex credential injection via `~/.codex/config.toml`
@@ -46,29 +47,29 @@ import {
  * would break Codex) when the user already has one. Correct merge > comments.
  */
 
-/** Env-var names that compose the git credential-helper slot mapping. Slots run
- * 0-11 at the maximum: 0-5 credential-helper, 6-9 the SSH->HTTPS rewrite (rules
- * 1-4: 2 host-level insteadOf + 2 full-repo-path identity insteadOf/pushInsteadOf
- * when the repo is known), 10-11 author identity. We always enumerate the full
- * range so a transition (rewrite toggled, repo/author dropped) removes stale
- * higher slots on the next install. The range stays 0-12 because the layout
- * before #2290 had one more credential-helper slot (the generic registration),
- * so a config.toml written by an older plugin can still hold slot 12. */
-function gitSlotKeys(): string[] {
-  const keys: string[] = ['GIT_CONFIG_COUNT'];
-  for (let i = 0; i <= 12; i++) {
-    keys.push(`GIT_CONFIG_KEY_${i}`, `GIT_CONFIG_VALUE_${i}`);
-  }
-  return keys;
+const MANAGED_GIT_SLOT_KEY = /^GIT_CONFIG_(?:KEY|VALUE)_\d+$/;
+
+/** Every env-var name Spellguard manages inside `shell_environment_policy.set`.
+ * Matching any `GIT_CONFIG_KEY_<n>` / `GIT_CONFIG_VALUE_<n>` keeps re-install
+ * and clear idempotent regardless of how many extra grant hosts were wired
+ * previously (or whether an older plugin left slot 12 behind). */
+function isManagedSetKey(key: string): boolean {
+  return (
+    key === 'GIT_CONFIG_COUNT' ||
+    key === 'GH_CONFIG_DIR' ||
+    key === 'GH_TOKEN' ||
+    key === 'GITHUB_TOKEN' ||
+    MANAGED_GIT_SLOT_KEY.test(key)
+  );
 }
 
-/** Every env-var name Spellguard manages inside `shell_environment_policy.set`. */
-const MANAGED_SET_KEYS: readonly string[] = [
-  ...gitSlotKeys(),
-  'GH_CONFIG_DIR',
-  'GH_TOKEN',
-  'GITHUB_TOKEN',
-];
+function omitManagedSetKeys(
+  obj: Record<string, unknown>,
+): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(obj).filter(([k]) => !isManagedSetKey(k)),
+  );
+}
 
 function configTomlPath(codexHome?: string): string {
   const home = codexHome ?? process.env.CODEX_HOME ?? join(homedir(), '.codex');
@@ -105,6 +106,7 @@ function buildGitSlots(
   gitAuthorEmail?: string,
   sshRewrite: boolean = isSshRewriteEnabled(),
   sshRewriteRepo?: RepoIdentity,
+  extraHosts: readonly string[] = [],
 ): Record<string, string> {
   const hasAuthor = Boolean(gitAuthorName) && Boolean(gitAuthorEmail);
   const set: Record<string, string> = {
@@ -122,8 +124,13 @@ function buildGitSlots(
     GIT_CONFIG_VALUE_5: 'true',
   };
   let idx = 6;
+  for (const entry of extraHostHelperEntries(extraHosts, helperPath)) {
+    set[`GIT_CONFIG_KEY_${idx}`] = entry.key;
+    set[`GIT_CONFIG_VALUE_${idx}`] = entry.value;
+    idx++;
+  }
   if (sshRewrite) {
-    for (const rule of sshRewriteEntries(sshRewriteRepo)) {
+    for (const rule of sshRewriteEntries(sshRewriteRepo, extraHosts)) {
       set[`GIT_CONFIG_KEY_${idx}`] = rule.key;
       set[`GIT_CONFIG_VALUE_${idx}`] = rule.value;
       idx++;
@@ -195,6 +202,13 @@ export interface CodexShellEnvPolicyArgs {
    * handling a detected SSH remote. See `git-insteadof-rules.ts`.
    */
   sshRewriteRepo?: RepoIdentity;
+  /**
+   * Sorted unique grant hosts beyond github.com (from
+   * `wiringExtraHosts(configDir)`). Each host gets URL-specific helper
+   * reset+set+useHttpPath slots after slot 5 and SSH->HTTPS rewrite rules
+   * after the github.com rewrite rules.
+   */
+  extraHosts?: readonly string[];
   /** Override `~/.codex` (CODEX_HOME) — tests point this at a temp dir. */
   codexHome?: string;
 }
@@ -224,7 +238,7 @@ export function installCodexShellEnvPolicy(
 
   // Keep the user's own `set` vars; drop every key we manage (canonical
   // ordering, and so an author→no-author transition removes stale author slots).
-  const userVars = omit(existingSet, MANAGED_SET_KEYS);
+  const userVars = omitManagedSetKeys(existingSet);
   const existingGh = existingSet.GH_CONFIG_DIR;
   const effectiveGh =
     args.ghConfigDir ??
@@ -240,6 +254,7 @@ export function installCodexShellEnvPolicy(
       args.gitAuthorEmail,
       args.sshRewrite,
       args.sshRewriteRepo,
+      args.extraHosts,
     ),
     // Defense in depth: Codex's default shell policy strips token-shaped env
     // names, but explicit empties ensure ambient GitHub auth can never outrank
@@ -277,7 +292,7 @@ export function clearCodexShellEnvPolicy(args?: { codexHome?: string }): void {
     sep.set && typeof sep.set === 'object'
       ? (sep.set as Record<string, unknown>)
       : {};
-  const userVars = omit(existingSet, MANAGED_SET_KEYS);
+  const userVars = omitManagedSetKeys(existingSet);
 
   // Rebuild the block without our managed `set` keys (and without `set` at all
   // when only ours were there).

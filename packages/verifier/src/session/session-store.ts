@@ -64,9 +64,35 @@ export interface SessionPartsFilter {
   limit?: number;
 }
 
+/** How a session is opened. */
+export interface SessionOpenOptions {
+  /**
+   * The agent's organization is sealed, or its seal state is unknown
+   * (internal design notes, "Content outside the archive").
+   * The session then keeps its text for a bounded time only:
+   *   - each part's digest is an HMAC under a random key the session keeps
+   *     in its own state and deletes with itself (`hmacSha256Hex`);
+   *   - parts, the facts read from them and their page images older than
+   *     SEALED_SESSION_MAX_AGE_MS are deleted, even while it is active (a
+   *     session once opened sealed stays so);
+   *   - a decision's page images are forgotten once it is made
+   *     (`forgetImages`).
+   * Absent or false: exactly as before.
+   */
+  sealed?: boolean;
+}
+
 /** One open session. Cheap to create; holds no lock. */
 export interface SessionHandle {
   readonly key: string;
+  /**
+   * True when the session is sealed: opened so (`SessionOpenOptions`), or
+   * sealed by an earlier leg, since a session once sealed stays so. A store
+   * may learn the second only on the first call that needs it (the Durable
+   * Object store: the first append, or the image listing a decision makes),
+   * so it is exact by the time a digest is written or images are forgotten.
+   */
+  readonly sealed?: boolean;
   /**
    * Append a part. The store truncates `text` to the per-part cap, stamps
    * `seq`, `at` and `digest`, and returns the stored part. Throws
@@ -101,6 +127,12 @@ export interface SessionHandle {
   keepImage?(
     input: SessionImageInput,
   ): Promise<{ kept: true } | { kept: false; reason: SessionImageRefusal }>;
+  /**
+   * Delete these kept page images and their OCR text. A sealed
+   * organization's session calls it once the decision that sent them is
+   * made. Absent on a store that keeps none.
+   */
+  forgetImages?(refs: ReadonlyArray<SessionImageRef>): Promise<void>;
 }
 
 export interface SessionStore {
@@ -113,7 +145,29 @@ export interface SessionStore {
    * whole messages under the management archive key, so a restore needs a
    * management round trip; nothing calls it in this version.
    */
-  open(key: string): Promise<SessionHandle>;
+  open(key: string, options?: SessionOpenOptions): Promise<SessionHandle>;
+}
+
+/**
+ * Once a decision that sent page images is made, a sealed organization's
+ * session forgets them and their OCR text: they are kept only until the
+ * decision that needed them (internal design notes, "Content
+ * outside the archive"). Any other session keeps them as before. A failure
+ * is logged, not thrown: the decision stands, and the images still age out
+ * with their part.
+ */
+export async function forgetDecisionImages(
+  session: SessionHandle | undefined,
+  refs: ReadonlyArray<SessionImageRef>,
+): Promise<void> {
+  if (!session?.sealed || !session.forgetImages || refs.length === 0) return;
+  try {
+    await session.forgetImages(refs);
+  } catch (err) {
+    console.warn(
+      `[Verifier] A sealed session could not forget its decision's page images: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
 }
 
 /** The session already holds its maximum parts or bytes. */

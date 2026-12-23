@@ -110,17 +110,17 @@ var require_node_gyp_build = __commonJS({
       ].filter(Boolean).join(" ");
       throw new Error("No native build was found for " + target + "\n    loaded from: " + dir + "\n");
       function resolve3(dir2) {
-        var tuples = readdirSync3(path.join(dir2, "prebuilds")).map(parseTuple);
+        var tuples = readdirSync4(path.join(dir2, "prebuilds")).map(parseTuple);
         var tuple = tuples.filter(matchTuple(platform3, arch)).sort(compareTuples)[0];
         if (!tuple) return;
         var prebuilds = path.join(dir2, "prebuilds", tuple.name);
-        var parsed = readdirSync3(prebuilds).map(parseTags);
+        var parsed = readdirSync4(prebuilds).map(parseTags);
         var candidates = parsed.filter(matchTags(runtime, abi));
         var winner = candidates.sort(compareTags(runtime))[0];
         if (winner) return path.join(prebuilds, winner.file);
       }
     };
-    function readdirSync3(dir) {
+    function readdirSync4(dir) {
       try {
         return fs.readdirSync(dir);
       } catch (err) {
@@ -128,7 +128,7 @@ var require_node_gyp_build = __commonJS({
       }
     }
     function getFirst(dir, filter) {
-      var files = readdirSync3(dir).filter(filter);
+      var files = readdirSync4(dir).filter(filter);
       return files[0] && path.join(dir, files[0]);
     }
     function matchBuild(name) {
@@ -2550,7 +2550,7 @@ var require_websocket = __commonJS({
     var net = __require("net");
     var querystring = __require("querystring");
     var tls = __require("tls");
-    var { randomBytes, createHash: createHash2 } = __require("crypto");
+    var { randomBytes: randomBytes2, createHash: createHash2 } = __require("crypto");
     var { Duplex, Readable } = __require("stream");
     var { URL: URL2 } = __require("url");
     var PerMessageDeflate2 = require_permessage_deflate();
@@ -3104,7 +3104,7 @@ var require_websocket = __commonJS({
         }
       }
       const defaultPort = isSecure ? 443 : 80;
-      const key = randomBytes(16).toString("base64");
+      const key = randomBytes2(16).toString("base64");
       const request = isSecure ? https.request : http.request;
       const protocolSet = /* @__PURE__ */ new Set();
       let perMessageDeflate;
@@ -4024,8 +4024,8 @@ var require_websocket_server = __commonJS({
 });
 
 // src/hooks/pre-tool-use-observation.ts
-import { homedir as homedir3 } from "node:os";
-import { join as join4 } from "node:path";
+import { homedir as homedir4 } from "node:os";
+import { join as join8 } from "node:path";
 
 // ../../node_modules/partysocket/dist/ws.js
 if (!globalThis.EventTarget || !globalThis.Event)
@@ -4601,6 +4601,31 @@ var TASK_SUMMARY_RESPONSE_KEYS = [
   "typeLabel",
   "stateLabel"
 ];
+var GITHUB_GRANT_MEMBER_KEYS = [
+  "grant_id",
+  "installation_record_id",
+  "credential_id",
+  "scoped_token_id",
+  "agent_id",
+  "provider",
+  "kind",
+  "status",
+  "grant_revision",
+  "grant_set_revision",
+  "github_org_login",
+  "github_org_display_name",
+  "installation_id",
+  "expires_at",
+  "scoped_token",
+  "access",
+  "scope",
+  "provider_data"
+];
+var GITLAB_GRANT_MEMBER_KEYS = [
+  ...GITHUB_GRANT_MEMBER_KEYS,
+  "host",
+  "path_prefix"
+];
 var AGENT_CONTROL_CLOSE_CODES = {
   NORMAL: 1e3,
   INTERNAL_ERROR: 1011,
@@ -4699,15 +4724,15 @@ function createManagementClient(opts) {
       return request;
     }
   };
-  const client = createClient({
+  const client2 = createClient({
     // Strip a trailing slash AND a trailing `/v1` before appending `/v1`, so a
     // baseUrl of either `https://host` or `https://host/v1` (OpenClaw's docker
     // default carries `/v1`) yields a single `/v1`, never `/v1/v1`.
     baseUrl: `${normalizeManagementBaseUrl(opts.baseUrl)}/v1`,
     fetch: retryingFetch
   });
-  client.use(auth);
-  return client;
+  client2.use(auth);
+  return client2;
 }
 var MANAGED_MARKER_BASENAME = ".managed";
 function spellguardRootDir(env = process.env, home = homedir()) {
@@ -4775,7 +4800,7 @@ function isManagedBox(root = spellguardRootDir()) {
   return readManagedMarker(root).managed;
 }
 
-// src/lib/bash-command-timing.ts
+// ../coding-agent-core/src/lib/bash-command-timing.ts
 import {
   chmodSync,
   mkdirSync,
@@ -4809,7 +4834,7 @@ function markBashCommandStart(input) {
   }
 }
 
-// src/lib/git-command-parser.ts
+// ../coding-agent-core/src/lib/git-command-parser.ts
 var WHITESPACE = /\s/;
 var SHELL_WRAPPERS = ["sh", "bash", "zsh", "dash", "ksh"];
 var SHELL_LONG_VALUE_OPTIONS = /* @__PURE__ */ new Set(["--rcfile", "--init-file"]);
@@ -6054,12 +6079,12 @@ function unresolvedMutationReason(segments, command = "") {
   return gitAliasWriteReason(flat);
 }
 function gitAliasWriteReason(flat) {
-  const count = (test) => flat.filter(({ words }) => test(words)).length;
-  const configWrites = count(gitConfigAliasWrite);
-  const environment = count(
+  const count2 = (test) => flat.filter(({ words }) => test(words)).length;
+  const configWrites = count2(gitConfigAliasWrite);
+  const environment = count2(
     (words) => words.some((word) => GIT_ALIAS_ENVIRONMENT.test(word))
   );
-  const gitCalls = count((words) => parseGitCommand(words) !== null);
+  const gitCalls = count2((words) => parseGitCommand(words) !== null);
   const defines = configWrites + environment > 0;
   return defines && gitCalls > configWrites ? "the command defines a git alias, so a git command in it may run any subcommand" : null;
 }
@@ -6162,7 +6187,7 @@ var MATERIALIZING_WORDS = /* @__PURE__ */ new Set([
   "switch"
 ]);
 
-// src/lib/git-remote-canonicalizer.ts
+// ../coding-agent-core/src/lib/git-remote-canonicalizer.ts
 var GITHUB_HOST_ALIASES = /* @__PURE__ */ new Set(["github.com", "ssh.github.com"]);
 function canonicalizeGitRemote(raw) {
   if (!raw || typeof raw !== "string") return null;
@@ -6203,8 +6228,69 @@ function canonicalizeGitRemote(raw) {
     isSsh
   };
 }
+var HOST_PATTERN = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/;
+var SEGMENT_PATTERN = /^[a-z0-9._-]+$/;
+function isGrantHost(host) {
+  return HOST_PATTERN.test(host);
+}
+function isPathSegment(segment) {
+  return SEGMENT_PATTERN.test(segment) && segment !== "." && segment !== "..";
+}
+function isPathPrefix(prefix) {
+  return prefix !== "" && prefix.split("/").every(isPathSegment);
+}
+function gitRoutingKey(host, pathPrefix) {
+  return host === "github.com" ? pathPrefix : `${host}/${pathPrefix}`;
+}
+function trimAsciiWhitespace(value) {
+  return value.replace(/^[\t\n\v\f\r ]+|[\t\n\v\f\r ]+$/g, "");
+}
+function normalizeGitPath(raw) {
+  let path = trimAsciiWhitespace(raw).replace(/^\/+|\/+$/g, "");
+  path = path.replace(/[A-Z]/g, (c) => c.toLowerCase());
+  if (path.endsWith(".git")) path = path.slice(0, -4);
+  const segments = path.split("/");
+  if (segments.length < 2 || !segments.every(isPathSegment)) return null;
+  return path;
+}
+var SCHEME_REMOTE_PATTERN = /^(https?|ssh):\/\/([^/?#]*)(\/[^?#]*)?$/i;
+function parseGitRemote(raw) {
+  if (!raw || typeof raw !== "string") return null;
+  const trimmed = trimAsciiWhitespace(raw);
+  let host;
+  let rawPath;
+  let isSsh;
+  const scp = /^git@([^:/]+):(.*)$/.exec(trimmed);
+  if (scp) {
+    host = scp[1];
+    rawPath = scp[2];
+    isSsh = true;
+  } else {
+    const match = SCHEME_REMOTE_PATTERN.exec(trimmed);
+    if (!match) return null;
+    const scheme = match[1].toLowerCase();
+    const authority = match[2];
+    rawPath = match[3] ?? "";
+    isSsh = scheme === "ssh";
+    const hostPort = authority.slice(authority.lastIndexOf("@") + 1);
+    const colon = hostPort.indexOf(":");
+    host = colon === -1 ? hostPort : hostPort.slice(0, colon);
+    if (colon !== -1) {
+      const port = hostPort.slice(colon + 1);
+      const defaultPort = scheme === "https" ? "443" : "80";
+      if (!/^[0-9]+$/.test(port)) return null;
+      if (!isSsh && port !== defaultPort) return null;
+    }
+  }
+  host = host.replace(/[A-Z]/g, (c) => c.toLowerCase());
+  if (isSsh && host === "ssh.github.com") host = "github.com";
+  if (!isGrantHost(host)) return null;
+  const path = normalizeGitPath(rawPath);
+  if (!path) return null;
+  return { host, path, isSsh };
+}
 
-// src/lib/observation-emitter.ts
+// ../coding-agent-core/src/lib/observation-emitter.ts
 import { randomUUID } from "node:crypto";
 var WHITELIST_TARGET_FIELDS = [
   "owner",
@@ -6300,11 +6386,11 @@ async function emitOrQueue(event, queue, opts) {
   }
 }
 
-// src/lib/observation-pipeline.ts
+// ../coding-agent-core/src/lib/observation-pipeline.ts
 import { homedir as homedir2 } from "node:os";
 import { join as join3 } from "node:path";
 
-// src/lib/observation-scope.ts
+// ../coding-agent-core/src/lib/observation-scope.ts
 import { existsSync, readFileSync as readFileSync3 } from "node:fs";
 
 // ../../node_modules/js-yaml/dist/js-yaml.mjs
@@ -6339,9 +6425,9 @@ function requireCommon() {
     }
     return target;
   }
-  function repeat(string, count) {
+  function repeat(string, count2) {
     let result = "";
-    for (let cycle = 0; cycle < count; cycle += 1) {
+    for (let cycle = 0; cycle < count2; cycle += 1) {
       result += string;
     }
     return result;
@@ -7709,11 +7795,11 @@ function requireLoader() {
     }
     return false;
   }
-  function writeFoldedLines(state, count) {
-    if (count === 1) {
+  function writeFoldedLines(state, count2) {
+    if (count2 === 1) {
       state.result += " ";
-    } else if (count > 1) {
-      state.result += common2.repeat("\n", count - 1);
+    } else if (count2 > 1) {
+      state.result += common2.repeat("\n", count2 - 1);
     }
   }
   function readPlainScalar(state, nodeIndent, withinFlowCollection) {
@@ -9373,7 +9459,7 @@ var {
   safeDump
 } = yaml;
 
-// src/lib/observation-scope.ts
+// ../coding-agent-core/src/lib/observation-scope.ts
 var STALENESS_MS = 24 * 60 * 60 * 1e3;
 function tupleKey(t) {
   return `${t.owner.toLowerCase()}/${t.repo.toLowerCase()}`;
@@ -9422,7 +9508,7 @@ function loadUserAllowlist(path) {
   return { allowlist: out };
 }
 
-// src/lib/scope-cache.ts
+// ../coding-agent-core/src/lib/scope-cache.ts
 import {
   chmodSync as chmodSync2,
   existsSync as existsSync2,
@@ -9444,7 +9530,7 @@ function readScopeCache(path) {
   }
 }
 
-// src/lib/observation-pipeline.ts
+// ../coding-agent-core/src/lib/observation-pipeline.ts
 function defaultScopeCachePath() {
   const xdg = process.env.XDG_CONFIG_HOME;
   return join3(
@@ -9507,7 +9593,7 @@ async function observeGitOperation(input, deps) {
   };
 }
 
-// src/lib/shell-tool.ts
+// ../coding-agent-core/src/lib/shell-tool.ts
 var SHELL_TOOL_NAMES = [
   "Bash",
   "bash",
@@ -9593,168 +9679,975 @@ function quoteShellWord(word) {
   return `'${word.replace(/'/g, `'\\''`)}'`;
 }
 
-// src/hooks/pre-tool-use-observation.ts
-function detectGitOperation(toolName, args) {
-  if (!isShellCommandTool(toolName)) return null;
-  const cmd = args.join(" ");
-  const op = detectGitOp(cmd);
-  if (op === "push") return "push";
-  if (op === "checkout_new_branch" || op === "switch_new_branch")
-    return "branch_create";
-  if (detectGhPrCreate(cmd)) return "pr_open";
-  return null;
-}
-function unattributedMessage(input) {
-  const parts = [
-    "Spellguard could not work out which GitHub repository this command writes to, so it cannot check the credential for that repository."
-  ];
-  if (input.githubTargetReason) {
-    parts.push(
-      `Spellguard could not attribute it because ${input.githubTargetReason}.`
-    );
-  }
-  parts.push(
-    "Re-run the GitHub step as its own command, naming the target explicitly \u2014 for example `git -C /absolute/path/to/worktree push origin <branch>` or `gh pr create --repo OWNER/REPO` \u2014 and keep the intended repository unchanged.",
-    "This is NOT a credential failure: credential checks still apply, and nothing needs repairing or re-authorizing."
-  );
-  return parts.join(" ");
-}
-function credentialDecision(input) {
-  const state = input.githubCredentialState ?? (input.localCredentialAvailable === false ? "unavailable" : void 0);
-  if (state === void 0 || state === "available" || state === "expired") {
-    return null;
-  }
-  if (state === "unattributed") {
-    return { decision: "block", message: unattributedMessage(input) };
-  }
+// src/lib/push-blocked-report.ts
+import { execFile } from "node:child_process";
+import { createHmac, randomBytes } from "node:crypto";
+import { mkdirSync as mkdirSync5, readFileSync as readFileSync7 } from "node:fs";
+import { join as join7 } from "node:path";
+
+// ../secret-scan/src/results.ts
+var DEFAULT_SCAN_LIMITS = Object.freeze({
+  maxCommits: 1e3,
+  maxAddedBytes: 32 * 1024 * 1024,
+  timeMs: 6e3,
+  maxFindingsPerCommit: 100
+});
+var EMPTY_COUNTS = Object.freeze({
+  files: 0,
+  addedLines: 0,
+  addedBytes: 0,
+  binaryFilesSkipped: 0
+});
+function notScanned(commitSha, reason, counts = EMPTY_COUNTS) {
   return {
-    decision: "block",
-    message: "Spellguard credential unavailable for this GitHub target. Mutation is blocked until a matching credential is available."
+    commitSha,
+    outcome: "not_scanned",
+    reason,
+    findings: [],
+    findingsTruncated: 0,
+    counts
   };
 }
-function isBashTool(toolName) {
-  return toolName === "Bash" || toolName === "bash";
+
+// ../secret-scan/src/git/outgoing.ts
+import { readFile } from "node:fs/promises";
+import { isAbsolute, join as join4 } from "node:path";
+
+// ../secret-scan/src/git/push-args.ts
+var LONG_OPTIONS = [
+  "--all",
+  "--branches",
+  "--prune",
+  "--no-prune",
+  "--mirror",
+  "--dry-run",
+  "--no-dry-run",
+  "--porcelain",
+  "--delete",
+  "--no-delete",
+  "--tags",
+  "--no-tags",
+  "--follow-tags",
+  "--no-follow-tags",
+  "--signed",
+  "--no-signed",
+  "--atomic",
+  "--no-atomic",
+  "--push-option",
+  "--no-push-option",
+  "--receive-pack",
+  "--exec",
+  "--force",
+  "--no-force",
+  "--force-with-lease",
+  "--no-force-with-lease",
+  "--force-if-includes",
+  "--no-force-if-includes",
+  "--repo",
+  "--set-upstream",
+  "--no-set-upstream",
+  "--thin",
+  "--no-thin",
+  "--quiet",
+  "--verbose",
+  "--progress",
+  "--no-progress",
+  "--recurse-submodules",
+  "--no-recurse-submodules",
+  "--verify",
+  "--no-verify",
+  "--ipv4",
+  "--ipv6"
+];
+var LONG_WITH_SEPARATE_VALUE = /* @__PURE__ */ new Set([
+  "--push-option",
+  "--receive-pack",
+  "--exec",
+  "--repo"
+]);
+var SHORT_FLAGS = /* @__PURE__ */ new Set(["v", "q", "u", "f", "n", "d", "4", "6"]);
+function longOption(name) {
+  if (LONG_OPTIONS.includes(name)) return name;
+  const matches = LONG_OPTIONS.filter((option) => option.startsWith(name));
+  return matches.length === 1 ? matches[0] : void 0;
 }
-function isAgentAuthoredFileTool(toolName) {
-  return toolName === "apply_patch";
+function markUnreadable(reading, why) {
+  reading.unreadable ??= why;
 }
-function resolveRemoteUrl(input) {
-  if (input.remoteUrl) return input.remoteUrl;
-  return process.env.SPELLGUARD_CURRENT_REMOTE ?? null;
-}
-var STATUS_PROBE_TIMEOUT_MS = 5e3;
-async function probeStatus(args) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), STATUS_PROBE_TIMEOUT_MS);
-  try {
-    const api = createManagementClient({
-      baseUrl: args.baseUrl,
-      agentId: args.agentId,
-      agentSecret: args.agentSecret,
-      fetchImpl: (input, init) => args.fetchImpl(input, { ...init, signal: controller.signal })
-    });
-    const { data, error, response } = await api.GET(
-      "/credentials/github/status",
-      { params: { query: { scoped_token_id: args.scopedTokenId } } }
-    );
-    if (isAgentGoneStatus(response?.status)) return "block";
-    if (error) return "allow";
-    if (data?.status === "revoked") return "block";
-    return "allow";
-  } catch {
-    return "allow";
-  } finally {
-    clearTimeout(timer);
+var LONG_FLAGS = {
+  "--all": (result) => {
+    result.allBranches = true;
+  },
+  "--branches": (result) => {
+    result.allBranches = true;
+  },
+  "--mirror": (result) => {
+    result.mirror = true;
+  },
+  "--tags": (result) => {
+    result.tags = true;
+  },
+  "--no-tags": (result) => {
+    result.tags = false;
+  },
+  "--delete": (result) => {
+    result.deleteRefs = true;
+  },
+  "--no-delete": (result) => {
+    result.deleteRefs = false;
+  },
+  "--dry-run": (result) => {
+    result.dryRun = true;
+  },
+  "--no-dry-run": (result) => {
+    result.dryRun = false;
   }
+};
+function readLongOption(reading, word, next) {
+  const equals = word.indexOf("=");
+  const written = equals < 0 ? word : word.slice(0, equals);
+  const inline = equals < 0 ? void 0 : word.slice(equals + 1);
+  const name = longOption(written);
+  if (name === void 0) {
+    markUnreadable(reading, `unknown option ${written}`);
+    return false;
+  }
+  const takesNext = LONG_WITH_SEPARATE_VALUE.has(name) && inline === void 0;
+  if (name === "--repo")
+    reading.result.repository ??= takesNext ? next : inline;
+  if (Object.hasOwn(LONG_FLAGS, name)) LONG_FLAGS[name](reading.result);
+  return takesNext;
 }
-async function emitPreToolUseObservation(input) {
-  const op = detectGitOperation(input.toolName, input.toolArgs);
-  if (!op) return null;
-  const remoteUrl = resolveRemoteUrl(input);
-  if (!remoteUrl) return null;
-  const canon = canonicalizeGitRemote(remoteUrl);
-  if (!canon || canon.isSsh) return null;
-  const queue = input.queue ?? new ObservationQueue({ capacity: 100 });
-  const baseUrl = input.spellguardBaseUrl ?? input.endpoint.replace(/\/v1\/observations\/?$/, "");
-  return observeGitOperation(
-    {
-      operationType: op,
-      remoteUrl,
-      agentId: input.agentId,
-      scopedTokenId: input.scopedTokenId,
-      clientSessionId: input.clientSessionId
-    },
-    {
-      spellguardBaseUrl: baseUrl,
-      agentId: input.agentId,
-      agentSecret: input.agentSecret,
-      queue
+function readShortCluster(reading, word) {
+  const letters = word.slice(1);
+  for (let at = 0; at < letters.length; at++) {
+    const letter = letters[at];
+    if (letter === "o") return at === letters.length - 1;
+    if (!SHORT_FLAGS.has(letter)) {
+      markUnreadable(reading, `unknown option -${letter}`);
+    } else if (letter === "d") {
+      reading.result.deleteRefs = true;
+    } else if (letter === "n") {
+      reading.result.dryRun = true;
     }
-  );
+  }
+  return false;
 }
-function toCodexPreToolUseOutput(decision) {
-  if (decision.decision === "block") {
-    return {
-      hookSpecificOutput: {
-        hookEventName: "PreToolUse",
-        permissionDecision: "deny",
-        permissionDecisionReason: decision.message
+function readRefspecs(reading, words) {
+  const { result } = reading;
+  for (let index = 0; index < words.length; index++) {
+    const word = words[index];
+    if (word === "tag") {
+      const name = words[index + 1];
+      index++;
+      if (!name) markUnreadable(reading, "`tag` with no tag name");
+      else if (!result.deleteRefs) {
+        result.sources.push({
+          kind: "expression",
+          expression: `refs/tags/${name}`
+        });
       }
-    };
+      continue;
+    }
+    if (result.deleteRefs) continue;
+    const source = refspecSource(word);
+    if (source.kind === "expression") result.sources.push(source);
+    else if (source.kind === "glob") markUnreadable(reading, "a refspec glob");
   }
-  if (decision.decision === "skip") {
-    return {};
-  }
-  return { continue: true };
 }
-async function runPreToolUseCodex(input) {
-  const decision = await runPreToolUse(input);
-  return toCodexPreToolUseOutput(decision);
+function parsePushArgs(args) {
+  const reading = {
+    result: {
+      sources: [],
+      hasRefspecs: false,
+      allBranches: false,
+      mirror: false,
+      tags: false,
+      deleteRefs: false,
+      dryRun: false
+    },
+    positionals: []
+  };
+  for (let index = 0; index < args.length; index++) {
+    const word = args[index];
+    if (word === "--") {
+      reading.positionals.push(...args.slice(index + 1));
+      break;
+    }
+    if (!word.startsWith("-") || word === "-") {
+      reading.positionals.push(word);
+    } else if (word.startsWith("--")) {
+      if (readLongOption(reading, word, args[index + 1])) index++;
+    } else if (readShortCluster(reading, word)) {
+      index++;
+    }
+  }
+  const { result, positionals } = reading;
+  if (positionals.length > 0) result.repository = positionals[0];
+  const refspecWords = positionals.slice(1);
+  result.hasRefspecs = refspecWords.length > 0;
+  readRefspecs(reading, refspecWords);
+  if (reading.unreadable !== void 0) {
+    result.unreadable = reading.unreadable;
+    result.sources.push({ kind: "widest" });
+  }
+  return result;
 }
-async function runPreToolUse(input) {
-  if (isBashTool(input.toolName) || isAgentAuthoredFileTool(input.toolName)) {
-    markBashCommandStart({
-      rootDir: input.editsRootDir ?? join4(homedir3(), ".spellguard"),
-      key: input.toolUseId || input.clientSessionId,
-      nowMs: Date.now()
-    });
-  }
-  if (input.unreadableShellCommand) {
-    return { decision: "block", message: input.unreadableShellCommand };
-  }
-  const op = detectGitOperation(input.toolName, input.toolArgs);
-  const unreadable = op === null && isShellCommandTool(input.toolName) && detectGitOp(input.toolArgs.join(" ")) === "unparseable";
-  if (unreadable) return credentialDecision(input) ?? { decision: "skip" };
-  if (!op) return { decision: "skip" };
-  if (input.githubTargetContext === "execution-directory-missing") {
-    return {
-      decision: "block",
-      message: "Codex did not supply the command execution directory, or (in PowerShell) the command changes location or git environment in a way Spellguard does not follow. The session directory is not a reliable GitHub target. Run the push as its own command and name its target: git -C /absolute/worktree push ... or gh pr create --repo OWNER/REPO. Keep the intended repository unchanged. Credential checks still apply; do not repair credentials based on this message."
-    };
-  }
-  const credential = credentialDecision(input);
-  if (credential) return credential;
-  const baseUrl = input.spellguardBaseUrl ?? input.endpoint.replace(/\/v1\/observations\/?$/, "");
-  const fetchImpl = input.statusFetchImpl ?? fetch;
-  const verdict = await probeStatus({
-    baseUrl,
-    agentId: input.agentId,
-    agentSecret: input.agentSecret,
-    scopedTokenId: input.scopedTokenId,
-    fetchImpl
-  });
-  if (verdict === "block") {
-    return {
-      decision: "block",
-      message: "Spellguard credential revoked. Run @spellguard-setup to re-authorize."
-    };
-  }
-  const observation = await emitPreToolUseObservation(input);
-  return { decision: "allow", observation };
+function refspecSource(refspec) {
+  let spec = refspec.startsWith("+") ? refspec.slice(1) : refspec;
+  if (spec.startsWith("^")) return { kind: "negative" };
+  if (spec === ":") return { kind: "glob" };
+  const colon = spec.lastIndexOf(":");
+  if (colon >= 0) spec = spec.slice(0, colon);
+  if (spec === "") return { kind: "delete" };
+  if (spec.includes("*")) return { kind: "glob" };
+  return { kind: "expression", expression: spec === "@" ? "HEAD" : spec };
 }
 
-// src/lib/daemon-hook-reconcile.ts
-import { join as join7 } from "node:path";
+// ../secret-scan/src/git/run-git.ts
+import { spawn } from "node:child_process";
+import { StringDecoder } from "node:string_decoder";
+var FIXED_CONFIG = [
+  "core.quotePath=false",
+  "color.ui=never",
+  "diff.noprefix=false",
+  "diff.mnemonicPrefix=false",
+  "diff.relative=false",
+  "diff.suppressBlankEmpty=false",
+  "log.showSignature=false",
+  "log.showRoot=true"
+];
+var DROPPED_ENV = ["GIT_EXTERNAL_DIFF", "GIT_DIFF_OPTS", "GIT_PAGER"];
+function scannerGitEnv(env = process.env) {
+  const out = { ...env };
+  for (const name of DROPPED_ENV) delete out[name];
+  out.GIT_TERMINAL_PROMPT = "0";
+  out.GIT_NO_LAZY_FETCH = "1";
+  out.GIT_OPTIONAL_LOCKS = "0";
+  return out;
+}
+function scannerGitArgs(args) {
+  return [
+    "--no-pager",
+    ...FIXED_CONFIG.flatMap((setting) => ["-c", setting]),
+    ...args
+  ];
+}
+function streamGitLines(args, options, onLine) {
+  return new Promise((resolve3) => {
+    let stop = null;
+    let settled = false;
+    const child = spawn("git", scannerGitArgs(args), {
+      cwd: options.cwd,
+      env: scannerGitEnv(options.env),
+      stdio: ["pipe", "pipe", "pipe"]
+    });
+    const halt = (failure, detail) => {
+      if (stop) return;
+      stop = { failure, detail };
+      child.kill("SIGKILL");
+    };
+    const halted = () => stop;
+    const timer = setTimeout(
+      () => halt("time_limit", "deadline reached"),
+      Math.max(0, options.deadline - Date.now())
+    );
+    const decoder = new StringDecoder("utf8");
+    let pending = "";
+    const takeText = (text) => {
+      if (halted()) return;
+      pending += text;
+      let start = 0;
+      for (; ; ) {
+        const newline = pending.indexOf("\n", start);
+        if (newline < 0) break;
+        const failure = onLine(pending.slice(start, newline));
+        start = newline + 1;
+        if (failure) return halt(failure, "stopped by the reader");
+        if (Date.now() > options.deadline)
+          return halt("time_limit", "deadline reached");
+      }
+      pending = pending.slice(start);
+      if (Buffer.byteLength(pending) > options.maxLineBytes)
+        halt("size_limit", "one line is longer than the limit");
+    };
+    child.stdout.on("data", (chunk) => takeText(decoder.write(chunk)));
+    let stderrBytes = 0;
+    child.stderr.on("data", (chunk) => {
+      stderrBytes += chunk.length;
+    });
+    child.stdin.on("error", () => {
+    });
+    child.stdin.end(options.input ?? "");
+    const finish = (outcome) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve3(outcome);
+    };
+    child.on(
+      "error",
+      (error) => finish({ ok: false, failure: "git_error", detail: error.message })
+    );
+    child.on("close", (code) => {
+      if (!halted()) {
+        takeText(decoder.end());
+        if (!halted() && pending !== "") {
+          const failure = onLine(pending);
+          pending = "";
+          if (failure) halt(failure, "stopped by the reader");
+        }
+      }
+      const stopped = halted();
+      if (stopped) return finish({ ok: false, ...stopped });
+      if (code !== 0) {
+        return finish({
+          ok: false,
+          failure: "git_error",
+          detail: `git exited ${String(code)} with ${stderrBytes} bytes on stderr`,
+          exitCode: code ?? void 0
+        });
+      }
+      finish({ ok: true });
+    });
+  });
+}
+async function runGit(args, options) {
+  const lines = [];
+  const outcome = await streamGitLines(
+    args,
+    { ...options, maxLineBytes: 1024 * 1024 },
+    (line) => {
+      lines.push(line);
+      return void 0;
+    }
+  );
+  if (!outcome.ok) return outcome;
+  return { ok: true, stdout: lines.join("\n") };
+}
+
+// ../secret-scan/src/git/outgoing.ts
+var HEX_SHA = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
+async function listOutgoingCommits(input) {
+  const push = parsePushArgs(input.args);
+  if (push.dryRun && push.unreadable === void 0) {
+    return { kind: "nothing", why: "dry_run" };
+  }
+  const options = { cwd: input.cwd, env: input.env, deadline: input.deadline };
+  const [config, head, shallowPath] = await Promise.all([
+    runGit(["config", "-z", "--list"], options),
+    runGit(["symbolic-ref", "-q", "HEAD"], options),
+    runGit(["rev-parse", "--git-path", "shallow"], options)
+  ]);
+  if (!config.ok) return gitError(config.failure);
+  if (!shallowPath.ok) return gitError(shallowPath.failure);
+  if (!head.ok && head.exitCode !== 1) return gitError(head.failure);
+  const branchRef = head.ok ? head.stdout.trim() : null;
+  const branch = branchRef?.startsWith("refs/heads/") ? branchRef.slice("refs/heads/".length) : null;
+  const gitConfig = readConfig(config.stdout);
+  const remote = pushRemote(push, gitConfig, branch);
+  const positive = positiveRevisions(push, gitConfig, remote, branch);
+  if (positive.kind === "nothing") return positive;
+  const shas = [];
+  if (positive.expressions.length > 0) {
+    const resolved = await runGit(
+      ["cat-file", "--batch-check=%(objectname) %(objecttype)"],
+      {
+        ...options,
+        input: `${positive.expressions.map((e) => `${e}^{commit}`).join("\n")}
+`
+      }
+    );
+    if (!resolved.ok) return gitError(resolved.failure);
+    for (const line of resolved.stdout.split("\n")) {
+      const [sha, type2] = line.split(" ");
+      if (type2 === "commit" && HEX_SHA.test(sha)) shas.push(sha);
+    }
+  }
+  if (shas.length === 0 && positive.pseudo.length === 0) {
+    return { kind: "nothing", why: "no_sources" };
+  }
+  const exclude = remote === null ? "--remotes" : `--remotes=${escapeGlob(remote)}`;
+  const listed = await runGit(
+    [
+      "rev-list",
+      "--topo-order",
+      `--max-count=${input.maxCommits + 1}`,
+      ...shas,
+      ...positive.pseudo,
+      "--not",
+      exclude
+    ],
+    options
+  );
+  if (!listed.ok) return gitError(listed.failure);
+  const newestFirst = listed.stdout.split("\n").filter((l) => HEX_SHA.test(l));
+  const omitted = newestFirst.length > input.maxCommits;
+  const kept = newestFirst.slice(0, input.maxCommits).reverse();
+  return {
+    kind: "commits",
+    shas: kept,
+    omitted,
+    shallowBoundary: await readShallow(input.cwd, shallowPath.stdout.trim()),
+    remote
+  };
+}
+function gitError(failure) {
+  return { kind: "error", failure };
+}
+function readConfig(raw) {
+  const values = /* @__PURE__ */ new Map();
+  const remotes = /* @__PURE__ */ new Set();
+  const remoteByUrl = /* @__PURE__ */ new Map();
+  const remotesWithPushRefspec = /* @__PURE__ */ new Set();
+  const mirrorRemotes = /* @__PURE__ */ new Set();
+  for (const entry of raw.split("\0")) {
+    if (entry === "") continue;
+    const newline = entry.indexOf("\n");
+    const key = newline < 0 ? entry : entry.slice(0, newline);
+    const value = newline < 0 ? "" : entry.slice(newline + 1);
+    values.set(key, value);
+    if (key.startsWith("remote.")) {
+      const lastDot = key.lastIndexOf(".");
+      if (lastDot > "remote.".length) {
+        const name = key.slice("remote.".length, lastDot);
+        const variable = key.slice(lastDot + 1);
+        remotes.add(name);
+        if (variable === "url" || variable === "pushurl") {
+          remoteByUrl.set(value, name);
+        }
+        if (variable === "push") remotesWithPushRefspec.add(name);
+        if (variable === "mirror") {
+          if (value.toLowerCase() === "true") mirrorRemotes.add(name);
+          else mirrorRemotes.delete(name);
+        }
+      }
+    }
+  }
+  return {
+    get: (key) => values.get(key),
+    remotes,
+    remoteByUrl,
+    remotesWithPushRefspec,
+    mirrorRemotes
+  };
+}
+function pushRemote(push, config, branch) {
+  const named = push.repository;
+  if (named !== void 0) {
+    if (config.remotes.has(named)) return named;
+    return config.remoteByUrl.get(named) ?? null;
+  }
+  const chosen = (branch !== null ? config.get(`branch.${branch}.pushremote`) : void 0) ?? config.get("remote.pushdefault") ?? (branch !== null ? config.get(`branch.${branch}.remote`) : void 0) ?? "origin";
+  return config.remotes.has(chosen) ? chosen : null;
+}
+function positiveRevisions(push, config, remote, branch) {
+  const expressions = [];
+  const pseudo = /* @__PURE__ */ new Set();
+  for (const source of push.sources) {
+    if (source.kind === "widest") {
+      pseudo.add("--branches");
+      pseudo.add("--tags");
+    } else {
+      expressions.push(source.expression);
+    }
+  }
+  if (push.mirror) {
+    pseudo.add("--branches");
+    pseudo.add("--tags");
+  }
+  if (push.allBranches) pseudo.add("--branches");
+  if (push.tags) pseudo.add("--tags");
+  const defaultApplies = !push.hasRefspecs && !push.mirror && !push.allBranches && !push.tags;
+  if (push.deleteRefs && defaultApplies && push.unreadable === void 0) {
+    return { kind: "nothing", why: "delete" };
+  }
+  if (push.hasRefspecs && expressions.length === 0 && pseudo.size === 0) {
+    return { kind: "nothing", why: "delete" };
+  }
+  if (defaultApplies && push.unreadable === void 0) {
+    const pushDefault = config.get("push.default") ?? "simple";
+    const hasPushRefspec = remote !== null && config.remotesWithPushRefspec.has(remote);
+    const isMirrorRemote = remote !== null && config.mirrorRemotes.has(remote);
+    if (isMirrorRemote || hasPushRefspec) {
+      pseudo.add("--branches");
+      pseudo.add("--tags");
+      if (hasPushRefspec) expressions.push("HEAD");
+    } else if (pushDefault === "matching") {
+      pseudo.add("--branches");
+    } else if (pushDefault === "nothing" || branch === null) {
+      return { kind: "nothing", why: "no_sources" };
+    } else {
+      expressions.push(`refs/heads/${branch}`);
+    }
+  }
+  return { kind: "revisions", expressions, pseudo: [...pseudo] };
+}
+function escapeGlob(name) {
+  return name.replace(/[*?[\\]/g, "\\$&");
+}
+async function readShallow(cwd, path) {
+  if (path === "") return /* @__PURE__ */ new Set();
+  const absolute = isAbsolute(path) ? path : join4(cwd, path);
+  try {
+    const text = await readFile(absolute, "utf8");
+    return new Set(text.split("\n").filter((line) => HEX_SHA.test(line)));
+  } catch {
+    return /* @__PURE__ */ new Set();
+  }
+}
+
+// ../secret-scan/src/categories.ts
+var SECRET_CATEGORIES = Object.freeze([
+  {
+    id: "aws",
+    label: "an AWS access key ID",
+    pattern: /\b(AKIA[0-9A-Z]{16})\b/,
+    confidence: 0.95,
+    pushScan: true
+  },
+  {
+    id: "github",
+    label: "a GitHub token",
+    pattern: /\b(ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9_]{36,}\b/,
+    confidence: 0.95,
+    pushScan: true
+  },
+  {
+    id: "openai",
+    label: "an OpenAI API key",
+    pattern: /\bsk-[A-Za-z0-9]{48,}\b/,
+    confidence: 0.95,
+    pushScan: true
+  },
+  {
+    id: "anthropic",
+    label: "an Anthropic API key",
+    pattern: /\bsk-ant-[A-Za-z0-9-]{32,}\b/,
+    confidence: 0.95,
+    pushScan: true
+  },
+  {
+    id: "stripe",
+    label: "a Stripe live secret or restricted key",
+    pattern: /\b(sk_live_|rk_live_)[A-Za-z0-9]{24,}\b/,
+    confidence: 0.95,
+    pushScan: true
+  },
+  {
+    id: "privateKey",
+    label: "a private key header",
+    pattern: /-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----/i,
+    confidence: 0.95,
+    pushScan: true
+  },
+  {
+    id: "jwt",
+    label: "a JSON Web Token",
+    pattern: /\beyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/,
+    confidence: 0.95,
+    pushScan: true
+  },
+  {
+    id: "slack",
+    label: "a Slack token",
+    pattern: /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/,
+    confidence: 0.95,
+    pushScan: true
+  },
+  {
+    id: "discord",
+    label: "a Discord bot token",
+    pattern: /\b[MN][A-Za-z0-9_-]{23}\.[A-Za-z0-9_-]{6}\.[A-Za-z0-9_-]{27,}\b/,
+    confidence: 0.95,
+    pushScan: true
+  },
+  {
+    id: "genericApiKey",
+    label: "an API key, secret or token assignment",
+    pattern: /\b(api[_-]?key|apikey|secret|token)["\s:=]+["']?[A-Za-z0-9_\-]{20,}["']?/i,
+    confidence: 0.8,
+    pushScan: false
+  },
+  {
+    id: "genericSecret",
+    label: "a password assignment",
+    pattern: /\b(password|passwd|pwd)\s*[:=]\s*["']?[^\s"']{8,}["']?/i,
+    confidence: 0.8,
+    pushScan: false
+  }
+]);
+var SECRET_CATEGORY_IDS = Object.freeze(
+  SECRET_CATEGORIES.map((category) => category.id)
+);
+var PUSH_SCAN_CATEGORIES = Object.freeze(
+  SECRET_CATEGORIES.filter((category) => category.pushScan)
+);
+var PUSH_SCAN_RULE_IDS = Object.freeze(
+  PUSH_SCAN_CATEGORIES.map((category) => category.id)
+);
+function secretCategory(id) {
+  return SECRET_CATEGORIES.find((category) => category.id === id);
+}
+
+// ../secret-scan/src/scan-line.ts
+function scanLine(line, categories = PUSH_SCAN_CATEGORIES) {
+  const matched = [];
+  for (const category of categories) {
+    if (category.pattern.test(line)) matched.push(category.id);
+  }
+  return matched;
+}
+
+// ../secret-scan/src/git/diff-parser.ts
+var COMMIT_MARKER = "\0SGCOMMIT ";
+var COMMIT_FORMAT = "%x00SGCOMMIT %H %P";
+var NORMAL_HUNK = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/;
+var COMBINED_HUNK = /^(@{3,}) ((?:-\d+(?:,\d+)? )+)\+\d+(?:,(\d+))? @{3,}/;
+var HEX_SHA2 = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
+var DiffParseError = class extends Error {
+};
+var DiffParser = class {
+  constructor(handlers) {
+    this.handlers = handlers;
+  }
+  handlers;
+  hunk = null;
+  /** Whether a hunk is still open, so the output so far is incomplete. */
+  get inHunk() {
+    return this.hunk !== null;
+  }
+  line(text) {
+    if (this.hunk) {
+      this.hunkLine(text);
+      return;
+    }
+    if (text.startsWith(COMMIT_MARKER)) {
+      const words = text.slice(COMMIT_MARKER.length).split(" ");
+      const [sha, ...parents] = words.filter((word) => word !== "");
+      if (!sha || !HEX_SHA2.test(sha) || !parents.every((p) => HEX_SHA2.test(p)))
+        throw new DiffParseError("unreadable commit line");
+      this.handlers.commit(sha, parents);
+      return;
+    }
+    if (text.startsWith("diff --git ") || text.startsWith("diff --cc ")) {
+      this.handlers.file(null);
+      return;
+    }
+    if (text.startsWith("+++ ")) {
+      this.handlers.file(postImagePath(text.slice(4)));
+      return;
+    }
+    if (text.startsWith("@@")) {
+      this.hunk = parseHunkHeader(text);
+      if (this.hunk.result === 0 && this.hunk.parents.every((n) => n === 0))
+        this.hunk = null;
+    }
+  }
+  hunkLine(text) {
+    const hunk = this.hunk;
+    if (text.startsWith("\\")) return;
+    const columns = hunk.parents.length;
+    if (text.length < columns)
+      throw new DiffParseError("hunk line shorter than its prefix");
+    const prefix = text.slice(0, columns);
+    let removed = false;
+    let addedToAll = true;
+    for (const mark of prefix) {
+      if (mark === "-") removed = true;
+      else if (mark !== "+" && mark !== " ")
+        throw new DiffParseError("unexpected hunk line prefix");
+      if (mark !== "+") addedToAll = false;
+    }
+    if (removed) {
+      for (let column = 0; column < columns; column++) {
+        if (prefix[column] === "-") hunk.parents[column]--;
+      }
+    } else {
+      hunk.result--;
+      for (let column = 0; column < columns; column++) {
+        if (prefix[column] === " ") hunk.parents[column]--;
+      }
+      if (addedToAll) this.handlers.added(text.slice(columns));
+    }
+    if (hunk.result < 0 || hunk.parents.some((n) => n < 0))
+      throw new DiffParseError("hunk longer than its header says");
+    if (hunk.result === 0 && hunk.parents.every((n) => n === 0))
+      this.hunk = null;
+  }
+};
+function count(value) {
+  return value === void 0 ? 1 : Number.parseInt(value, 10);
+}
+function parseHunkHeader(text) {
+  const normal = NORMAL_HUNK.exec(text);
+  if (normal) {
+    return { parents: [count(normal[1])], result: count(normal[2]) };
+  }
+  const combined = COMBINED_HUNK.exec(text);
+  if (combined) {
+    const columns = combined[1].length - 1;
+    const parents = combined[2].trim().split(" ").map((range) => count(range.split(",")[1]));
+    if (parents.length !== columns)
+      throw new DiffParseError(
+        "combined hunk header with a wrong parent count"
+      );
+    return { parents, result: count(combined[3]) };
+  }
+  throw new DiffParseError("unreadable hunk header");
+}
+function postImagePath(line) {
+  const field = line.endsWith("	") ? line.slice(0, -1) : line;
+  if (field === "/dev/null") return null;
+  const path = field.startsWith('"') ? unquoteC(field) : field;
+  if (!path.startsWith("b/"))
+    throw new DiffParseError("post-image path without the b/ prefix");
+  return path.slice(2);
+}
+var C_ESCAPES = {
+  a: 7,
+  b: 8,
+  t: 9,
+  n: 10,
+  v: 11,
+  f: 12,
+  r: 13,
+  '"': 34,
+  "\\": 92
+};
+function unquoteC(quoted) {
+  if (!quoted.startsWith('"') || !quoted.endsWith('"') || quoted.length < 2)
+    throw new DiffParseError("unbalanced quoted path");
+  const body = quoted.slice(1, -1);
+  const encoder = new TextEncoder();
+  const bytes = [];
+  let runStart = 0;
+  const flushRun = (end) => {
+    if (end > runStart)
+      bytes.push(...encoder.encode(body.slice(runStart, end)));
+  };
+  let index = 0;
+  while (index < body.length) {
+    if (body[index] !== "\\") {
+      index++;
+      continue;
+    }
+    flushRun(index);
+    const next = body[index + 1];
+    if (next === void 0) throw new DiffParseError("dangling escape");
+    if (Object.hasOwn(C_ESCAPES, next)) {
+      bytes.push(C_ESCAPES[next]);
+      index += 2;
+    } else if (/^[0-3][0-7]{2}$/.test(body.slice(index + 1, index + 4))) {
+      bytes.push(Number.parseInt(body.slice(index + 1, index + 4), 8));
+      index += 4;
+    } else {
+      throw new DiffParseError("unknown escape in a quoted path");
+    }
+    runStart = index;
+  }
+  flushRun(body.length);
+  return new TextDecoder().decode(new Uint8Array(bytes));
+}
+
+// ../secret-scan/src/git/scan-commits.ts
+var LOG_ARGS = [
+  "log",
+  "--no-walk=unsorted",
+  "--stdin",
+  `--format=${COMMIT_FORMAT}`,
+  "--root",
+  "--cc",
+  "-U0",
+  "--inter-hunk-context=0",
+  "-M",
+  "--text",
+  "--no-ext-diff",
+  "--no-textconv",
+  "--no-color",
+  "--no-relative",
+  "--submodule=short",
+  "--src-prefix=a/",
+  "--dst-prefix=b/",
+  "--no-notes",
+  "--no-show-signature"
+];
+async function scanCommits(input) {
+  const categories = input.categories ?? PUSH_SCAN_CATEGORIES;
+  const shallow = input.shallowBoundary ?? /* @__PURE__ */ new Set();
+  const results = /* @__PURE__ */ new Map();
+  const toRead = [];
+  const seenToRead = /* @__PURE__ */ new Set();
+  for (const sha of input.shas) {
+    if (shallow.has(sha)) results.set(sha, notScanned(sha, "shallow_boundary"));
+    else if (!seenToRead.has(sha)) {
+      seenToRead.add(sha);
+      toRead.push(sha);
+    }
+  }
+  if (toRead.length === 0) return inInputOrder(input.shas, results);
+  const expected = new Set(toRead);
+  const state = {
+    current: null,
+    addedBytesTotal: 0,
+    unexpected: false,
+    sizeExceeded: false
+  };
+  const closeFile = (commit) => {
+    const file = commit.file;
+    commit.file = null;
+    if (!file || file.path === null) return;
+    if (file.binary) {
+      commit.binaryFilesSkipped++;
+      return;
+    }
+    for (const ruleId of file.rules) {
+      const key = `${ruleId}\0${file.path}`;
+      if (!commit.findings.has(key)) {
+        commit.findings.set(key, { ruleId, path: file.path });
+      }
+    }
+  };
+  const finish = (commit) => {
+    closeFile(commit);
+    const all = [...commit.findings.values()];
+    const kept = all.slice(0, input.limits.maxFindingsPerCommit);
+    results.set(commit.sha, {
+      commitSha: commit.sha,
+      // A finding past the limit still makes the commit a match.
+      outcome: all.length > 0 ? "findings" : "clean",
+      findings: kept,
+      findingsTruncated: all.length - kept.length,
+      counts: {
+        files: commit.files,
+        addedLines: commit.addedLines,
+        addedBytes: commit.addedBytes,
+        binaryFilesSkipped: commit.binaryFilesSkipped
+      }
+    });
+  };
+  const handlers = {
+    commit(sha) {
+      if (state.current) finish(state.current);
+      if (!expected.has(sha) || results.has(sha)) {
+        state.unexpected = true;
+        state.current = null;
+        return;
+      }
+      state.current = {
+        sha,
+        files: 0,
+        addedLines: 0,
+        addedBytes: 0,
+        binaryFilesSkipped: 0,
+        findings: /* @__PURE__ */ new Map(),
+        file: null
+      };
+    },
+    file(path) {
+      const current = state.current;
+      if (!current) return;
+      closeFile(current);
+      current.file = { path, binary: false, rules: /* @__PURE__ */ new Set() };
+      if (path !== null) current.files++;
+    },
+    added(text) {
+      const current = state.current;
+      if (!current) return;
+      const bytes = Buffer.byteLength(text) + 1;
+      current.addedLines++;
+      current.addedBytes += bytes;
+      state.addedBytesTotal += bytes;
+      if (state.addedBytesTotal > input.limits.maxAddedBytes) {
+        state.sizeExceeded = true;
+        return;
+      }
+      const file = current.file;
+      if (!file || file.path === null || file.binary) return;
+      if (text.includes("\0")) {
+        file.binary = true;
+        file.rules.clear();
+        return;
+      }
+      for (const ruleId of scanLine(text, categories)) file.rules.add(ruleId);
+    }
+  };
+  const parser = new DiffParser(handlers);
+  const outcome = await streamGitLines(
+    LOG_ARGS,
+    {
+      cwd: input.cwd,
+      env: input.env,
+      deadline: input.deadline,
+      input: `${toRead.join("\n")}
+`,
+      maxLineBytes: input.limits.maxAddedBytes
+    },
+    (line) => {
+      try {
+        parser.line(line);
+      } catch (error) {
+        if (error instanceof DiffParseError) return "git_error";
+        throw error;
+      }
+      if (state.unexpected) return "git_error";
+      if (state.sizeExceeded) return "size_limit";
+      return void 0;
+    }
+  );
+  if (outcome.ok && state.current && !parser.inHunk) {
+    finish(state.current);
+    state.current = null;
+  }
+  const reason = outcome.ok ? "git_error" : outcome.failure;
+  const inProgress = state.current;
+  if (inProgress && (reason === "size_limit" || reason === "time_limit") && (inProgress.findings.size > 0 || inProgress.file !== null && inProgress.file.path !== null && !inProgress.file.binary && inProgress.file.rules.size > 0)) {
+    finish(inProgress);
+  }
+  for (const sha of toRead) {
+    if (results.has(sha)) continue;
+    const counts = inProgress?.sha === sha ? countsOf(inProgress) : void 0;
+    results.set(sha, notScanned(sha, reason, counts));
+  }
+  return inInputOrder(input.shas, results);
+}
+function inInputOrder(shas, results) {
+  return shas.map((sha) => results.get(sha) ?? notScanned(sha, "git_error"));
+}
+function countsOf(commit) {
+  return {
+    files: commit.files,
+    addedLines: commit.addedLines,
+    addedBytes: commit.addedBytes,
+    binaryFilesSkipped: commit.binaryFilesSkipped
+  };
+}
+
+// ../secret-scan/src/git/index.ts
+async function scanPush(input) {
+  const limits = { ...DEFAULT_SCAN_LIMITS, ...input.limits };
+  const deadline = Date.now() + limits.timeMs;
+  const outgoing = await listOutgoingCommits({
+    cwd: input.cwd,
+    args: input.args,
+    env: input.env,
+    deadline,
+    maxCommits: limits.maxCommits
+  });
+  if (outgoing.kind === "nothing") return outgoing;
+  if (outgoing.kind === "error") {
+    return { kind: "not_listed", failure: outgoing.failure };
+  }
+  const commits = await scanCommits({
+    cwd: input.cwd,
+    shas: outgoing.shas,
+    env: input.env,
+    deadline,
+    limits,
+    shallowBoundary: outgoing.shallowBoundary
+  });
+  return { kind: "scanned", commits, commitsOmitted: outgoing.omitted };
+}
 
 // src/lib/config-store.ts
 import {
@@ -9778,7 +10671,7 @@ import {
   writeFileSync as writeFileSync3,
   writeSync
 } from "node:fs";
-import { homedir as homedir4, platform } from "node:os";
+import { homedir as homedir3, platform } from "node:os";
 import { dirname, join as join5 } from "node:path";
 
 // src/lib/framework-slug.ts
@@ -9787,7 +10680,7 @@ var FRAMEWORK_SLUG = "codex";
 // src/lib/config-store.ts
 function spellguardRootDir2() {
   const xdg = process.env.XDG_CONFIG_HOME;
-  return xdg ? join5(xdg, "spellguard") : join5(homedir4(), ".config", "spellguard");
+  return xdg ? join5(xdg, "spellguard") : join5(homedir3(), ".config", "spellguard");
 }
 function defaultConfigDir() {
   return join5(spellguardRootDir2(), FRAMEWORK_SLUG);
@@ -9844,7 +10737,7 @@ function mistypedGithubField(parsed) {
     return "githubReissue";
   return null;
 }
-function readConfig(path = defaultConfigPath()) {
+function readConfig2(path = defaultConfigPath()) {
   if (!existsSync3(path)) return { config: null, reason: "missing" };
   let permissionsHealed = false;
   if (platform() !== "win32") {
@@ -9913,25 +10806,1144 @@ function readConfig(path = defaultConfigPath()) {
   }
 }
 
+// src/lib/push-secret-scan.ts
+import { randomUUID as randomUUID2 } from "node:crypto";
+import {
+  closeSync as closeSync2,
+  mkdirSync as mkdirSync4,
+  openSync as openSync2,
+  readFileSync as readFileSync6,
+  readdirSync as readdirSync3,
+  renameSync as renameSync2,
+  unlinkSync,
+  writeSync as writeSync2
+} from "node:fs";
+import { join as join6 } from "node:path";
+
+// ../secret-scan/src/pattern-set.ts
+var SECRET_SCAN_PATTERN_SET_ID = "spellguard-secrets";
+var SECRET_SCAN_PATTERN_SET = Object.freeze({
+  id: SECRET_SCAN_PATTERN_SET_ID,
+  version: 1,
+  digest: "ad555fbb1eae7b5035c3710747888594748673502c939ea83df8b1f57fdacacf"
+});
+var KNOWN_SECRET_SCAN_PATTERN_SETS = Object.freeze([
+  Object.freeze({
+    version: 1,
+    digest: SECRET_SCAN_PATTERN_SET.digest
+  })
+]);
+
+// src/lib/push-secret-scan.ts
+var SWITCH_TIMEOUT_MS = 2e3;
+var REPORT_TIMEOUT_MS = 1500;
+var SPOOL_FLUSH_MAX = 50;
+var SPOOL_FLUSH_BUDGET_MS = 1e3;
+var SPOOL_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1e3;
+var SWITCH_STORE_MAX = 500;
+var REPORT_COMMITS_MAX = 100;
+var REPORT_PATH_MAX = 4096;
+var MESSAGE_FINDINGS_MAX = 10;
+var SWITCH_FILE = "secret-scan-switch.json";
+var SPOOL_DIR = "secret-scan-outbox";
+function pushRepository(remoteUrl) {
+  const parsed = parseGitRemote(remoteUrl);
+  if (!parsed) return null;
+  return { host: parsed.host, name: parsed.path };
+}
+function repositoryKey(repo) {
+  return `${repo.host}/${repo.name}`;
+}
+function client(deps, signal) {
+  const fetchImpl = deps.fetchImpl ?? fetch;
+  return createManagementClient({
+    baseUrl: deps.baseUrl,
+    agentId: deps.agentId,
+    agentSecret: deps.agentSecret,
+    retry: false,
+    fetchImpl: (input, init) => fetchImpl(input, { ...init, signal })
+  });
+}
+function writePrivateFile(path, content) {
+  const tmp = `${path}.${randomUUID2()}.tmp`;
+  const fd = openSync2(tmp, "wx", 384);
+  try {
+    try {
+      writeSync2(fd, content, 0, "utf-8");
+    } finally {
+      closeSync2(fd);
+    }
+    renameSync2(tmp, path);
+  } catch (error) {
+    removeQuietly(tmp);
+    throw error;
+  }
+}
+function switchStoreKey(deps, repo) {
+  return `${deps.baseUrl}|${deps.agentId}|${repositoryKey(repo)}`;
+}
+function readSwitchStore(dir) {
+  try {
+    const parsed = JSON.parse(readFileSync6(join6(dir, SWITCH_FILE), "utf8"));
+    return parsed.entries && typeof parsed.entries === "object" ? parsed.entries : {};
+  } catch {
+    return {};
+  }
+}
+function storeSwitchAnswers(dir, answers, now) {
+  if (answers.length === 0) return;
+  try {
+    mkdirSync4(dir, { recursive: true, mode: 448 });
+    const entries = readSwitchStore(dir);
+    for (const { key, scan } of answers) {
+      entries[key] = { scan, at: new Date(now).toISOString() };
+    }
+    const kept = Object.entries(entries).sort(([, a], [, b]) => a.at < b.at ? 1 : a.at > b.at ? -1 : 0).slice(0, SWITCH_STORE_MAX);
+    writePrivateFile(
+      join6(dir, SWITCH_FILE),
+      `${JSON.stringify({ version: 1, entries: Object.fromEntries(kept) })}
+`
+    );
+  } catch {
+  }
+}
+async function askSwitch(deps, repo) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), SWITCH_TIMEOUT_MS);
+  try {
+    const { data, error } = await client(deps, controller.signal).GET(
+      "/observations/commit-secret-scan/switch",
+      { params: { query: { repo: repo.name, host: repo.host } } }
+    );
+    if (error || typeof data?.scan !== "boolean") return null;
+    return data.scan;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+async function readSwitches(deps, repos) {
+  const dir = deps.configDir ?? defaultConfigDir();
+  const now = deps.now?.() ?? Date.now();
+  const answers = await Promise.all(repos.map((repo) => askSwitch(deps, repo)));
+  const stored = readSwitchStore(dir);
+  const out = /* @__PURE__ */ new Map();
+  const fresh = [];
+  repos.forEach((repo, index) => {
+    const key = switchStoreKey(deps, repo);
+    const answer = answers[index];
+    if (answer !== null) {
+      fresh.push({ key, scan: answer });
+      out.set(repositoryKey(repo), answer);
+    } else {
+      out.set(repositoryKey(repo), stored[key]?.scan === true);
+    }
+  });
+  storeSwitchAnswers(dir, fresh, now);
+  return out;
+}
+function reportBody(input) {
+  return {
+    kind: "commit_secret_scan",
+    ...input.host === "gitlab.com" ? { host: input.host } : {},
+    repo_full_name: input.repoFullName,
+    pattern_set: {
+      id: SECRET_SCAN_PATTERN_SET.id,
+      version: SECRET_SCAN_PATTERN_SET.version,
+      digest: SECRET_SCAN_PATTERN_SET.digest
+    },
+    push_blocked: input.pushBlocked,
+    commits: input.commits.map((commit) => {
+      const named = commit.findings.filter(
+        (f) => f.path.length <= REPORT_PATH_MAX
+      );
+      const truncated = commit.findingsTruncated + commit.findings.length - named.length;
+      return {
+        commit_sha: commit.commitSha,
+        outcome: commit.outcome,
+        ...commit.reason ? { reason: commit.reason } : {},
+        ...named.length > 0 ? {
+          findings: named.map((f) => ({
+            rule_id: f.ruleId,
+            path: f.path
+          }))
+        } : {},
+        ...truncated > 0 ? { findings_truncated: truncated } : {},
+        counts: {
+          files: commit.counts.files,
+          added_lines: commit.counts.addedLines,
+          added_bytes: commit.counts.addedBytes,
+          binary_files_skipped: commit.counts.binaryFilesSkipped
+        },
+        scanned_at: input.scannedAt.toISOString()
+      };
+    })
+  };
+}
+async function sendOutboxReport(deps, body, timeoutMs) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const api = client(deps, controller.signal);
+    const { error, response } = body.kind === "push_blocked" ? await api.POST("/observations/push-blocked", { body }) : await api.POST("/observations/commit-secret-scan", { body });
+    if (!error) return "sent";
+    const status = response.status;
+    if (status === 429 || status >= 500) return "retry";
+    return "drop";
+  } catch {
+    return "retry";
+  } finally {
+    clearTimeout(timer);
+  }
+}
+function spoolOutboxReport(deps, body) {
+  try {
+    const dir = join6(deps.configDir ?? defaultConfigDir(), SPOOL_DIR);
+    mkdirSync4(dir, { recursive: true, mode: 448 });
+    const entry = {
+      version: 1,
+      kind: body.kind,
+      base_url: deps.baseUrl,
+      agent_id: deps.agentId,
+      created_at: new Date(deps.now?.() ?? Date.now()).toISOString(),
+      body
+    };
+    writePrivateFile(
+      join6(dir, `${randomUUID2()}.json`),
+      `${JSON.stringify(entry)}
+`
+    );
+  } catch {
+  }
+}
+async function deliverOutboxReport(deps, body) {
+  const outcome = await sendOutboxReport(deps, body, REPORT_TIMEOUT_MS);
+  if (outcome === "retry") spoolOutboxReport(deps, body);
+  return outcome;
+}
+async function deliverReport(deps, body) {
+  return deliverOutboxReport(deps, body);
+}
+function removeQuietly(path) {
+  try {
+    unlinkSync(path);
+  } catch {
+  }
+}
+function parseSpooledBody(entry) {
+  const body = entry.body;
+  if (body === null || typeof body !== "object" || Array.isArray(body)) {
+    return null;
+  }
+  const declared = entry.kind;
+  if (declared !== void 0 && declared !== "commit_secret_scan" && declared !== "push_blocked") {
+    return null;
+  }
+  const kind = declared ?? "commit_secret_scan";
+  if (body.kind !== kind) return null;
+  return body;
+}
+async function flushReportOutbox(deps) {
+  const result = { sent: 0, kept: 0, dropped: 0 };
+  const dir = join6(deps.configDir ?? defaultConfigDir(), SPOOL_DIR);
+  let names;
+  try {
+    names = readdirSync3(dir).filter((name) => name.endsWith(".json"));
+  } catch {
+    return result;
+  }
+  const started = deps.now?.() ?? Date.now();
+  const deadline = started + SPOOL_FLUSH_BUDGET_MS;
+  let attempts = 0;
+  for (const name of names.sort()) {
+    const path = join6(dir, name);
+    let parsed;
+    try {
+      parsed = JSON.parse(readFileSync6(path, "utf8"));
+    } catch {
+      removeQuietly(path);
+      result.dropped += 1;
+      continue;
+    }
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+      removeQuietly(path);
+      result.dropped += 1;
+      continue;
+    }
+    const entry = parsed;
+    const created = typeof entry.created_at === "string" ? Date.parse(entry.created_at) : Number.NaN;
+    if (entry.version !== 1 || !Number.isFinite(created) || started - created > SPOOL_MAX_AGE_MS) {
+      removeQuietly(path);
+      result.dropped += 1;
+      continue;
+    }
+    if (entry.base_url !== deps.baseUrl || entry.agent_id !== deps.agentId) {
+      result.kept += 1;
+      continue;
+    }
+    const body = parseSpooledBody(entry);
+    if (body === null) {
+      removeQuietly(path);
+      result.dropped += 1;
+      continue;
+    }
+    const left = deadline - (deps.now?.() ?? Date.now());
+    if (attempts >= SPOOL_FLUSH_MAX || left <= 0) {
+      result.kept += 1;
+      continue;
+    }
+    attempts += 1;
+    const outcome = await sendOutboxReport(deps, body, left);
+    if (outcome === "retry") {
+      result.kept += 1;
+      continue;
+    }
+    removeQuietly(path);
+    if (outcome === "sent") result.sent += 1;
+    else result.dropped += 1;
+  }
+  return result;
+}
+function shownPath(path) {
+  return path.replace(
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: escaping them is the point
+    /[\u0000-\u001f\u007f`]/g,
+    (c) => `\\x${c.charCodeAt(0).toString(16).padStart(2, "0")}`
+  );
+}
+function describeFinding(f) {
+  const commit = `in commit ${f.sha.slice(0, 12)}`;
+  if (f.ruleId === null) return `a secret pattern ${commit}`;
+  const label = secretCategory(f.ruleId)?.label ?? "a secret";
+  const where = f.path === null ? "" : ` in \`${shownPath(f.path)}\``;
+  return `the pattern for ${label}, rule \`${f.ruleId}\`,${where} ${commit}`;
+}
+function listedMatches(commits) {
+  const matches = [];
+  let unlisted = 0;
+  for (const commit of commits) {
+    if (commit.outcome !== "findings") continue;
+    for (const f of commit.findings) {
+      matches.push({ ruleId: f.ruleId, path: f.path, sha: commit.commitSha });
+    }
+    unlisted += commit.findingsTruncated;
+    if (commit.findings.length === 0) {
+      matches.push({ ruleId: null, path: null, sha: commit.commitSha });
+      unlisted = Math.max(0, unlisted - 1);
+    }
+  }
+  const shown = matches.slice(0, MESSAGE_FINDINGS_MAX).map(describeFinding);
+  return { shown, more: matches.length - shown.length + unlisted };
+}
+function blockMessage(commits) {
+  const { shown, more } = listedMatches(commits);
+  const tail = more > 0 ? `; and ${more} more` : "";
+  return [
+    "Spellguard blocked this push.",
+    `Its secret scan matched ${shown.join("; ")}${tail}.`,
+    "Spellguard does not show the matched text.",
+    "Remove the value from the commit that added it: amend that commit, or squash this branch's unpushed commits into one that does not contain it.",
+    "A later commit that deletes it is not enough, because each commit is scanned on its own.",
+    "If the value is a real credential, treat it as exposed and rotate it.",
+    "If it is a test value, build it at run time instead of writing it as a literal.",
+    "Then push again, with git push as a command of its own."
+  ].join(" ");
+}
+function unscannableMessage(why) {
+  return why === "commits_change_first" ? [
+    "Spellguard blocked this push.",
+    "Its secret scan reads the commits a push sends before the command runs, so it cannot scan commits that this command makes or changes before it pushes.",
+    "Run the git commands that make or change commits first, then run git push as a command of its own."
+  ].join(" ") : [
+    "Spellguard blocked this push.",
+    "Its secret scan could not tell from the command which directory the push runs in, so it cannot list the commits the push sends.",
+    "Run git push as a command of its own, from the repository's directory or with git -C and the repository's absolute path."
+  ].join(" ");
+}
+var OUTCOME_PRIORITY = {
+  not_scanned: 0,
+  clean: 1,
+  findings: 2
+};
+function mergeCommitScanResult(existing, incoming, maxFindingsPerCommit) {
+  const existingRank = OUTCOME_PRIORITY[existing.outcome];
+  const incomingRank = OUTCOME_PRIORITY[incoming.outcome];
+  if (incomingRank > existingRank) return incoming;
+  if (incomingRank < existingRank || existing.outcome !== "findings") {
+    return existing;
+  }
+  const merged = /* @__PURE__ */ new Map();
+  for (const f of [...existing.findings, ...incoming.findings]) {
+    const key = `${f.ruleId}\0${f.path}`;
+    if (!merged.has(key)) merged.set(key, f);
+  }
+  const all = [...merged.values()];
+  const kept = all.slice(0, maxFindingsPerCommit);
+  return {
+    ...existing,
+    findings: kept,
+    findingsTruncated: all.length - kept.length + Math.max(existing.findingsTruncated, incoming.findingsTruncated)
+  };
+}
+async function runPushSecretScan(targets, deps) {
+  const named = targets.map((target) => ({ target, repo: pushRepository(target.remoteUrl) })).filter(
+    (entry) => entry.repo !== null && (entry.repo.host === "github.com" || entry.repo.host === "gitlab.com")
+  );
+  const distinct = [
+    ...new Map(named.map((entry) => [repositoryKey(entry.repo), entry.repo]))
+  ].map(([, repo]) => repo);
+  const switches = distinct.length > 0 ? await readSwitches(deps, distinct) : /* @__PURE__ */ new Map();
+  const limits = { ...DEFAULT_SCAN_LIMITS, ...deps.limits };
+  const now = () => deps.now?.() ?? Date.now();
+  const deadline = now() + limits.timeMs;
+  const scanned = [];
+  const scannedTargets = [];
+  let unscannable;
+  for (const { target, repo } of named) {
+    if (switches.get(repositoryKey(repo)) !== true) continue;
+    if (target.unscannable || target.cwd === null) {
+      unscannable ??= target.unscannable ?? "directory_unknown";
+      continue;
+    }
+    const scan = await scanPush({
+      cwd: target.cwd,
+      args: target.args,
+      env: deps.env ?? process.env,
+      limits: { ...limits, timeMs: Math.max(1, deadline - now()) }
+    });
+    if (scan.kind === "scanned" && scan.commits.length > 0) {
+      scanned.push({ repo, commits: scan.commits });
+      scannedTargets.push({
+        target,
+        commitShas: scan.commits.map((c) => c.commitSha),
+        commitsOmitted: scan.commitsOmitted,
+        hasFindings: scan.commits.some((c) => c.outcome === "findings")
+      });
+    }
+  }
+  const byRepo = /* @__PURE__ */ new Map();
+  for (const entry of scanned) {
+    const key = repositoryKey(entry.repo);
+    const kept = byRepo.get(key) ?? { repo: entry.repo, commits: [] };
+    const indexBySha = new Map(
+      kept.commits.map((c, index) => [c.commitSha, index])
+    );
+    for (const commit of entry.commits) {
+      const existingIndex = indexBySha.get(commit.commitSha);
+      if (existingIndex === void 0) {
+        indexBySha.set(commit.commitSha, kept.commits.length);
+        kept.commits.push(commit);
+      } else {
+        kept.commits[existingIndex] = mergeCommitScanResult(
+          kept.commits[existingIndex],
+          commit,
+          limits.maxFindingsPerCommit
+        );
+      }
+    }
+    byRepo.set(key, kept);
+  }
+  const all = [...byRepo.values()].flatMap((entry) => entry.commits);
+  const scannedAt = new Date(now());
+  const verdict = all.some(
+    (commit) => commit.outcome === "findings"
+  ) ? { decision: "block", message: blockMessage(all) } : unscannable ? { decision: "block", message: unscannableMessage(unscannable) } : { decision: "allow" };
+  return {
+    verdict,
+    scannedTargets,
+    async report(pushBlocked) {
+      const bodies = [];
+      for (const entry of byRepo.values()) {
+        for (let at = 0; at < entry.commits.length; at += REPORT_COMMITS_MAX) {
+          bodies.push(
+            reportBody({
+              host: entry.repo.host,
+              repoFullName: entry.repo.name,
+              pushBlocked,
+              commits: entry.commits.slice(at, at + REPORT_COMMITS_MAX),
+              scannedAt
+            })
+          );
+        }
+      }
+      await Promise.all(bodies.map((body) => deliverReport(deps, body)));
+    }
+  };
+}
+
+// src/lib/push-blocked-report.ts
+var BLOCKED_DEDUPE_FILE = "push-blocked-sent.json";
+var BLOCKED_DEDUPE_WINDOW_MS = 10 * 60 * 1e3;
+var BLOCKED_DEDUPE_MAX = 200;
+var BLOCKED_REPORT_MAX_COMMITS = 100;
+var LOCAL_GIT_BUDGET_MS = 1500;
+var LOWER_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+var HEX64 = /^[0-9a-f]{64}$/;
+var REPO_NAME = /^[a-z0-9._-]+\/[a-z0-9._-]+$/;
+function newReportSalt() {
+  return randomBytes(32).toString("hex");
+}
+function saltedBranchDigest(salt, branch) {
+  if (!HEX64.test(salt)) throw new Error("salt must be 64 lowercase hex");
+  return createHmac("sha256", Buffer.from(salt, "hex")).update(`branch
+${branch}`, "utf8").digest("hex");
+}
+var LONG_OPTIONS2 = [
+  "--all",
+  "--branches",
+  "--prune",
+  "--no-prune",
+  "--mirror",
+  "--dry-run",
+  "--no-dry-run",
+  "--porcelain",
+  "--delete",
+  "--no-delete",
+  "--tags",
+  "--no-tags",
+  "--follow-tags",
+  "--no-follow-tags",
+  "--signed",
+  "--no-signed",
+  "--atomic",
+  "--no-atomic",
+  "--push-option",
+  "--no-push-option",
+  "--receive-pack",
+  "--exec",
+  "--force",
+  "--no-force",
+  "--force-with-lease",
+  "--no-force-with-lease",
+  "--force-if-includes",
+  "--no-force-if-includes",
+  "--repo",
+  "--set-upstream",
+  "--no-set-upstream",
+  "--thin",
+  "--no-thin",
+  "--quiet",
+  "--verbose",
+  "--progress",
+  "--no-progress",
+  "--recurse-submodules",
+  "--no-recurse-submodules",
+  "--verify",
+  "--no-verify",
+  "--ipv4",
+  "--ipv6"
+];
+var LONG_WITH_SEPARATE_VALUE2 = /* @__PURE__ */ new Set([
+  "--push-option",
+  "--receive-pack",
+  "--exec",
+  "--repo"
+]);
+function resolveLongOption(written) {
+  if (LONG_OPTIONS2.includes(written)) return written;
+  const matches = LONG_OPTIONS2.filter((opt) => opt.startsWith(written));
+  return matches.length === 1 ? matches[0] : void 0;
+}
+function shortClusterTakesNext(word) {
+  const letters = word.slice(1);
+  for (let at = 0; at < letters.length; at += 1) {
+    if (letters[at] === "o") return at === letters.length - 1;
+  }
+  return false;
+}
+function pushPositionals(args) {
+  const positionals = [];
+  for (let i = 0; i < args.length; i += 1) {
+    const word = args[i];
+    if (word === "--") {
+      positionals.push(...args.slice(i + 1));
+      break;
+    }
+    if (!word.startsWith("-") || word === "-") {
+      positionals.push(word);
+      continue;
+    }
+    if (word.startsWith("--")) {
+      const eq = word.indexOf("=");
+      if (eq < 0) {
+        const resolved = resolveLongOption(word);
+        if (resolved && LONG_WITH_SEPARATE_VALUE2.has(resolved)) i += 1;
+      }
+    } else if (shortClusterTakesNext(word)) {
+      i += 1;
+    }
+  }
+  return positionals;
+}
+function normalizeBranchDestination(raw, currentBranch) {
+  if (raw === "" || raw === "HEAD" || raw === "@") return currentBranch;
+  if (raw.startsWith("refs/heads/")) {
+    const name = raw.slice("refs/heads/".length);
+    return name.length > 0 ? name : null;
+  }
+  if (raw.startsWith("refs/")) return null;
+  if (LOWER_SHA.test(raw.toLowerCase())) return null;
+  return raw;
+}
+function destinationBranch(args, ctx) {
+  const parsed = parsePushArgs(args);
+  if (parsed.mirror || parsed.allBranches || parsed.tags || parsed.deleteRefs || parsed.dryRun || parsed.unreadable !== void 0) {
+    return null;
+  }
+  const refspecs = pushPositionals(args).slice(1);
+  if (refspecs.length === 0) {
+    if (ctx.isMirrorRemote || ctx.hasCustomPushRefspec || ctx.pushDefault === "matching" || ctx.pushDefault === "nothing") {
+      return null;
+    }
+    return ctx.currentBranch;
+  }
+  if (refspecs.length !== 1) return null;
+  const word = refspecs[0];
+  if (word === "tag" || word.startsWith("^") || word.includes("*")) return null;
+  const stripped = word.startsWith("+") ? word.slice(1) : word;
+  if (stripped === "" || stripped === ":") return null;
+  const colon = stripped.lastIndexOf(":");
+  if (colon >= 0) {
+    const src = stripped.slice(0, colon);
+    const dst = stripped.slice(colon + 1);
+    if (src === "" || dst === "") return null;
+    return normalizeBranchDestination(dst, ctx.currentBranch);
+  }
+  return normalizeBranchDestination(stripped, ctx.currentBranch);
+}
+function runLocalGit(args, cwd, env, timeoutMs) {
+  return new Promise((resolve3) => {
+    if (timeoutMs <= 0) {
+      resolve3({ ok: false });
+      return;
+    }
+    execFile(
+      "git",
+      scannerGitArgs(args),
+      {
+        cwd,
+        env: scannerGitEnv(env),
+        encoding: "utf8",
+        timeout: timeoutMs,
+        maxBuffer: 1024 * 1024
+      },
+      (err, stdout) => {
+        if (err) resolve3({ ok: false });
+        else resolve3({ ok: true, stdout });
+      }
+    );
+  });
+}
+function parseGitConfigForRemote(raw, parsed, currentBranch) {
+  const values = /* @__PURE__ */ new Map();
+  const remotes = /* @__PURE__ */ new Set();
+  const remoteByUrl = /* @__PURE__ */ new Map();
+  const remotesWithPushRefspec = /* @__PURE__ */ new Set();
+  const mirrorRemotes = /* @__PURE__ */ new Set();
+  for (const entry of raw.split("\0")) {
+    if (entry === "") continue;
+    const nl = entry.indexOf("\n");
+    const key = nl < 0 ? entry : entry.slice(0, nl);
+    const val = nl < 0 ? "" : entry.slice(nl + 1);
+    values.set(key, val);
+    if (!key.startsWith("remote.")) continue;
+    const dot = key.lastIndexOf(".");
+    if (dot <= "remote.".length) continue;
+    const name = key.slice("remote.".length, dot);
+    const variable = key.slice(dot + 1);
+    remotes.add(name);
+    if (variable === "url" || variable === "pushurl")
+      remoteByUrl.set(val, name);
+    if (variable === "push") remotesWithPushRefspec.add(name);
+    if (variable === "mirror") {
+      if (val.toLowerCase() === "true") mirrorRemotes.add(name);
+      else mirrorRemotes.delete(name);
+    }
+  }
+  const remote = resolveRemoteName(
+    parsed,
+    currentBranch,
+    values,
+    remotes,
+    remoteByUrl
+  );
+  return {
+    currentBranch,
+    pushDefault: values.get("push.default") ?? "simple",
+    hasCustomPushRefspec: remote !== null && remotesWithPushRefspec.has(remote),
+    isMirrorRemote: remote !== null && mirrorRemotes.has(remote)
+  };
+}
+function resolveRemoteName(parsed, currentBranch, values, remotes, remoteByUrl) {
+  if (parsed.repository !== void 0) {
+    if (remotes.has(parsed.repository)) return parsed.repository;
+    return remoteByUrl.get(parsed.repository) ?? null;
+  }
+  const chosen = (currentBranch !== null ? values.get(`branch.${currentBranch}.pushremote`) : void 0) ?? values.get("remote.pushdefault") ?? (currentBranch !== null ? values.get(`branch.${currentBranch}.remote`) : void 0) ?? "origin";
+  return remotes.has(chosen) ? chosen : null;
+}
+async function resolveFirstSourceSha(cwd, parsed, env, deadline) {
+  const first = parsed.sources.find((s) => s.kind === "expression");
+  const candidates = first && first.kind === "expression" && !first.expression.startsWith("-") ? [first.expression, "HEAD"] : ["HEAD"];
+  for (const expr of candidates) {
+    const res = await runLocalGit(
+      ["rev-parse", "--verify", "--end-of-options", `${expr}^{commit}`],
+      cwd,
+      env,
+      deadline - Date.now()
+    );
+    if (!res.ok) continue;
+    const sha = res.stdout.trim().toLowerCase();
+    if (LOWER_SHA.test(sha)) return sha;
+  }
+  return null;
+}
+async function resolveBranchContext(cwd, parsed, env, deadline) {
+  const remaining = deadline - Date.now();
+  const [headRes, cfgRes] = await Promise.all([
+    runLocalGit(["symbolic-ref", "-q", "HEAD"], cwd, env, remaining),
+    runLocalGit(["config", "-z", "--list"], cwd, env, remaining)
+  ]);
+  const ref = headRes.ok ? headRes.stdout.trim() : "";
+  const currentBranch = ref.startsWith("refs/heads/") ? ref.slice("refs/heads/".length) : null;
+  if (!cfgRes.ok) {
+    return {
+      currentBranch,
+      pushDefault: "simple",
+      hasCustomPushRefspec: false,
+      isMirrorRemote: false
+    };
+  }
+  return parseGitConfigForRemote(cfgRes.stdout, parsed, currentBranch);
+}
+function dedupeNewestFirst(shasOldestFirst) {
+  const seen = /* @__PURE__ */ new Set();
+  const out = [];
+  for (let i = shasOldestFirst.length - 1; i >= 0; i -= 1) {
+    const sha = shasOldestFirst[i].toLowerCase();
+    if (!LOWER_SHA.test(sha) || seen.has(sha)) continue;
+    seen.add(sha);
+    out.push(sha);
+    if (out.length >= BLOCKED_REPORT_MAX_COMMITS) break;
+  }
+  return out;
+}
+async function resolveBlockedPush(target, opts = {}) {
+  const deadline = Date.now() + (opts.budgetMs ?? LOCAL_GIT_BUDGET_MS);
+  const parsed = parsePushArgs(target.args);
+  if (opts.knownScan && opts.knownScan.commitShas.length > 0) {
+    const commitShas = dedupeNewestFirst(opts.knownScan.commitShas);
+    if (commitShas.length === 0) return null;
+    const [headSha2, branchCtx2] = target.cwd !== null ? await Promise.all([
+      resolveFirstSourceSha(target.cwd, parsed, opts.env, deadline),
+      resolveBranchContext(target.cwd, parsed, opts.env, deadline)
+    ]) : [null, null];
+    return {
+      headSha: headSha2 ?? commitShas[0],
+      commitShas,
+      commitsOutgoing: opts.knownScan.commitsOmitted ? null : opts.knownScan.commitShas.length,
+      branch: branchCtx2 ? destinationBranch(target.args, branchCtx2) : null
+    };
+  }
+  if (target.cwd === null) return null;
+  const [headSha, branchCtx, outgoing] = await Promise.all([
+    resolveFirstSourceSha(target.cwd, parsed, opts.env, deadline),
+    resolveBranchContext(target.cwd, parsed, opts.env, deadline),
+    listOutgoingCommits({
+      cwd: target.cwd,
+      args: target.args,
+      env: opts.env,
+      deadline,
+      maxCommits: BLOCKED_REPORT_MAX_COMMITS
+    })
+  ]);
+  const branch = destinationBranch(target.args, branchCtx);
+  if (outgoing.kind === "commits" && outgoing.shas.length > 0) {
+    const commitShas = dedupeNewestFirst(outgoing.shas);
+    if (commitShas.length === 0) return null;
+    return {
+      headSha: headSha ?? commitShas[0],
+      commitShas,
+      commitsOutgoing: outgoing.omitted ? null : outgoing.shas.length,
+      branch
+    };
+  }
+  if (!headSha) return null;
+  return {
+    headSha,
+    commitShas: [headSha],
+    commitsOutgoing: outgoing.kind === "error" ? null : 0,
+    branch
+  };
+}
+function dedupeKey(deps, body) {
+  const shas = [...body.push.commit_shas].sort().join(",");
+  return `${deps.baseUrl}|${deps.agentId}|${body.repo_full_name}|${body.reason}|${shas}`;
+}
+function readDedupeStore(dir) {
+  try {
+    const parsed = JSON.parse(
+      readFileSync7(join7(dir, BLOCKED_DEDUPE_FILE), "utf8")
+    );
+    return parsed.entries && typeof parsed.entries === "object" ? parsed.entries : {};
+  } catch {
+    return {};
+  }
+}
+function isRecentlySent(entries, key, now) {
+  const ts = entries[key];
+  if (typeof ts !== "string") return false;
+  const at = Date.parse(ts);
+  return Number.isFinite(at) && now - at < BLOCKED_DEDUPE_WINDOW_MS;
+}
+function recordDedupeKeys(dir, keys, now) {
+  if (keys.length === 0) return;
+  try {
+    mkdirSync5(dir, { recursive: true, mode: 448 });
+    const existing = readDedupeStore(dir);
+    const nowIso = new Date(now).toISOString();
+    for (const key of keys) existing[key] = nowIso;
+    const kept = Object.entries(existing).filter(([, ts]) => {
+      const at = Date.parse(ts);
+      return Number.isFinite(at) && now - at < BLOCKED_DEDUPE_WINDOW_MS;
+    }).sort(([, a], [, b]) => a < b ? 1 : a > b ? -1 : 0).slice(0, BLOCKED_DEDUPE_MAX);
+    writePrivateFile(
+      join7(dir, BLOCKED_DEDUPE_FILE),
+      `${JSON.stringify({ version: 1, entries: Object.fromEntries(kept) })}
+`
+    );
+  } catch {
+  }
+}
+function githubRepoName(remoteUrl) {
+  const canon = canonicalizeGitRemote(remoteUrl);
+  if (!canon || canon.host !== "github.com") return null;
+  const name = `${canon.owner}/${canon.repo}`.toLowerCase();
+  return REPO_NAME.test(name) ? name : null;
+}
+async function reportBlockedPushes(input) {
+  const counts = { sent: 0, spooled: 0, deduped: 0, skipped: 0 };
+  if (input.items.length === 0) return counts;
+  const dir = input.deps.configDir ?? defaultConfigDir();
+  const now = input.deps.now?.() ?? Date.now();
+  const blockedAt = new Date(now).toISOString();
+  const existing = readDedupeStore(dir);
+  const toSend = [];
+  const seenKeys = /* @__PURE__ */ new Set();
+  for (const item of input.items) {
+    const repoFullName = githubRepoName(item.target.remoteUrl);
+    if (!repoFullName) {
+      counts.skipped += 1;
+      continue;
+    }
+    const resolved = await resolveBlockedPush(item.target, {
+      env: input.deps.env,
+      knownScan: item.knownScan
+    }).catch(() => null);
+    if (!resolved) {
+      counts.skipped += 1;
+      continue;
+    }
+    const salt = newReportSalt();
+    const branchDigest = resolved.branch !== null ? saltedBranchDigest(salt, resolved.branch) : null;
+    const body = {
+      kind: "push_blocked",
+      repo_full_name: repoFullName,
+      reason: item.reason,
+      blocked_at: blockedAt,
+      plugin: input.plugin,
+      salt,
+      branch_digest: branchDigest,
+      push: {
+        head_sha: resolved.headSha,
+        commit_shas: resolved.commitShas,
+        commits_outgoing: resolved.commitsOutgoing
+      }
+    };
+    const key = dedupeKey(input.deps, body);
+    if (seenKeys.has(key) || isRecentlySent(existing, key, now)) {
+      counts.deduped += 1;
+      continue;
+    }
+    seenKeys.add(key);
+    toSend.push({ key, body });
+  }
+  const deliveredKeys = [];
+  await Promise.all(
+    toSend.map(async ({ key, body }) => {
+      const outcome = await deliverOutboxReport(input.deps, body);
+      deliveredKeys.push(key);
+      if (outcome === "sent") counts.sent += 1;
+      else if (outcome === "retry") counts.spooled += 1;
+      else counts.skipped += 1;
+    })
+  );
+  recordDedupeKeys(dir, deliveredKeys, now);
+  return counts;
+}
+
+// src/hooks/pre-tool-use-observation.ts
+function detectGitOperation(toolName, args) {
+  if (!isShellCommandTool(toolName)) return null;
+  const cmd = args.join(" ");
+  const op = detectGitOp(cmd);
+  if (op === "push") return "push";
+  if (op === "checkout_new_branch" || op === "switch_new_branch")
+    return "branch_create";
+  if (detectGhPrCreate(cmd)) return "pr_open";
+  return null;
+}
+function unattributedMessage(input) {
+  const parts = [
+    "Spellguard could not work out which GitHub repository this command writes to, so it cannot check the credential for that repository."
+  ];
+  if (input.githubTargetReason) {
+    parts.push(
+      `Spellguard could not attribute it because ${input.githubTargetReason}.`
+    );
+  }
+  parts.push(
+    "Re-run the GitHub step as its own command, naming the target explicitly \u2014 for example `git -C /absolute/path/to/worktree push origin <branch>` or `gh pr create --repo OWNER/REPO` \u2014 and keep the intended repository unchanged.",
+    "This is NOT a credential failure: credential checks still apply, and nothing needs repairing or re-authorizing."
+  );
+  return parts.join(" ");
+}
+function credentialDecision(input) {
+  const state = input.githubCredentialState ?? (input.localCredentialAvailable === false ? "unavailable" : void 0);
+  if (state === void 0 || state === "available" || state === "expired") {
+    return null;
+  }
+  if (state === "unattributed") {
+    return { decision: "block", message: unattributedMessage(input) };
+  }
+  return {
+    decision: "block",
+    message: "Spellguard credential unavailable for this GitHub target. Mutation is blocked until a matching credential is available."
+  };
+}
+function isBashTool(toolName) {
+  return toolName === "Bash" || toolName === "bash";
+}
+function isAgentAuthoredFileTool(toolName) {
+  return toolName === "apply_patch";
+}
+function resolveRemoteUrl(input) {
+  if (input.remoteUrl) return input.remoteUrl;
+  return process.env.SPELLGUARD_CURRENT_REMOTE ?? null;
+}
+var STATUS_PROBE_TIMEOUT_MS = 5e3;
+async function probeStatus(args) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), STATUS_PROBE_TIMEOUT_MS);
+  try {
+    const api = createManagementClient({
+      baseUrl: args.baseUrl,
+      agentId: args.agentId,
+      agentSecret: args.agentSecret,
+      fetchImpl: (input, init) => args.fetchImpl(input, { ...init, signal: controller.signal })
+    });
+    const { data, error, response } = await api.GET(
+      "/credentials/github/status",
+      { params: { query: { scoped_token_id: args.scopedTokenId } } }
+    );
+    if (isAgentGoneStatus(response?.status)) {
+      return { decision: "block", reason: "agent_not_recognized" };
+    }
+    if (error) return { decision: "allow" };
+    if (data?.status === "revoked") {
+      return { decision: "block", reason: "credential_revoked" };
+    }
+    return { decision: "allow" };
+  } catch {
+    return { decision: "allow" };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+function credentialBlockedItems(input, pushes) {
+  const fallbackState = input.githubCredentialState ?? (input.localCredentialAvailable === false ? "unavailable" : void 0);
+  if (fallbackState === "unattributed") return [];
+  const items = [];
+  for (const target of pushes) {
+    if (input.localConfigRevoked) {
+      items.push({ target, reason: "revoked_on_machine" });
+      continue;
+    }
+    const state = target.credentialState ?? fallbackState;
+    if (state === "absent") {
+      items.push({ target, reason: "credential_absent" });
+    } else if (state === "unavailable") {
+      items.push({ target, reason: "credential_unavailable" });
+    }
+  }
+  return items;
+}
+async function emitPreToolUseObservation(input) {
+  const op = detectGitOperation(input.toolName, input.toolArgs);
+  if (!op) return null;
+  const remoteUrl = resolveRemoteUrl(input);
+  if (!remoteUrl) return null;
+  const canon = canonicalizeGitRemote(remoteUrl);
+  if (!canon || canon.isSsh) return null;
+  const queue = input.queue ?? new ObservationQueue({ capacity: 100 });
+  const baseUrl = input.spellguardBaseUrl ?? input.endpoint.replace(/\/v1\/observations\/?$/, "");
+  return observeGitOperation(
+    {
+      operationType: op,
+      remoteUrl,
+      agentId: input.agentId,
+      scopedTokenId: input.scopedTokenId,
+      clientSessionId: input.clientSessionId
+    },
+    {
+      spellguardBaseUrl: baseUrl,
+      agentId: input.agentId,
+      agentSecret: input.agentSecret,
+      queue
+    }
+  );
+}
+function toCodexPreToolUseOutput(decision) {
+  if (decision.decision === "block") {
+    return {
+      hookSpecificOutput: {
+        hookEventName: "PreToolUse",
+        permissionDecision: "deny",
+        permissionDecisionReason: decision.message
+      }
+    };
+  }
+  if (decision.decision === "skip") {
+    return {};
+  }
+  return { continue: true };
+}
+async function runPreToolUseCodex(input) {
+  const decision = await runPreToolUse(input);
+  return toCodexPreToolUseOutput(decision);
+}
+async function runPreToolUse(input) {
+  if (isBashTool(input.toolName) || isAgentAuthoredFileTool(input.toolName)) {
+    markBashCommandStart({
+      rootDir: input.editsRootDir ?? join8(homedir4(), ".spellguard"),
+      key: input.toolUseId || input.clientSessionId,
+      nowMs: Date.now()
+    });
+  }
+  if (input.unreadableShellCommand) {
+    return { decision: "block", message: input.unreadableShellCommand };
+  }
+  const op = detectGitOperation(input.toolName, input.toolArgs);
+  const unreadable = op === null && isShellCommandTool(input.toolName) && detectGitOp(input.toolArgs.join(" ")) === "unparseable";
+  if (unreadable) return credentialDecision(input) ?? { decision: "skip" };
+  if (!op) return { decision: "skip" };
+  if (input.githubTargetContext === "execution-directory-missing") {
+    return {
+      decision: "block",
+      message: "Codex did not supply the command execution directory, or (in PowerShell) the command changes location or git environment in a way Spellguard does not follow. The session directory is not a reliable GitHub target. Run the push as its own command and name its target: git -C /absolute/worktree push ... or gh pr create --repo OWNER/REPO. Keep the intended repository unchanged. Credential checks still apply; do not repair credentials based on this message."
+    };
+  }
+  const baseUrl = input.spellguardBaseUrl ?? input.endpoint.replace(/\/v1\/observations\/?$/, "");
+  const fetchImpl = input.statusFetchImpl ?? fetch;
+  const pushes = input.githubPushes ?? [];
+  const scanDeps = {
+    baseUrl,
+    agentId: input.agentId,
+    agentSecret: input.agentSecret,
+    fetchImpl,
+    configDir: input.secretScanConfigDir,
+    limits: input.secretScanLimits,
+    env: input.secretScanEnv
+  };
+  const credential = credentialDecision(input);
+  if (credential) {
+    const items = credentialBlockedItems(input, pushes);
+    if (items.length > 0) {
+      await Promise.all([
+        reportBlockedPushes({
+          items,
+          plugin: "codex",
+          deps: scanDeps
+        }).catch(() => null),
+        flushReportOutbox(scanDeps).catch(() => null)
+      ]);
+    }
+    return credential;
+  }
+  const flushing = pushes.length > 0 ? flushReportOutbox(scanDeps).catch(() => null) : Promise.resolve(null);
+  const scanning = pushes.length > 0 ? runPushSecretScan(pushes, scanDeps).catch(() => null) : Promise.resolve(null);
+  const verdict = await probeStatus({
+    baseUrl,
+    agentId: input.agentId,
+    agentSecret: input.agentSecret,
+    scopedTokenId: input.scopedTokenId,
+    fetchImpl
+  });
+  const scan = await scanning;
+  if (verdict.decision === "block") {
+    const knownByTarget = new Map(
+      (scan?.scannedTargets ?? []).map((entry) => [entry.target, entry])
+    );
+    const blockedReports = pushes.length > 0 ? reportBlockedPushes({
+      items: pushes.map((target) => ({
+        target,
+        reason: verdict.reason,
+        knownScan: knownByTarget.get(target)
+      })),
+      plugin: "codex",
+      deps: scanDeps
+    }).catch(() => null) : Promise.resolve(null);
+    await Promise.all([scan?.report(true), blockedReports, flushing]);
+    return {
+      decision: "block",
+      message: "Spellguard credential revoked. Run @spellguard-setup to re-authorize."
+    };
+  }
+  if (scan?.verdict.decision === "block") {
+    const matched = scan.scannedTargets.filter((entry) => entry.hasFindings);
+    const blockedReports = matched.length > 0 ? reportBlockedPushes({
+      items: matched.map((entry) => ({
+        target: entry.target,
+        reason: "secret_scan_match",
+        knownScan: entry
+      })),
+      plugin: "codex",
+      deps: scanDeps
+    }).catch(() => null) : Promise.resolve(null);
+    await Promise.all([scan.report(true), blockedReports, flushing]);
+    return { decision: "block", message: scan.verdict.message };
+  }
+  const [observation] = await Promise.all([
+    emitPreToolUseObservation(input),
+    scan?.report(false),
+    flushing
+  ]);
+  return { decision: "allow", observation };
+}
+
+// src/lib/daemon-hook-reconcile.ts
+import { join as join10 } from "node:path";
+
 // src/lib/daemon-spawn.ts
 import {
   execFileSync,
-  spawn
+  spawn as spawn2
 } from "node:child_process";
-import { createHash, randomUUID as randomUUID2 } from "node:crypto";
+import { createHash, randomUUID as randomUUID3 } from "node:crypto";
 import {
   chmodSync as chmodSync4,
   existsSync as existsSync4,
-  mkdirSync as mkdirSync4,
-  readFileSync as readFileSync6,
+  mkdirSync as mkdirSync6,
+  readFileSync as readFileSync8,
   realpathSync,
-  renameSync as renameSync2,
+  renameSync as renameSync3,
   rmSync as rmSync3,
-  unlinkSync,
+  unlinkSync as unlinkSync2,
   writeFileSync as writeFileSync4
 } from "node:fs";
 import { platform as platform2 } from "node:os";
-import { basename, dirname as dirname2, join as join6, resolve, sep } from "node:path";
+import { basename, dirname as dirname2, join as join9, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 var HEALTH_SCHEMA_VERSION = 1;
 var DEFAULT_HEARTBEAT_MAX_AGE_MS = 5e3;
@@ -9944,30 +11956,30 @@ var FORCE_KILL_RESERVE_MS = 25;
 var FLOCK_PATHS = ["/usr/bin/flock", "/bin/flock"];
 var LOCK_HOLDER_SCRIPT = "process.stdout.write('locked\\n');process.stdin.resume();process.stdin.on('end',()=>process.exit(0));process.stdin.on('error',()=>process.exit(0))";
 function agentsDir(configDir) {
-  return join6(configDir, "agents");
+  return join9(configDir, "agents");
 }
 function daemonPidFilePath(configDir, agentId) {
-  return join6(agentsDir(configDir), `${agentId}.pid`);
+  return join9(agentsDir(configDir), `${agentId}.pid`);
 }
 function daemonHealthFilePath(configDir, agentId) {
-  return join6(agentsDir(configDir), `${agentId}.health.json`);
+  return join9(agentsDir(configDir), `${agentId}.health.json`);
 }
 function daemonLockPath(configDir, agentId) {
-  return join6(agentsDir(configDir), `${agentId}.reconcile.lock`);
+  return join9(agentsDir(configDir), `${agentId}.reconcile.lock`);
 }
 function daemonStartupStatePath(configDir, agentId) {
-  return join6(agentsDir(configDir), `${agentId}.startup-state.json`);
+  return join9(agentsDir(configDir), `${agentId}.startup-state.json`);
 }
 function daemonScriptPath() {
   const here = dirname2(fileURLToPath(import.meta.url));
-  const devPath = join6(
+  const devPath = join9(
     here,
     "..",
     "..",
     "bin",
     "spellguard-credential-daemon.ts"
   );
-  const builtPath = join6(here, "spellguard-credential-daemon.mjs");
+  const builtPath = join9(here, "spellguard-credential-daemon.mjs");
   const runningFromDist = here.endsWith(`${sep}dist${sep}bin`) || here.endsWith("/dist/bin");
   if (runningFromDist && existsSync4(builtPath)) return realpathSync(builtPath);
   if (existsSync4(devPath)) return realpathSync(devPath);
@@ -9978,12 +11990,12 @@ function daemonArtifactId(scriptPath = daemonScriptPath()) {
   const hash = createHash("sha256");
   hash.update(canonicalPath);
   hash.update("\0");
-  hash.update(readFileSync6(canonicalPath));
+  hash.update(readFileSync8(canonicalPath));
   return hash.digest("hex");
 }
 function readDaemonPid(pidPath) {
   try {
-    const raw = readFileSync6(pidPath, "utf8").trim();
+    const raw = readFileSync8(pidPath, "utf8").trim();
     const pid = Number.parseInt(raw, 10);
     return Number.isInteger(pid) && pid > 1 ? pid : null;
   } catch {
@@ -9993,7 +12005,7 @@ function readDaemonPid(pidPath) {
 function readDaemonHealth(configDir, agentId) {
   try {
     const value = JSON.parse(
-      readFileSync6(daemonHealthFilePath(configDir, agentId), "utf8")
+      readFileSync8(daemonHealthFilePath(configDir, agentId), "utf8")
     );
     if (!isDaemonHealthRecord(value)) return null;
     return value;
@@ -10009,7 +12021,7 @@ function isDaemonHealthRecord(value) {
 function readStartupAttempt(configDir, agentId) {
   try {
     const value = JSON.parse(
-      readFileSync6(daemonStartupStatePath(configDir, agentId), "utf8")
+      readFileSync8(daemonStartupStatePath(configDir, agentId), "utf8")
     );
     if (!value || typeof value !== "object") return null;
     const record = value;
@@ -10043,11 +12055,11 @@ function readStartupAttempt(configDir, agentId) {
 }
 function writeStartupAttempt(configDir, agentId, record) {
   const path = daemonStartupStatePath(configDir, agentId);
-  const tempPath = `${path}.${randomUUID2()}.tmp`;
+  const tempPath = `${path}.${randomUUID3()}.tmp`;
   writeFileSync4(tempPath, `${JSON.stringify(record)}
 `, { mode: 384 });
   chmodSync4(tempPath, 384);
-  renameSync2(tempPath, path);
+  renameSync3(tempPath, path);
 }
 function clearStartupAttempt(configDir, agentId) {
   rmSync3(daemonStartupStatePath(configDir, agentId), { force: true });
@@ -10069,7 +12081,7 @@ async function ensureCredentialDaemonRunning(args) {
   if (remainingMs(deadlineAtMs) <= FINALIZATION_RESERVE_MS) {
     return deadlineExhausted();
   }
-  mkdirSync4(agentsDir(configDir), { recursive: true, mode: 448 });
+  mkdirSync6(agentsDir(configDir), { recursive: true, mode: 448 });
   if (platform2() === "darwin") {
     return reconcileUnderLock(scopedArgs, { isHeld: () => true }, false);
   }
@@ -10197,7 +12209,7 @@ async function reconcileUnderLock(args, permit, allowSafeReplacement) {
   }
   if (!permit.isHeld()) return reconcileLockLost();
   removeStaleArtifacts(args.configDir, args.config.agentId);
-  const instanceId = randomUUID2();
+  const instanceId = randomUUID3();
   const spawnFn = args.spawnDaemon ?? defaultSpawnDaemon;
   const childEnv = { ...process.env };
   if (scriptPath.endsWith(".ts")) {
@@ -10361,7 +12373,7 @@ function classifyDaemon(args) {
 function processExists(pid) {
   if (platform2() === "linux") {
     try {
-      const stat = readFileSync6(`/proc/${pid}/stat`, "utf8");
+      const stat = readFileSync8(`/proc/${pid}/stat`, "utf8");
       const closeParen = stat.lastIndexOf(")");
       if (closeParen >= 0) {
         const state = stat.slice(closeParen + 2).trim().split(/\s+/, 1)[0];
@@ -10381,15 +12393,15 @@ function readProcessSnapshot(pid) {
   if (!processExists(pid)) return null;
   if (platform2() === "linux") {
     try {
-      const stat = readFileSync6(`/proc/${pid}/stat`, "utf8");
+      const stat = readFileSync8(`/proc/${pid}/stat`, "utf8");
       const closeParen = stat.lastIndexOf(")");
       if (closeParen < 0) return null;
       const fields = stat.slice(closeParen + 2).trim().split(/\s+/);
       const startToken = fields[19];
       if (!startToken) return null;
-      const argv = readFileSync6(`/proc/${pid}/cmdline`).toString("utf8").split("\0").filter(Boolean);
+      const argv = readFileSync8(`/proc/${pid}/cmdline`).toString("utf8").split("\0").filter(Boolean);
       const environment = Object.fromEntries(
-        readFileSync6(`/proc/${pid}/environ`).toString("utf8").split("\0").filter(Boolean).map((entry) => {
+        readFileSync8(`/proc/${pid}/environ`).toString("utf8").split("\0").filter(Boolean).map((entry) => {
           const index = entry.indexOf("=");
           return index < 0 ? [entry, ""] : [entry.slice(0, index), entry.slice(index + 1)];
         })
@@ -10460,10 +12472,10 @@ function daemonProcessOwnership(snapshot, agentId, configDir, health) {
 function defaultConfigDirFromEnvironment(environment) {
   if (!environment) return null;
   if (environment.XDG_CONFIG_HOME) {
-    return join6(environment.XDG_CONFIG_HOME, "spellguard", "codex");
+    return join9(environment.XDG_CONFIG_HOME, "spellguard", "codex");
   }
   const home = environment.HOME;
-  return home ? join6(home, ".config", "spellguard", "codex") : null;
+  return home ? join9(home, ".config", "spellguard", "codex") : null;
 }
 function flagValue(argv, flag) {
   const index = argv.indexOf(flag);
@@ -10513,7 +12525,7 @@ async function waitForProcessExit(pid, deadlineAtMs) {
 function unlinkPidIfUnchanged(path, expectedPid) {
   if (readDaemonPid(path) !== expectedPid) return false;
   try {
-    unlinkSync(path);
+    unlinkSync2(path);
     return true;
   } catch {
     return !existsSync4(path);
@@ -10557,7 +12569,7 @@ async function acquireReconcileLock(path, deadlineAtMs) {
   if (!flockPath) return null;
   writeFileSync4(path, "", { flag: "a", mode: 384 });
   chmodSync4(path, 384);
-  const child = spawn(
+  const child = spawn2(
     flockPath,
     [
       "--wait",
@@ -10624,7 +12636,7 @@ function remainingMs(deadlineAtMs) {
   return Math.max(0, deadlineAtMs - Date.now());
 }
 function defaultSpawnDaemon(execPath, args, opts) {
-  const child = spawn(execPath, args, opts);
+  const child = spawn2(execPath, args, opts);
   child.unref();
   return child;
 }
@@ -10636,7 +12648,7 @@ async function reconcileDaemonForActiveHook(args) {
   if ((args.isManagedBox ?? isManagedBox)()) {
     return { daemon: "skipped", reason: "managed_box" };
   }
-  const result = readConfig(join7(configDir, "config.json"));
+  const result = readConfig2(join10(configDir, "config.json"));
   if (!result.config) {
     return { daemon: "skipped", reason: "missing_credentials" };
   }
@@ -10656,9 +12668,9 @@ async function reconcileDaemonForActiveHook(args) {
 import { execSync } from "node:child_process";
 import { resolve as resolve2 } from "node:path";
 
-// src/lib/github-command-target.ts
+// ../coding-agent-core/src/lib/github-command-target.ts
 import { homedir as homedir5 } from "node:os";
-import { isAbsolute, join as join8, resolve as resolvePath } from "node:path";
+import { isAbsolute as isAbsolute2, join as join11, resolve as resolvePath } from "node:path";
 var PUSH_VALUE_OPTIONS = /* @__PURE__ */ new Set([
   "-o",
   "--push-option",
@@ -10676,13 +12688,13 @@ function literalPath(value) {
 }
 function expandHome(value) {
   if (value === "~") return homedir5();
-  if (value.startsWith("~/")) return join8(homedir5(), value.slice(2));
+  if (value.startsWith("~/")) return join11(homedir5(), value.slice(2));
   return value;
 }
 function isRootedPath(value) {
-  return isAbsolute(value) || value === "~" || value.startsWith("~/");
+  return isAbsolute2(value) || value === "~" || value.startsWith("~/");
 }
-function pushRepository(args) {
+function pushRepository2(args) {
   const named = pushRepositoryWords(args);
   return named.positional ?? named.repoOption;
 }
@@ -10807,7 +12819,8 @@ function gitPushTarget(words, cwd, cwdFromCommand, work) {
   return {
     cwd: moved.cwd,
     absoluteCwd: cwdFromCommand || moved.absolute,
-    repository: pushRepository(git.args)
+    repository: pushRepository2(git.args),
+    pushArgs: git.args
   };
 }
 function ghMutationTarget(words, cwd, cwdFromCommand) {
@@ -10903,12 +12916,12 @@ function namedRemoteUrl(git, cwd, name) {
 function defaultRemoteName(git, cwd) {
   const branch = run(git, cwd, "git symbolic-ref --quiet --short HEAD");
   if (branch && /^[A-Za-z0-9._/-]+$/.test(branch)) {
-    const pushRemote = run(
+    const pushRemote2 = run(
       git,
       cwd,
       `git config --get branch.${branch}.pushRemote`
     );
-    if (pushRemote) return pushRemote;
+    if (pushRemote2) return pushRemote2;
   }
   const pushDefault = run(git, cwd, "git config --get remote.pushDefault");
   if (pushDefault) return pushDefault;
@@ -10922,7 +12935,7 @@ function defaultRemoteName(git, cwd) {
 }
 function repositoryToUrl(git, cwd, target) {
   const { repository } = target;
-  if (canonicalizeGitRemote(repository)) return repository;
+  if (parseGitRemote(repository)) return repository;
   if (/^[^/\s]+\/[^/\s]+$/.test(repository)) {
     return target.explicitGhRepository ? `https://github.com/${repository}` : void 0;
   }
@@ -10955,6 +12968,7 @@ function segmentTarget(words, state) {
   );
   const target = push ?? ghMutationTarget(words, state.cwd, state.cwdFromCommand);
   if (!target || target.unattributed) return target;
+  if (push && state.commitsChanged) target.commitsChangeFirst = true;
   const redirect = commandWideRedirect(push ? "git" : "gh", words, state);
   return redirect ? { cwd: target.cwd, absoluteCwd: false, unattributed: redirect } : target;
 }
@@ -11042,7 +13056,7 @@ function leaveLoopDirectory(state) {
 }
 function namesItsRepository(target) {
   if (!target.repository) return false;
-  return canonicalizeGitRemote(target.repository) !== null || target.explicitGhRepository === true;
+  return parseGitRemote(target.repository) !== null || target.explicitGhRepository === true;
 }
 var CONTINUES_LIST = /* @__PURE__ */ new Set(["&&", "|", "|&", "("]);
 var COMPOUND_OPENERS = /* @__PURE__ */ new Set([
@@ -11102,15 +13116,23 @@ function applyDirectory(segment, directory, state) {
 }
 function scanSegment(segment, state) {
   const { words } = segment;
+  const commitsChangedBefore = state.commitsChanged;
   const target = segmentTarget(words, state);
   if (target) state.targets.push(target);
   state.configChanged = gitConfigWriteReason(words) ?? state.configChanged;
   const git = parseGitCommand(words);
   if (git) {
     const moved = applyChdirs(git.chdirs, state.cwd, state.directoryWork);
+    if (git.subcommand === "commit") {
+      state.commitCwd = git.redirected || state.commitCwd !== void 0 && state.commitCwd !== moved.cwd ? null : moved.cwd;
+    }
     if (moved.cwd !== null) state.fallbackCwd = moved.cwd;
+    if (changesCommitsInGitCommand(git)) markCommitsChanged(state);
   }
   if (segment.nested) scanNested(segment, state);
+  if (target?.pushArgs && state.commitsChanged && !commitsChangedBefore) {
+    target.commitsChangeFirst = true;
+  }
   const directory = applyDirectoryChange(
     words,
     state.cwd,
@@ -11176,6 +13198,7 @@ function scanCommand(command, sessionCwd) {
     cwdFromCommand: false,
     fallbackCwd: sessionCwd,
     assigned,
+    commitsChanged: false,
     chainCwd: false,
     holdDepth: null,
     listHadOr: false,
@@ -11189,6 +13212,7 @@ function scanCommand(command, sessionCwd) {
   return {
     targets: state.targets,
     fallbackCwd: state.fallbackCwd,
+    commitCwd: state.commitCwd,
     unattributed: unresolvedMutationReason(segments, command) ?? void 0
   };
 }
@@ -11201,6 +13225,37 @@ function noTargetAttribution(args, exec, fallbackCwd) {
     targets: { state: "no-mutation" },
     remoteUrl: remoteUrlForCwd(gitLookups(exec), fallbackCwd)
   };
+}
+var COMMIT_CHANGING_SUBCOMMANDS = /* @__PURE__ */ new Set([
+  "am",
+  "checkout",
+  "cherry-pick",
+  "commit",
+  "commit-tree",
+  "fast-import",
+  "filter-branch",
+  "merge",
+  "pull",
+  "rebase",
+  "reset",
+  "revert",
+  "switch",
+  "symbolic-ref",
+  "update-ref"
+]);
+var NAMING_SUBCOMMANDS = /* @__PURE__ */ new Set(["branch", "tag"]);
+function changesCommitsInGitCommand(git) {
+  if (!git.subcommand || git.subcommand === "push") return false;
+  return COMMIT_CHANGING_SUBCOMMANDS.has(git.subcommand) || NAMING_SUBCOMMANDS.has(git.subcommand) && git.args.some((arg) => !arg.startsWith("-"));
+}
+function markCommitsChanged(state) {
+  state.commitsChanged = true;
+  const [outermost] = state.loops;
+  if (!outermost) return;
+  for (let index = outermost.firstTarget; index < state.targets.length; index++) {
+    const target = state.targets[index];
+    if (target.pushArgs) target.commitsChangeFirst = true;
+  }
 }
 function attributeCommandGithubTargets(toolName, args, cwd, exec) {
   if (!isShellCommandTool(toolName) || args.length === 0) {
@@ -11215,6 +13270,7 @@ function attributeCommandGithubTargets(toolName, args, cwd, exec) {
   }
   const git = gitLookups(exec);
   const remoteUrls = [];
+  const pushes = [];
   const seen = /* @__PURE__ */ new Set();
   for (const target of scanned.targets) {
     if (target.unattributed) {
@@ -11238,10 +13294,20 @@ function attributeCommandGithubTargets(toolName, args, cwd, exec) {
       seen.add(url);
       remoteUrls.push(url);
     }
+    if (target.pushArgs) {
+      const unscannable = target.cwd === null ? "directory_unknown" : target.commitsChangeFirst ? "commits_change_first" : void 0;
+      pushes.push({
+        cwd: target.cwd,
+        args: target.pushArgs,
+        remoteUrl: url,
+        ...unscannable ? { unscannable } : {}
+      });
+    }
   }
   return {
     targets: { state: "resolved", remoteUrls },
-    remoteUrl: remoteUrls[0]
+    remoteUrl: remoteUrls[0],
+    pushes
   };
 }
 function commandMutatesGithub(args) {
@@ -11255,7 +13321,7 @@ function hasExplicitGithubMutationTarget(args, cwd) {
     if (target.unattributed) return false;
     if (target.absoluteCwd) return true;
     if (!target.repository) return false;
-    if (canonicalizeGitRemote(target.repository)) return true;
+    if (parseGitRemote(target.repository)) return true;
     return target.explicitGhRepository === true && /^[^/\s]+\/[^/\s]+$/.test(target.repository);
   });
 }
@@ -11263,16 +13329,17 @@ function hasExplicitGithubMutationTarget(args, cwd) {
 // src/lib/github-grant-generation.ts
 import {
   accessSync,
-  closeSync as closeSync2,
+  closeSync as closeSync3,
   constants as fsConstants2,
   fstatSync as fstatSync2,
   lstatSync as lstatSync2,
-  openSync as openSync2,
+  openSync as openSync3,
+  readFileSync as readFileSync9,
   readSync,
   readlinkSync,
   statSync as statSync4
 } from "node:fs";
-import { basename as basename2, dirname as dirname3, join as join9 } from "node:path";
+import { basename as basename2, dirname as dirname3, join as join12 } from "node:path";
 var UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 var CURRENT_TARGET_PATTERN = /^generations\/(\d+)-([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/i;
 function isRecord(value) {
@@ -11281,7 +13348,7 @@ function isRecord(value) {
 function protectedArtifactSize(path) {
   const flags = fsConstants2.O_RDONLY | (process.platform === "win32" ? 0 : fsConstants2.O_NOFOLLOW);
   try {
-    const fd = openSync2(path, flags);
+    const fd = openSync3(path, flags);
     try {
       const stat = fstatSync2(fd);
       if (!stat.isFile()) return null;
@@ -11289,7 +13356,7 @@ function protectedArtifactSize(path) {
         return null;
       return stat.size;
     } finally {
-      closeSync2(fd);
+      closeSync3(fd);
     }
   } catch {
     return null;
@@ -11300,7 +13367,7 @@ function tokenArtifactIsUsable(path) {
   return size !== null && size > 1;
 }
 function freezeGeneration(root, afterReadlink) {
-  const current = join9(root, "current");
+  const current = join12(root, "current");
   try {
     if (!lstatSync2(current).isSymbolicLink()) return { state: "unavailable" };
   } catch (error) {
@@ -11310,8 +13377,8 @@ function freezeGeneration(root, afterReadlink) {
     const target = readlinkSync(current);
     const match = CURRENT_TARGET_PATTERN.exec(target);
     if (!match) return { state: "unavailable" };
-    const generations = join9(root, "generations");
-    const generation = join9(root, target);
+    const generations = join12(root, "generations");
+    const generation = join12(root, target);
     const generationsStat = lstatSync2(generations);
     const generationStat = lstatSync2(generation);
     if (generationsStat.isSymbolicLink() || !generationsStat.isDirectory() || generationStat.isSymbolicLink() || !generationStat.isDirectory()) {
@@ -11330,12 +13397,12 @@ function freezeGeneration(root, afterReadlink) {
 }
 function selectFrozenGeneration(configDir, afterReadlink) {
   const framework = freezeGeneration(
-    join9(configDir, "github-grants"),
+    join12(configDir, "github-grants"),
     afterReadlink
   );
   if (framework.state !== "absent") return framework;
   return freezeGeneration(
-    join9(dirname3(configDir), "github-grants"),
+    join12(dirname3(configDir), "github-grants"),
     afterReadlink
   );
 }
@@ -11354,6 +13421,10 @@ function managedGrant(raw) {
     grantId: raw.grantId,
     agentId: raw.agentId,
     owner: raw.owner,
+    // Go's managed writer omits both when empty (omitempty), so a missing
+    // value and '' mean the same thing: host github.com, prefix = owner.
+    host: raw.host === void 0 || raw.host === "" ? "github.com" : raw.host,
+    pathPrefix: raw.pathPrefix === void 0 ? "" : raw.pathPrefix,
     mode: raw.mode,
     repositories: raw.repositoryNames,
     scopedTokenId: raw.scopedTokenId,
@@ -11361,12 +13432,35 @@ function managedGrant(raw) {
   };
 }
 function frameworkGrant(raw) {
-  if (raw.provider !== "github" || raw.status !== "valid") return null;
+  if (raw.provider !== "github" && raw.provider !== "gitlab" || raw.status !== "valid") {
+    return null;
+  }
   const scope = isRecord(raw.scope) ? raw.scope : {};
+  if (raw.provider === "gitlab") {
+    if (typeof raw.host !== "string" || typeof raw.path_prefix !== "string") {
+      return null;
+    }
+    const host = raw.host.toLowerCase();
+    const pathPrefix = raw.path_prefix.toLowerCase();
+    return {
+      grantId: raw.grant_id,
+      agentId: raw.agent_id,
+      owner: gitRoutingKey(host, pathPrefix),
+      host,
+      pathPrefix,
+      mode: scope.mode,
+      repositories: scope.repository_names,
+      scopedTokenId: raw.scoped_token_id,
+      expiresAt: raw.expires_at
+    };
+  }
   return {
     grantId: raw.grant_id,
     agentId: raw.agent_id,
     owner: raw.github_org_login,
+    // Descriptor grants for GitHub use github.com; prefix is the lowercase login.
+    host: "github.com",
+    pathPrefix: "",
     mode: scope.mode,
     repositories: scope.repository_names,
     scopedTokenId: raw.scoped_token_id,
@@ -11377,11 +13471,27 @@ function validNormalizedGrant(grant, allowExpired = false) {
   if (!UUID_PATTERN.test(grant.grantId) || !UUID_PATTERN.test(grant.agentId)) {
     return false;
   }
-  if (!grant.owner || grant.owner.trim() !== grant.owner) return false;
+  if (typeof grant.owner !== "string" || !grant.owner || grant.owner.trim() !== grant.owner)
+    return false;
+  if (typeof grant.host !== "string" || typeof grant.pathPrefix !== "string" || !isGrantHost(grant.host) || grant.host === "gist.github.com") {
+    return false;
+  }
   if (!grant.scopedTokenId.trim() || !Number.isFinite(Date.parse(grant.expiresAt))) {
     return false;
   }
-  grant.owner = grant.owner.toLowerCase();
+  const github = grant.host === "github.com";
+  if (github) {
+    grant.owner = grant.owner.toLowerCase();
+    if (!isPathSegment(grant.owner)) return false;
+    if (grant.pathPrefix === "") grant.pathPrefix = grant.owner;
+    if (grant.pathPrefix !== grant.owner) return false;
+  } else {
+    if (grant.pathPrefix === "") grant.pathPrefix = grant.owner;
+    if (!isPathPrefix(grant.pathPrefix)) return false;
+    if (grant.owner !== gitRoutingKey(grant.host, grant.pathPrefix)) {
+      return false;
+    }
+  }
   if (!allowExpired && Date.parse(grant.expiresAt) <= Date.now()) return false;
   if (grant.mode === "all") {
     if (grant.repositories !== void 0 && (!Array.isArray(grant.repositories) || grant.repositories.length > 0)) {
@@ -11397,8 +13507,14 @@ function validNormalizedGrant(grant, allowExpired = false) {
   const repositories = /* @__PURE__ */ new Set();
   for (const repo of grant.repositories) {
     if (typeof repo !== "string" || repo !== repo.toLowerCase()) return false;
-    const [owner, name, ...extra] = repo.split("/");
-    if (owner !== grant.owner || !name || extra.length > 0) return false;
+    if (github) {
+      const [owner, name, ...extra] = repo.split("/");
+      if (owner !== grant.owner || !name || extra.length > 0) return false;
+    } else {
+      if (!repo.startsWith(`${grant.pathPrefix}/`)) return false;
+      const rest = repo.slice(grant.pathPrefix.length + 1);
+      if (!rest.split("/").every(isPathSegment)) return false;
+    }
     if (repositories.has(repo)) return false;
     repositories.add(repo);
   }
@@ -11416,13 +13532,25 @@ function normalizeGrant(raw, revision, allowExpired = false) {
   return grant;
 }
 function matchManifestGrant(generationPath, fields, grant, seen) {
-  if (fields.length !== 5) return null;
+  let host;
+  let pathPrefix;
+  if (fields.length === 5) {
+    host = "github.com";
+    pathPrefix = fields[0];
+  } else if (fields.length === 7) {
+    host = fields[5];
+    pathPrefix = fields[6];
+    if (fields[0] !== gitRoutingKey(host, pathPrefix)) return null;
+  } else {
+    return null;
+  }
+  if (host !== grant.host || pathPrefix !== grant.pathPrefix) return null;
   const [owner, grantId, tokenRelative, mode, repositories] = fields;
   if (seen.has(grantId) || grantId !== grant.grantId) return null;
   if (owner !== grant.owner || mode !== grant.mode) return null;
   if (repositories !== grant.repositories.join(",")) return null;
   if (tokenRelative !== `tokens/${grantId}`) return null;
-  if (!tokenArtifactIsUsable(join9(generationPath, tokenRelative))) return null;
+  if (!tokenArtifactIsUsable(join12(generationPath, tokenRelative))) return null;
   seen.add(grantId);
   return grant;
 }
@@ -11431,8 +13559,9 @@ function resolveFromGeneration(frozen, state, manifest, remote, agentId) {
   if (!header) return { state: "unavailable" };
   const seen = /* @__PURE__ */ new Set();
   const seenOwners = /* @__PURE__ */ new Set();
-  const fullRepo = `${remote.owner}/${remote.repo}`;
+  const pathSegments = remote.path.split("/").length;
   let selected;
+  let selectedDepth = 0;
   for (let index = 0; index < header.lines.length; index++) {
     const fields = header.lines[index].split("	");
     const grant = normalizeGrant(header.grants[index], frozen.revision, true);
@@ -11442,8 +13571,12 @@ function resolveFromGeneration(frozen, state, manifest, remote, agentId) {
     const matched = matchManifestGrant(frozen.path, fields, grant, seen);
     if (!matched) return { state: "unavailable" };
     seenOwners.add(grant.owner);
-    const covers = matched.owner === remote.owner && (matched.mode === "all" || matched.repositories.includes(fullRepo));
-    if (covers && !selected) selected = matched;
+    const depth = matched.pathPrefix.split("/").length;
+    const covers = matched.host === remote.host && remote.path.startsWith(`${matched.pathPrefix}/`) && (matched.host !== "github.com" || pathSegments === 2) && (matched.mode === "all" || matched.repositories.includes(remote.path));
+    if (covers && depth > selectedDepth) {
+      selected = matched;
+      selectedDepth = depth;
+    }
   }
   if (!selected) return { state: "unavailable" };
   return {
@@ -11458,22 +13591,44 @@ function resolveActiveGithubGrantCredential(configDir, remoteUrl, agentId, optio
     options.afterCurrentReadlink
   );
   if (selected.state !== "selected") return selected;
-  const remote = remoteUrl ? canonicalizeGitRemote(remoteUrl) : null;
+  const remote = remoteUrl ? parseGitRemote(remoteUrl) : null;
   if (!remote) return { state: "unattributed" };
+  let manifest = null;
+  try {
+    manifest = readPrivateConfigFile(join12(selected.path, "manifest.tsv"));
+  } catch {
+    manifest = null;
+  }
+  if (remote.host !== "github.com" && (manifest === null || !manifestGrantHosts(manifest).has(remote.host))) {
+    return { state: "unattributed" };
+  }
+  if (manifest === null) return { state: "unavailable" };
   try {
     const state = JSON.parse(
-      readPrivateConfigFile(join9(selected.path, "state.json"))
+      readPrivateConfigFile(join12(selected.path, "state.json"))
     );
-    const manifest = readPrivateConfigFile(join9(selected.path, "manifest.tsv"));
     return resolveFromGeneration(selected, state, manifest, remote, agentId);
   } catch {
     return { state: "unavailable" };
   }
 }
+function manifestGrantHosts(manifest) {
+  const hosts = /* @__PURE__ */ new Set();
+  for (const line of manifest.split("\n")) {
+    if (line === "") continue;
+    const fields = line.split("	");
+    if (fields.length === 5) {
+      hosts.add("github.com");
+    } else if (fields.length === 7 && fields[0] === gitRoutingKey(fields[5], fields[6]) && isGrantHost(fields[5]) && fields[5] !== "gist.github.com") {
+      hosts.add(fields[5]);
+    }
+  }
+  return hosts;
+}
 function newestCompanion(configDir) {
   const candidates = [
-    join9(configDir, "git-tokens"),
-    join9(dirname3(configDir), "git-tokens")
+    join12(configDir, "git-tokens"),
+    join12(dirname3(configDir), "git-tokens")
   ];
   const readable = candidates.flatMap((path) => {
     try {
@@ -11500,9 +13655,9 @@ function companionContainsCredential(companion, key, expectedToken) {
   let tokenMatches = true;
   const matches = () => keyMatches && afterTab && tokenMatches && tokenOffset === tokenBytes.length && tokenOffset > 0;
   try {
-    fd = openSync2(companion.path, fsConstants2.O_RDONLY);
-    for (let count = readSync(fd, chunk, 0, chunk.length, null); count > 0; ) {
-      for (let index = 0; index < count; index++) {
+    fd = openSync3(companion.path, fsConstants2.O_RDONLY);
+    for (let count2 = readSync(fd, chunk, 0, chunk.length, null); count2 > 0; ) {
+      for (let index = 0; index < count2; index++) {
         const byte = chunk[index];
         if (byte === 10) {
           if (matches()) return true;
@@ -11522,8 +13677,8 @@ function companionContainsCredential(companion, key, expectedToken) {
           tokenOffset++;
         }
       }
-      chunk.fill(0, 0, count);
-      count = readSync(fd, chunk, 0, chunk.length, null);
+      chunk.fill(0, 0, count2);
+      count2 = readSync(fd, chunk, 0, chunk.length, null);
     }
     return matches();
   } catch {
@@ -11532,7 +13687,7 @@ function companionContainsCredential(companion, key, expectedToken) {
     keyBytes.fill(0);
     tokenBytes.fill(0);
     chunk.fill(0);
-    if (fd !== void 0) closeSync2(fd);
+    if (fd !== void 0) closeSync3(fd);
   }
 }
 function resolveLegacyGithubCredential(config, configDir, remoteUrl) {
@@ -11607,7 +13762,7 @@ function executionDirectoryMissing(toolName, toolArgs, hasExecutionCwd, sessionC
   return !hasExplicitGithubMutationTarget(toolArgs, sessionCwd);
 }
 function adaptHookPayload(payload, opts = {}) {
-  const reader = opts.readConfigImpl ?? readConfig;
+  const reader = opts.readConfigImpl ?? readConfig2;
   const { config } = reader();
   if (!config) return null;
   const toolName = payload.tool_name ?? "";
@@ -11627,12 +13782,12 @@ function adaptHookPayload(payload, opts = {}) {
   );
   const attribution = missingExecutionCwd ? void 0 : attributeCommandGithubTargets(toolName, toolArgs, cwd, exec);
   const remoteUrl = attribution?.remoteUrl;
-  const credential = attribution ? resolveGithubCredential(
-    config,
-    opts.configDir ?? defaultConfigDir(),
-    attribution.targets,
-    remoteUrl
-  ) : { state: "unattributed", scopedTokenId: "" };
+  const configDir = opts.configDir ?? defaultConfigDir();
+  const credential = attribution ? resolveGithubCredential(config, configDir, attribution.targets, remoteUrl) : { state: "unattributed", scopedTokenId: "" };
+  const pushes = attribution?.pushes?.map((push) => ({
+    ...push,
+    credentialState: config.revoked ? "unavailable" : resolveOneRemote(config, configDir, push.remoteUrl).state
+  }));
   const localCredentialAvailable = !blocks(credential.state);
   const baseUrl = config.spellguardBaseUrl.replace(/\/$/, "");
   return {
@@ -11643,10 +13798,12 @@ function adaptHookPayload(payload, opts = {}) {
     agentId: config.agentId,
     scopedTokenId: credential.scopedTokenId,
     localCredentialAvailable,
+    localConfigRevoked: Boolean(config.revoked),
     githubCredentialState: credential.state,
     githubTargetReason: attribution?.targets.state === "unattributed" ? attribution.targets.reason : missingExecutionCwd ? "Codex did not supply the command execution directory" : void 0,
     githubTargetContext: missingExecutionCwd ? "execution-directory-missing" : "resolved",
     unreadableShellCommand: shell.kind === "unreadable" ? shell.message : void 0,
+    githubPushes: pushes && pushes.length > 0 ? pushes : void 0,
     agentSecret: config.agentSecret,
     clientSessionId: payload.session_id ?? "",
     endpoint: `${baseUrl}/v1/observations`,

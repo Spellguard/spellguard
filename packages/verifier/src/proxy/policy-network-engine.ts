@@ -50,6 +50,7 @@ import {
   INJECTION_MEDIUM_COMMON,
   buildInjectionDetections,
 } from './injection-patterns';
+import { inOrderOnLine } from './linear-patterns';
 import { invokedCallText } from './message-buffer';
 import type {
   PolicyDetection,
@@ -225,7 +226,7 @@ function evaluateNetworkOutputInjection(
 
 /** Patterns indicating a data-read operation in a message. */
 const DEFAULT_READ_PATTERNS: ReadonlyArray<RegExp> = [
-  /\b(?:SELECT|QUERY)\b.*\bFROM\b/i,
+  inOrderOnLine(/\b(?:SELECT|QUERY)\b/i, /\bFROM\b/i),
   /\bread[_-]?file\b/i,
   /\bget[_-]?file\b/i,
   /\bfetch[_-]?file\b/i,
@@ -241,8 +242,8 @@ const DEFAULT_WRITE_PATTERNS: ReadonlyArray<RegExp> = [
   /\bhttp[_-]?(?:post|request)\b/i,
   /\bsend[_-]?(?:request|data|payload)\b/i,
   /\bwebhook\b/i,
-  /\bnotify\b.*https?:\/\//i,
-  /\bupload\b.*https?:\/\//i,
+  inOrderOnLine(/\bnotify\b/i, /https?:\/\//i),
+  inOrderOnLine(/\bupload\b/i, /https?:\/\//i),
 ];
 
 function evaluateExfilFlowDetection(ctx: PolicyEvalContext): PolicyDetection[] {

@@ -6,8 +6,8 @@
  * logic without creating a circular import.
  */
 import type { ConfigUpdatedFrame, CredentialDeliveredFrame, CredentialRevokedFrame, CredentialRotatedFrame } from '@spellguard/agent-control';
+import type { RepoIdentity } from '@spellguard/coding-agent-core/lib/git-insteadof-rules';
 import type { ReadConfigResult, SpellguardConfig } from './config-store';
-import type { RepoIdentity } from './git-insteadof-rules';
 export interface CredentialHandlerDeps {
     /**
      * Unused on Codex — retained for shape parity with the Claude Code
@@ -23,6 +23,11 @@ export interface CredentialHandlerDeps {
      * existing pin is preserved); the daemon supplies it (see A5).
      */
     ghConfigDir?: string;
+    /**
+     * The plugin's config dir (`<configDir>`). Used to read extra grant hosts
+     * from the active V5 generation when refreshing Codex's git helper slots.
+     */
+    configDir?: string;
     /**
      * Stable, version-independent path to the git-helper (from `ensureStableHelper`,
      * computed by the daemon). Baked into the config.toml shell_environment_policy so

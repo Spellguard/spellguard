@@ -10,6 +10,19 @@
 
 import type { AuditCommitment } from '@spellguard/amp';
 import { getActiveProfile } from '../profile/registry';
+import {
+  type PartySeal,
+  type SealedRowChecks,
+  archiveWriteOf,
+  pendingCommitmentKeyOf,
+  rowSealOf,
+  sealRowChecks,
+  sealStateOf,
+} from '../proxy/archive-seal';
+import {
+  scrubChecksForSealedRow,
+  withoutAttachmentNames,
+} from '../proxy/check-scrub';
 import type { PolicyCheckResult } from '../proxy/policy-evaluator';
 import { auditCapsuleFor, capsulesEnabled } from './audit-capsule';
 import { loadAuditSigningKey, signAuditEntry } from './audit-signing';
@@ -63,6 +76,11 @@ interface AuditLogEntry {
   commitmentTxId?: string;
   eventType?: string;
   needsReview?: boolean;
+  /**
+   * The record's archived content, by its commitment's message id. Set only
+   * for a record whose archive object was written (`noteArchiveWrite`), so a
+   * reader can take it as a promise that there is content to open (#2444).
+   */
   archiveRef?: string;
   /**
    * Structured event metadata.  Tool-check entries carry
@@ -91,6 +109,316 @@ let flushInFlight: Promise<void> | null = null;
 let activeBatchSize = 0;
 let isolationBatchSize: number | null = null;
 let overflowDroppedCount = 0;
+/**
+ * Commitment-key objects still being sealed, by entry id: an unarchived
+ * record of a sealed organization (internal design notes). The
+ * flush waits for each before the entry is signed and sent.
+ */
+const pendingCommitmentKeys = new Map<string, Promise<string>>();
+/**
+ * How long a row may wait in the buffer for the archive store: for its
+ * content's object, or for a sealed row's checks object. Longer than a store
+ * write's own timeout (S3: 30 s), so a write that answers at all has answered
+ * by then. Past it the row is sent: a sealed row with `checksStatus:
+ * seal_failed` and its scrubbed checks only, and any row still naming its
+ * content's object, which may yet land. The ref is what retention and an
+ * organization's purge delete the object by, so it is dropped only when the
+ * store said it holds nothing.
+ */
+export const STORE_MAX_WAIT_MS = 35_000;
+
+/** One row's archive object, being encrypted and stored. */
+interface PendingArchive {
+  startedAt: number;
+  /** Settles, never rejects, once the write has answered. */
+  done: Promise<void>;
+  stored?: boolean;
+}
+
+/**
+ * Each row whose content is being archived, by entry id. The legs that archive
+ * (a tool check, a model call, a message) report their row at once, and it
+ * stays in the buffer until the store has answered, like a sealed row's
+ * checks: the row is then signed over the object's hash, or sent without a
+ * ref when nothing was stored.
+ */
+const pendingArchives = new Map<string, PendingArchive>();
+
+/** One sealed row's full checks, being sealed and stored. */
+interface PendingSealedChecks {
+  startedAt: number;
+  /** Settles, never rejects, once the seal and the write are done. */
+  done: Promise<void>;
+  outcome?: { ok: true; sealed: SealedRowChecks } | { ok: false };
+}
+
+/**
+ * Each sealed row's full policy checks, being sealed to its organization and
+ * stored, by entry id. A row stays in the buffer until its write has
+ * answered (or `STORE_MAX_WAIT_MS` has passed), and is then sent with
+ * the outcome in its `metadata.seal`, signed after it. Every other row is
+ * sent meanwhile: one organization's slow store never holds up another's
+ * rows, and never the flush.
+ */
+const pendingSealedChecks = new Map<string, PendingSealedChecks>();
+
+let unsealedSiteLogged = false;
+
+/**
+ * Give an entry its record's archive ref, for a record whose archive object is
+ * being written, and hold the row until the store has answered. A record whose
+ * content isn't archived has no write, and no ref.
+ */
+function trackArchive(commitment: AuditCommitment, entry: AuditLogEntry): void {
+  const write = archiveWriteOf(commitment);
+  if (!write) return;
+  entry.archiveRef = commitment.messageId;
+  const pending: PendingArchive = {
+    startedAt: Date.now(),
+    done: Promise.resolve(),
+  };
+  pending.done = write.then((stored) => {
+    pending.stored = stored;
+  });
+  pendingArchives.set(entry.id, pending);
+}
+
+/**
+ * Settle each row's archive ref before it is signed. A write that stored
+ * nothing takes the ref away; a sealed record's commitment key went with the
+ * object, so its commitment is then unverifiable.
+ */
+function finalizeArchives(entries: AuditLogEntry[]): void {
+  for (const entry of entries) {
+    const pending = pendingArchives.get(entry.id);
+    if (!pending) continue;
+    pendingArchives.delete(entry.id);
+    if (pending.stored !== false) {
+      if (pending.stored === undefined) {
+        console.error(
+          `[ManagementReporter] The archive write of ${entry.archiveRef} did not answer within ${STORE_MAX_WAIT_MS / 1000} s; the row is sent naming it.`,
+        );
+      }
+      continue;
+    }
+    console.error(
+      `[ManagementReporter] The content of ${entry.archiveRef} was not archived; the row is sent without an archive ref.`,
+    );
+    entry.archiveRef = undefined;
+    const seal = entry.metadata?.seal as { archive?: unknown } | undefined;
+    if (seal?.archive === 'sealed') {
+      setSeal(entry, { archive: 'seal_failed', commitment: 'unverifiable' });
+    }
+  }
+}
+
+/**
+ * Apply the commitment's seal state to an entry: the state goes in
+ * `metadata.seal`. When
+ * any party to the record is sealed, or of unknown state, every row of it,
+ * the unsealed counterparty's included, also loses the content of its policy
+ * checks and its attachment file names (`check-scrub.ts`): parties that
+ * aren't sealed get no Spellguard-readable copy of a sealed party's content
+ * (internal design notes, "Who a record is sealed to"). A
+ * record whose parties are all off has no state, and its rows are unchanged.
+ */
+function applySealState(
+  commitment: AuditCommitment,
+  entry: AuditLogEntry,
+): AuditLogEntry {
+  trackArchive(commitment, entry);
+  const seal = sealStateOf(commitment);
+  if (seal) {
+    const pending = pendingCommitmentKeyOf(commitment);
+    entry.metadata = {
+      ...(entry.metadata ?? {}),
+      seal: {
+        archive: seal.archive,
+        commitment: seal.commitment,
+        ...(seal.keySets ? { keySets: seal.keySets } : {}),
+        // A commitment-key object is sealed for this record id, and the row
+        // has no archive ref to carry it.
+        ...(pending ? { record: commitment.messageId } : {}),
+      },
+    };
+    if (pending) pendingCommitmentKeys.set(entry.id, pending);
+  }
+  const party = rowSealOf(commitment, entry.agentId);
+  if (seal || party.state !== 'off') {
+    if (entry.metadata) entry.metadata = withoutAttachmentNames(entry.metadata);
+    scrubSealedRow(entry, party, seal !== undefined);
+  }
+  return entry;
+}
+
+/**
+ * A row of a record with a sealed (or unknown) party keeps only what its
+ * checks decided (internal design notes, "Content outside the
+ * archive"). The full checks are taken first, while the report is made:
+ *   - a sealed organization's row seals them to that organization only
+ *     (`metadata.seal.checks`, `checksStatus: sealed`);
+ *   - an unknown organization can't be sealed to: `seal_failed`;
+ *   - an unsealed counterparty has no keys, and its checks can quote the
+ *     sealed party's content: `scrubbed_counterparty`, and kept nowhere.
+ */
+function scrubSealedRow(
+  entry: AuditLogEntry,
+  party: PartySeal,
+  decided: boolean,
+): void {
+  if (entry.policyChecks.length === 0) return;
+  const checksJson = JSON.stringify(entry.policyChecks);
+  entry.policyChecks = scrubChecksForSealedRow(entry.policyChecks);
+  if (!decided) {
+    // A site that made no seal decision for its record: it carries no seal
+    // status, so Management flags it as unsealed. Its checks are scrubbed,
+    // and not kept anywhere.
+    if (!unsealedSiteLogged) {
+      unsealedSiteLogged = true;
+      console.error(
+        '[ManagementReporter] SECURITY DEGRADATION: a record of a sealed organization was reported without a seal decision; its policy checks are scrubbed and not kept. Logged once per process.',
+      );
+    }
+    return;
+  }
+  if (party.state === 'off') {
+    setSeal(entry, { checksStatus: 'scrubbed_counterparty' });
+    return;
+  }
+  if (party.state === 'unknown') {
+    setSeal(entry, { checksStatus: 'seal_failed' });
+    return;
+  }
+  const pending: PendingSealedChecks = {
+    startedAt: Date.now(),
+    done: Promise.resolve(),
+  };
+  pending.done = sealRowChecks(entry.id, party, checksJson).then(
+    (sealed) => {
+      pending.outcome = { ok: true, sealed };
+    },
+    () => {
+      pending.outcome = { ok: false };
+    },
+  );
+  pendingSealedChecks.set(entry.id, pending);
+}
+
+/** The store writes a row still waits for. */
+function pendingStores(
+  entry: AuditLogEntry,
+): Array<{ startedAt: number; done: Promise<void> }> {
+  const checks = pendingSealedChecks.get(entry.id);
+  const archive = pendingArchives.get(entry.id);
+  return [
+    ...(checks && checks.outcome === undefined ? [checks] : []),
+    ...(archive && archive.stored === undefined ? [archive] : []),
+  ];
+}
+
+/** Whether a row can be sent: the store answered it, or it waited too long. */
+function storeAnswered(entry: AuditLogEntry, now: number): boolean {
+  return pendingStores(entry).every(
+    (pending) => now - pending.startedAt >= STORE_MAX_WAIT_MS,
+  );
+}
+
+/** Wait, at most STORE_MAX_WAIT_MS, for these rows' store writes. */
+async function waitForStores(entries: AuditLogEntry[]): Promise<void> {
+  const waits = entries.flatMap((entry) =>
+    pendingStores(entry).map((pending) => pending.done),
+  );
+  if (waits.length === 0) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([
+    Promise.all(waits),
+    new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, STORE_MAX_WAIT_MS);
+    }),
+  ]);
+  if (timer !== undefined) clearTimeout(timer);
+}
+
+/**
+ * Take up to `size` rows from the buffer to send, in order, passing over a
+ * row still waiting for the archive store (it stays where it is for a later
+ * flush). `all` takes the first `size` whatever their state, when draining.
+ */
+function takeBatch(size: number, all: boolean): AuditLogEntry[] {
+  const now = Date.now();
+  const taken: AuditLogEntry[] = [];
+  for (let i = 0; i < buffer.length && taken.length < size; ) {
+    if (all || storeAnswered(buffer[i], now)) {
+      taken.push(...buffer.splice(i, 1));
+    } else {
+      i += 1;
+    }
+  }
+  return taken;
+}
+
+function setSeal(entry: AuditLogEntry, fields: Record<string, unknown>): void {
+  const seal = (entry.metadata?.seal ?? {}) as Record<string, unknown>;
+  entry.metadata = { ...(entry.metadata ?? {}), seal: { ...seal, ...fields } };
+}
+
+/**
+ * Record each row's sealed checks in its `metadata.seal` (`checks`, the
+ * object's ref; `checksSha256`, the SHA-256 of the envelope as stored, which
+ * the checkpoint then covers), or `checksStatus: seal_failed` when sealing or
+ * storing it failed, or did not answer within STORE_MAX_WAIT_MS. The
+ * row carries its scrubbed checks either way.
+ */
+function finalizeSealedChecks(entries: AuditLogEntry[]): void {
+  for (const entry of entries) {
+    const pending = pendingSealedChecks.get(entry.id);
+    if (!pending) continue;
+    pendingSealedChecks.delete(entry.id);
+    if (pending.outcome?.ok) {
+      setSeal(entry, {
+        checks: pending.outcome.sealed.ref,
+        checksSha256: pending.outcome.sealed.sha256,
+        checksStatus: 'sealed',
+      });
+      continue;
+    }
+    setSeal(entry, { checksStatus: 'seal_failed' });
+    if (!pending.outcome) {
+      console.error(
+        `[ManagementReporter] The sealed policy checks of ${entry.id} were not stored within ${STORE_MAX_WAIT_MS / 1000} s; the row is sent with checksStatus seal_failed and its scrubbed checks only.`,
+      );
+    }
+  }
+}
+
+/**
+ * Put each sealed commitment-key object in its entry's `metadata.seal`, or,
+ * when sealing it failed, label the commitment unverifiable: the key it was
+ * made with is gone.
+ */
+async function finalizeSealedCommitmentKeys(
+  entries: AuditLogEntry[],
+): Promise<void> {
+  for (const entry of entries) {
+    const pending = pendingCommitmentKeys.get(entry.id);
+    if (!pending) continue;
+    pendingCommitmentKeys.delete(entry.id);
+    const seal = (entry.metadata?.seal ?? {}) as Record<string, unknown>;
+    try {
+      const commitmentKey = await pending;
+      entry.metadata = { ...entry.metadata, seal: { ...seal, commitmentKey } };
+    } catch (error) {
+      entry.metadata = {
+        ...entry.metadata,
+        seal: { ...seal, commitment: 'unverifiable' },
+      };
+      console.error(
+        `[ManagementReporter] Could not seal the commitment key for ${entry.id}; its commitment is unverifiable:`,
+        error instanceof Error ? error.message : error,
+      );
+    }
+  }
+}
 
 const FLUSH_INTERVAL_MS = 500; // 500ms for sub-second visualization latency
 const MAX_BUFFER_SIZE = 100;
@@ -137,11 +465,13 @@ export async function stopManagementReporter(): Promise<void> {
     clearInterval(flushTimer);
     flushTimer = null;
   }
-  await flushBuffer();
+  if (flushInFlight) await flushInFlight;
+  await flushBuffer(true);
 }
 
 /**
  * Report an audit event from a bilateral message (both agents registered).
+ * Returns the audit row's id.
  */
 export function reportBilateralEvent(
   commitment: AuditCommitment,
@@ -151,7 +481,7 @@ export function reportBilateralEvent(
   agentId?: string,
   eventType?: string,
   metadata?: Record<string, unknown>,
-): void {
+): string {
   // The commitment always has the original message's sender/recipient.
   // For "inbound" entries (the response leg), swap them so the audit log
   // reflects who actually sent vs received in that direction.
@@ -183,11 +513,11 @@ export function reportBilateralEvent(
     verifierSignature: `sig_${commitment.hash.slice(0, 16)}`,
     commitmentTxId: undefined,
     eventType: eventType || 'message',
-    archiveRef: commitment.messageId,
     metadata,
   };
 
-  addToBuffer(entry);
+  addToBuffer(applySealState(commitment, entry));
+  return entry.id;
 }
 
 /**
@@ -218,11 +548,10 @@ export function reportUnilateralEvent(
     verifierSignature: `sig_${commitment.hash.slice(0, 16)}`,
     commitmentTxId: undefined,
     eventType: eventType || 'message',
-    archiveRef: commitment.messageId,
     metadata,
   };
 
-  addToBuffer(entry);
+  addToBuffer(applySealState(commitment, entry));
 }
 
 /**
@@ -294,10 +623,9 @@ export function dispatchObligations(
       commitmentTxId: undefined,
       eventType: ob.eventType,
       needsReview: ob.needsReview || undefined,
-      archiveRef: commitment.messageId,
     };
 
-    addToBuffer(entry);
+    addToBuffer(applySealState(commitment, entry));
   }
 }
 
@@ -340,6 +668,10 @@ function addToBuffer(entry: AuditLogEntry): void {
           overflowPolicy: 'drop_newest',
         });
       }
+      // The dropped entry's sealed commitment key is never sent.
+      pendingCommitmentKeys.delete(entry.id);
+      pendingSealedChecks.delete(entry.id);
+      pendingArchives.delete(entry.id);
       return;
     }
     buffer.push(entry);
@@ -353,7 +685,11 @@ function addToBuffer(entry: AuditLogEntry): void {
   // Without Management, retain only the public ring's batch-sized OSS
   // fallback. The separately bounded auditRing remains the visible surface.
   buffer.push(entry);
-  buffer.splice(0, buffer.length - MAX_BUFFER_SIZE);
+  for (const dropped of buffer.splice(0, buffer.length - MAX_BUFFER_SIZE)) {
+    pendingCommitmentKeys.delete(dropped.id);
+    pendingSealedChecks.delete(dropped.id);
+    pendingArchives.delete(dropped.id);
+  }
 }
 
 /**
@@ -370,14 +706,20 @@ export function getAuditEventBuffer(): readonly AuditLogEntry[] {
  * Used by integration tests via POST /internal/reporter/flush.
  */
 export async function flushReporterBuffer(): Promise<number> {
+  if (flushInFlight) await flushInFlight;
   const count = buffer.length;
-  await flushBuffer();
+  await flushBuffer(true);
   return count;
 }
 
-async function flushBuffer(): Promise<void> {
+/**
+ * Send one batch. `drain` (stopping, or a forced flush) first waits for the
+ * batch's store writes, at most STORE_MAX_WAIT_MS; the reporter's own flushes
+ * never wait on a store.
+ */
+async function flushBuffer(drain = false): Promise<void> {
   if (flushInFlight) return flushInFlight;
-  const pending = flushNextBatch();
+  const pending = flushNextBatch(drain);
   flushInFlight = pending;
   try {
     await pending;
@@ -386,7 +728,7 @@ async function flushBuffer(): Promise<void> {
   }
 }
 
-async function flushNextBatch(): Promise<void> {
+async function flushNextBatch(drain: boolean): Promise<void> {
   const target = getReporterTarget();
   if (!target || buffer.length === 0) return;
 
@@ -395,7 +737,9 @@ async function flushNextBatch(): Promise<void> {
     MAX_BUFFER_SIZE,
   );
   isolationBatchSize = null;
-  const entries = buffer.splice(0, batchSize);
+  if (drain) await waitForStores(buffer.slice(0, batchSize));
+  const entries = takeBatch(batchSize, drain);
+  if (entries.length === 0) return;
   activeBatchSize = entries.length;
 
   try {
@@ -403,6 +747,9 @@ async function flushNextBatch(): Promise<void> {
       buffer.unshift(...entries);
       return;
     }
+    await finalizeSealedCommitmentKeys(entries);
+    finalizeSealedChecks(entries);
+    finalizeArchives(entries);
     await signEntries(entries);
     const bodyStr = JSON.stringify({
       entries,

@@ -1,0 +1,8 @@
+{
+  "name": "spellguard",
+  "version": "0.6.48",
+  "description": "Spellguard activity tracking + managed git credentials for GitHub Copilot CLI. `spellguard setup copilot` installs it and registers its hooks.",
+  "author": {
+    "name": "Spellguard"
+  }
+}

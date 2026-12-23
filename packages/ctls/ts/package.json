@@ -1,6 +1,6 @@
 {
   "name": "@spellguard/ctls",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Confidential TLS - Bidirectional attestation and channel establishment for Verifiers",
   "type": "module",
   "main": "./dist/index.js",
@@ -29,6 +29,10 @@
     "./delivery": {
       "types": "./dist/delivery/index.d.ts",
       "import": "./dist/delivery/index.js"
+    },
+    "./verdict": {
+      "types": "./dist/verdict/index.d.ts",
+      "import": "./dist/verdict/index.js"
     }
   },
   "scripts": {
