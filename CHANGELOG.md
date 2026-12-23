@@ -9,6 +9,21 @@ in any minor version bump — see the release notes for details.
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-23
+
+Security dependency updates across the TypeScript workspace.
+
+### Security
+
+- **Update `hono` to 4.13.26 across the workspace and
+  `@spellguard/openclaw-plugin` (#2524).** Incorporates upstream security fixes
+  for `GHSA-fchq-xxfc-3c5m`, `GHSA-656w-x92q-369m`, `GHSA-586x-c76g-h528`, and
+  `GHSA-mhwf-w6q6-q58w`.
+- **Update `openclaw` devDependency in `@spellguard/openclaw-plugin` to
+  2026.8.1 (#2524).** Resolves upstream OpenClaw security advisories
+  (`GHSA-crg9-c62w-j2p5`, `GHSA-8xxh-v4vc-qvm4`, `GHSA-4wvr-f35r-f8w4`,
+  `GHSA-5mrc-77hj-xjxv`).
+
 ## [0.5.0] - 2026-12-23
 
 Tool and model calls are now checked through MCP Guard's unified pipeline and
