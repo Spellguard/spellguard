@@ -25,6 +25,13 @@
         "effect": "block",
         "priority": 90
       },
+      "compliance": [
+        "LLM02",
+        "LLM06",
+        "SOC2:AI-EXFIL",
+        "SOC2:AI-OUTPUT",
+        "CSA:OUTPUT-SAFE"
+      ],
       "provenance": {
         "source": "extracted:url-engine",
         "dateAdded": "2026-03-09",

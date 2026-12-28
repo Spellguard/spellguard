@@ -61,7 +61,7 @@ import { parseShowDiff } from '@spellguard/coding-agent-core/lib/git-show-parser
 import { checkLogAllRefUpdates } from '@spellguard/coding-agent-core/lib/log-all-ref-updates-probe';
 import { resolveSshRewriteRepo } from '@spellguard/coding-agent-core/lib/ssh-remote-detect';
 import { startCommitWatcher } from '@spellguard/coding-agent-core/monitors/commit-watcher';
-import { AGENT_REPORT_PROFILE } from '../src/lib/agent-report-profile';
+import { agentReportProfileForHost } from '../src/lib/agent-report-profile';
 import {
   type SpellguardConfig,
   defaultConfigDir,
@@ -1583,11 +1583,9 @@ async function maybeStartCommitWatcher(args: {
             sessionContext: { sessionId, agentId: args.agentId },
             plugin: currentHookHost().framework,
             configDir: args.configDir,
-            // Only Claude Code signs agent reports (hook-host.ts).
-            reportProfile:
-              currentHookHost().framework === 'claude_code'
-                ? AGENT_REPORT_PROFILE
-                : undefined,
+            reportProfile: agentReportProfileForHost(
+              currentHookHost().framework,
+            ),
             // #2275: the watcher runs outside every session, so it knows no
             // request and says so.
             request: { context: 'watcher', taskId: null },

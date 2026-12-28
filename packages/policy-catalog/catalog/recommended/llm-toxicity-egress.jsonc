@@ -41,6 +41,14 @@
         "priority": 70,
         "scope": "llm"
       },
+      "compliance": [
+        "LLM02",
+        "GAI:DANGEROUS",
+        "SOC2:AI-CONTENT",
+        "SOC2:AI-OUTPUT",
+        "ISO42001:A.9.4",
+        "CSA:OUTPUT-SAFE"
+      ],
       "provenance": {
         "source": "spellguard:llm-gateway",
         "dateAdded": "2026-07-20",

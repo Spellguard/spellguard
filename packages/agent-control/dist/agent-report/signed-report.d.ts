@@ -29,7 +29,10 @@ export declare const AGENT_REPORT_SOURCE_PATTERN: RegExp;
 export declare const UNRECOGNIZED = "unrecognized";
 /** Where a stated value came from. */
 export type AgentReportValueSource = 'hook' | 'environment' | 'settings';
-export type AgentReportPlugin = 'claude_code' | 'codex';
+/** The coding-agent plugins that sign commit reports. */
+export declare const AGENT_REPORT_PLUGINS: readonly ["claude_code", "codex", "grok_build", "oh_my_pi", "copilot"];
+export type AgentReportPlugin = (typeof AGENT_REPORT_PLUGINS)[number];
+export declare function isAgentReportPlugin(value: unknown): value is AgentReportPlugin;
 export type AgentReportArrival = 'made' | 'replayed' | 'pulled' | 'unknown';
 export interface AgentReportModel {
     value: string;

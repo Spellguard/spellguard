@@ -114,6 +114,25 @@ List the signed audit records of agents' reports of a commit or a pull request's
 - Idempotent: yes
 - Examples: `spellguard audit commit-records --repo acme/api --sha 9f2c4e1d0b7a65f3c2e1d0b7a65f3c2e1d0b7a65`, `spellguard audit commit-records --repo acme/api --pr 42 --format json`, `spellguard audit commit-records --forge gitlab --repo acme/platform/api --pr 12 --format json`
 
+### spellguard audit compliance-report
+
+Build an auditor-ready compliance evidence report across changes and bound policies in a date range
+
+- Arguments: none
+- Flags: --csv (string) accepted: `summary`, `controls` - emit CSV instead of summary/JSON: summary (one row per change) or controls (framework x control x change); --forge (string) accepted: `github`, `gitlab` - optional code forge filter: github or gitlab; --frameworks (string) - comma-separated framework IDs (soc2-tsc,iso-27001,gamp-5,nydfs-500,sox-itgc); --from (string) - start of reporting window (ISO 8601; defaults to 30 days ago); --limit (int) default: "100" - maximum changes to include (1..250); --out (string) - write CSV or report output to a file path instead of stdout; --repo (string) - optional repository filter (owner/name); --to (string) - end of reporting window (ISO 8601; defaults to now)
+- Environment: `SPELLGUARD_TOKEN`, `SPELLGUARD_PROFILE`, `SPELLGUARD_ORG`, `SPELLGUARD_BASE_URL`
+- Output formats: `table`, `json`, `yaml`
+- Result fields: none
+- Requires auth: yes
+- Permissions: `org_role:admin`, `org_role:owner`
+- Risk level: `read`
+- May prompt: no
+- Read only: yes
+- Mutates state: no
+- Destructive: no
+- Idempotent: yes
+- Examples: `spellguard audit compliance-report --from 2026-11-01T00:00:00Z --to 2026-12-01T00:00:00Z`, `spellguard audit compliance-report --frameworks soc2-tsc,gamp-5,nydfs-500,sox-itgc --csv summary --out changes.csv`, `spellguard audit compliance-report --frameworks gamp-5 --csv controls --out controls.csv`
+
 ### spellguard audit disclosures
 
 Disclosures commands

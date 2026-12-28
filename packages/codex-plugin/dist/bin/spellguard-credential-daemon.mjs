@@ -7525,6 +7525,16 @@ var AGENT_REPORT_PERMISSION_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
 var AGENT_REPORT_VERSION_PATTERN = /^[A-Za-z0-9._+-]{1,64}$/;
 var AGENT_REPORT_SOURCE_PATTERN = /^[a-z][a-z0-9_]{0,63}$/;
 var UNRECOGNIZED = "unrecognized";
+var AGENT_REPORT_PLUGINS = [
+  "claude_code",
+  "codex",
+  "grok_build",
+  "oh_my_pi",
+  "copilot"
+];
+function isAgentReportPlugin(value) {
+  return typeof value === "string" && AGENT_REPORT_PLUGINS.includes(value);
+}
 function bounded(value, pattern) {
   if (value === null) return null;
   const trimmed = value.trim();
@@ -7655,7 +7665,7 @@ function removeQuietly(path) {
 }
 function parseKeyFile(text) {
   const file = JSON.parse(text);
-  if (file.format !== KEY_FILE_FORMAT || file.algorithm !== "ed25519" || typeof file.agent_id !== "string" || file.plugin !== "claude_code" && file.plugin !== "codex" || typeof file.private_key_pkcs8 !== "string" || typeof file.created_at !== "string") {
+  if (file.format !== KEY_FILE_FORMAT || file.algorithm !== "ed25519" || typeof file.agent_id !== "string" || !isAgentReportPlugin(file.plugin) || typeof file.private_key_pkcs8 !== "string" || typeof file.created_at !== "string") {
     throw new Error("report key file is not format 1");
   }
   const privateKey = createPrivateKey({

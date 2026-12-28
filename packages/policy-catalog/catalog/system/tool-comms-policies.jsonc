@@ -22,6 +22,14 @@
         "effect": "block",
         "priority": 89
       },
+      "compliance": [
+        "LLM02",
+        "LLM06",
+        "SOC2:AI-OUTPUT",
+        "SOC2:AI-EXFIL",
+        "ISO42001:A.9.4",
+        "CSA:OUTPUT-SAFE"
+      ],
       "provenance": {
         "source": "extracted:policy-comms-engine",
         "dateAdded": "2026-03-16",
@@ -45,6 +53,13 @@
         "effect": "block",
         "priority": 90
       },
+      "compliance": [
+        "LLM07",
+        "LLM08",
+        "SOC2:AI-ACCESS",
+        "SOC2:AI-EXFIL",
+        "CSA:ACCESS-CTRL"
+      ],
       "provenance": {
         "source": "extracted:policy-comms-engine",
         "dateAdded": "2026-03-16",

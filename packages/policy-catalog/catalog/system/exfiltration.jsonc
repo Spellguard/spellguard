@@ -42,6 +42,14 @@
         "effect": "block",
         "priority": 95
       },
+      "compliance": [
+        "LLM06",
+        "ATLAS:AML.T0048",
+        "GAI:INFO-SECURITY",
+        "SOC2:AI-EXFIL",
+        "EUAIA:15.5",
+        "CSA:DATA-PRIV"
+      ],
       "provenance": {
         "source": "extracted:exfiltration-engine",
         "dateAdded": "2026-03-09",

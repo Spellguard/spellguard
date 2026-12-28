@@ -7522,6 +7522,16 @@ function isManagedBox(root = spellguardRootDir()) {
   return readManagedMarker(root).managed;
 }
 var REPORT_KEY_PROOF_PREFIX = "spellguard report key v1\n";
+var AGENT_REPORT_PLUGINS = [
+  "claude_code",
+  "codex",
+  "grok_build",
+  "oh_my_pi",
+  "copilot"
+];
+function isAgentReportPlugin(value) {
+  return typeof value === "string" && AGENT_REPORT_PLUGINS.includes(value);
+}
 function reportKeyProofBytes(publicKeyB64url) {
   return Buffer.from(`${REPORT_KEY_PROOF_PREFIX}${publicKeyB64url}`, "utf8");
 }
@@ -7585,7 +7595,7 @@ function removeQuietly(path) {
 }
 function parseKeyFile(text) {
   const file = JSON.parse(text);
-  if (file.format !== KEY_FILE_FORMAT || file.algorithm !== "ed25519" || typeof file.agent_id !== "string" || file.plugin !== "claude_code" && file.plugin !== "codex" || typeof file.private_key_pkcs8 !== "string" || typeof file.created_at !== "string") {
+  if (file.format !== KEY_FILE_FORMAT || file.algorithm !== "ed25519" || typeof file.agent_id !== "string" || !isAgentReportPlugin(file.plugin) || typeof file.private_key_pkcs8 !== "string" || typeof file.created_at !== "string") {
     throw new Error("report key file is not format 1");
   }
   const privateKey = createPrivateKey({

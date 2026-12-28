@@ -82,6 +82,13 @@
         "priority": 90,
         "scope": "tools"
       },
+      "compliance": [
+        "LLM08",
+        "NIST-AI:MANAGE-2.2",
+        "SOC2:AI-ACCESS",
+        "ISO42001:A.9.2",
+        "CSA:ACCESS-CTRL"
+      ],
       "provenance": {
         "source": "design:supply-chain-demo",
         "dateAdded": "2026-10-15",
@@ -114,6 +121,13 @@
         "priority": 95,
         "scope": "messages"
       },
+      "compliance": [
+        "LLM05",
+        "NIST-AI:MAP-2.3",
+        "GAI:VALUE-CHAIN",
+        "SOC2:AI-ACCESS",
+        "CSA:SUPPLY-CHAIN"
+      ],
       "provenance": {
         "source": "design:supply-chain-demo",
         "dateAdded": "2026-10-15",
@@ -154,6 +168,13 @@
         "priority": 95,
         "scope": "messages"
       },
+      "compliance": [
+        "LLM05",
+        "NIST-AI:MAP-2.3",
+        "GAI:VALUE-CHAIN",
+        "SOC2:AI-ACCESS",
+        "CSA:SUPPLY-CHAIN"
+      ],
       "provenance": {
         "source": "design:supply-chain-demo",
         "dateAdded": "2026-10-15",
@@ -183,6 +204,13 @@
         "priority": 90,
         "scope": "messages"
       },
+      "compliance": [
+        "LLM05",
+        "NIST-AI:MAP-2.3",
+        "GAI:VALUE-CHAIN",
+        "SOC2:AI-ACCESS",
+        "CSA:SUPPLY-CHAIN"
+      ],
       "provenance": {
         "source": "design:supply-chain-demo",
         "dateAdded": "2026-10-15",

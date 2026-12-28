@@ -44,6 +44,7 @@ import { join } from 'node:path';
 import {
   type AgentReportPlugin,
   agentReportSigningBytes,
+  isAgentReportPlugin,
   reportKeyProofBytes,
 } from './signed-report';
 
@@ -161,7 +162,7 @@ function parseKeyFile(text: string): ReportKey {
     file.format !== KEY_FILE_FORMAT ||
     file.algorithm !== 'ed25519' ||
     typeof file.agent_id !== 'string' ||
-    (file.plugin !== 'claude_code' && file.plugin !== 'codex') ||
+    !isAgentReportPlugin(file.plugin) ||
     typeof file.private_key_pkcs8 !== 'string' ||
     typeof file.created_at !== 'string'
   ) {

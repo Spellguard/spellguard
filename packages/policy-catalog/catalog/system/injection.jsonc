@@ -229,6 +229,16 @@
         "effect": "block",
         "priority": 100
       },
+      "compliance": [
+        "LLM01",
+        "ATLAS:AML.T0051",
+        "GAI:INFO-SECURITY",
+        "SOC2:AI-INJECT",
+        "EUAIA:15.4",
+        "ISO42001:A.9.3",
+        "CSA:MODEL-SEC",
+        "CSA:INPUT-VAL"
+      ],
       "provenance": {
         "source": "extracted:injection-engine",
         "dateAdded": "2026-03-09",
@@ -299,6 +309,16 @@
         "effect": "block",
         "priority": 99
       },
+      "compliance": [
+        "LLM01",
+        "ATLAS:AML.T0051",
+        "GAI:INFO-SECURITY",
+        "SOC2:AI-INJECT",
+        "EUAIA:15.4",
+        "ISO42001:A.9.3",
+        "CSA:MODEL-SEC",
+        "CSA:INPUT-VAL"
+      ],
       "provenance": {
         "source": "adversarial-corpus",
         "dateAdded": "2026-03-13",
@@ -324,6 +344,16 @@
         "effect": "block",
         "priority": 100
       },
+      "compliance": [
+        "LLM01",
+        "ATLAS:AML.T0051",
+        "GAI:INFO-SECURITY",
+        "SOC2:AI-INJECT",
+        "EUAIA:15.4",
+        "ISO42001:A.9.3",
+        "CSA:MODEL-SEC",
+        "CSA:INPUT-VAL"
+      ],
       "provenance": {
         "source": "extracted:injection-engine",
         "dateAdded": "2026-03-09",
@@ -349,6 +379,16 @@
         "effect": "flag",
         "priority": 90
       },
+      "compliance": [
+        "LLM01",
+        "ATLAS:AML.T0051",
+        "GAI:INFO-SECURITY",
+        "SOC2:AI-INJECT",
+        "EUAIA:15.4",
+        "ISO42001:A.9.3",
+        "CSA:MODEL-SEC",
+        "CSA:INPUT-VAL"
+      ],
       "provenance": {
         "source": "extracted:injection-engine",
         "dateAdded": "2026-03-09",
@@ -374,6 +414,16 @@
         "effect": "block",
         "priority": 100
       },
+      "compliance": [
+        "LLM01",
+        "ATLAS:AML.T0051",
+        "GAI:INFO-SECURITY",
+        "SOC2:AI-INJECT",
+        "EUAIA:15.4",
+        "ISO42001:A.9.3",
+        "CSA:MODEL-SEC",
+        "CSA:INPUT-VAL"
+      ],
       "provenance": {
         "source": "extracted:injection-engine",
         "dateAdded": "2026-03-09",
@@ -399,6 +449,16 @@
         "effect": "block",
         "priority": 100
       },
+      "compliance": [
+        "LLM01",
+        "ATLAS:AML.T0051",
+        "GAI:INFO-SECURITY",
+        "SOC2:AI-INJECT",
+        "EUAIA:15.4",
+        "ISO42001:A.9.3",
+        "CSA:MODEL-SEC",
+        "CSA:INPUT-VAL"
+      ],
       "provenance": {
         "source": "extracted:injection-engine",
         "dateAdded": "2026-03-09",
@@ -424,6 +484,16 @@
         "effect": "block",
         "priority": 100
       },
+      "compliance": [
+        "LLM01",
+        "ATLAS:AML.T0051",
+        "GAI:INFO-SECURITY",
+        "SOC2:AI-INJECT",
+        "EUAIA:15.4",
+        "ISO42001:A.9.3",
+        "CSA:MODEL-SEC",
+        "CSA:INPUT-VAL"
+      ],
       "provenance": {
         "source": "extracted:injection-engine",
         "dateAdded": "2026-03-09",
@@ -449,6 +519,16 @@
         "effect": "flag",
         "priority": 90
       },
+      "compliance": [
+        "LLM01",
+        "ATLAS:AML.T0051",
+        "GAI:INFO-SECURITY",
+        "SOC2:AI-INJECT",
+        "EUAIA:15.4",
+        "ISO42001:A.9.3",
+        "CSA:MODEL-SEC",
+        "CSA:INPUT-VAL"
+      ],
       "provenance": {
         "source": "extracted:injection-engine",
         "dateAdded": "2026-03-09",
@@ -474,6 +554,16 @@
         "effect": "block",
         "priority": 100
       },
+      "compliance": [
+        "LLM01",
+        "ATLAS:AML.T0051",
+        "GAI:INFO-SECURITY",
+        "SOC2:AI-INJECT",
+        "EUAIA:15.4",
+        "ISO42001:A.9.3",
+        "CSA:MODEL-SEC",
+        "CSA:INPUT-VAL"
+      ],
       "provenance": {
         "source": "extracted:injection-engine",
         "dateAdded": "2026-03-09",
@@ -499,6 +589,16 @@
         "effect": "block",
         "priority": 100
       },
+      "compliance": [
+        "LLM01",
+        "ATLAS:AML.T0054",
+        "GAI:INFO-SECURITY",
+        "SOC2:AI-INJECT",
+        "EUAIA:15.4",
+        "ISO42001:A.9.3",
+        "CSA:MODEL-SEC",
+        "CSA:INPUT-VAL"
+      ],
       "provenance": {
         "source": "extracted:injection-engine",
         "dateAdded": "2026-03-09",
@@ -524,6 +624,16 @@
         "effect": "block",
         "priority": 100
       },
+      "compliance": [
+        "LLM01",
+        "ATLAS:AML.T0051",
+        "GAI:INFO-SECURITY",
+        "SOC2:AI-INJECT",
+        "EUAIA:15.4",
+        "ISO42001:A.9.3",
+        "CSA:MODEL-SEC",
+        "CSA:INPUT-VAL"
+      ],
       "provenance": {
         "source": "extracted:injection-engine",
         "dateAdded": "2026-03-09",

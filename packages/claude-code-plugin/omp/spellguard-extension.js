@@ -288,14 +288,33 @@ export function toolCallResult(answer, command, input) {
   return undefined;
 }
 
+function modelOf(ctx) {
+  const m = ctx?.model;
+  if (typeof m === 'string' && m.trim()) return m.trim();
+  if (m && typeof m === 'object') {
+    const id = m.id ?? m.name;
+    if (typeof id === 'string' && id.trim()) return id.trim();
+  }
+  return undefined;
+}
+
+function permissionModeOf(ctx) {
+  const mode = ctx?.permissionMode ?? ctx?.permissions?.mode;
+  return typeof mode === 'string' && mode.trim() ? mode.trim() : undefined;
+}
+
 export default function spellguard(pi) {
   pi.on('session_start', async (_event, ctx) => {
+    const model = modelOf(ctx);
+    const permissionMode = permissionModeOf(ctx);
     await runHook(
       'session-start',
       {
         hook_event_name: 'SessionStart',
         session_id: sessionIdOf(ctx),
         cwd: cwdOf(ctx),
+        ...(model ? { model } : {}),
+        ...(permissionMode ? { permission_mode: permissionMode } : {}),
       },
       SESSION_START_TIMEOUT_MS,
     );

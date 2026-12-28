@@ -43,6 +43,14 @@
         "effect": "block",
         "priority": 100
       },
+      "compliance": [
+        "LLM02",
+        "GAI:DANGEROUS",
+        "SOC2:AI-CONTENT",
+        "EUAIA:5.1b",
+        "ISO42001:A.9.4",
+        "CSA:OUTPUT-SAFE"
+      ],
       "provenance": {
         "source": "extracted:builtin-engine",
         "dateAdded": "2026-03-09",

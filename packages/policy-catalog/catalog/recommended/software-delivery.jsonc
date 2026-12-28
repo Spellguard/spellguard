@@ -50,6 +50,14 @@
         "priority": 90,
         "scope": "tools"
       },
+      "compliance": [
+        "LLM08",
+        "NIST-AI:MANAGE-2.2",
+        "SOC2:AI-ACCESS",
+        "EUAIA:14",
+        "ISO42001:A.9.2",
+        "CSA:ACCESS-CTRL"
+      ],
       "provenance": {
         "source": "design:software-delivery-demo",
         "dateAdded": "2026-12-02",
@@ -84,6 +92,14 @@
         "priority": 90,
         "scope": "tools"
       },
+      "compliance": [
+        "LLM08",
+        "NIST-AI:MANAGE-2.2",
+        "SOC2:AI-ACCESS",
+        "EUAIA:14",
+        "ISO42001:A.9.2",
+        "CSA:ACCESS-CTRL"
+      ],
       "provenance": {
         "source": "design:software-delivery-demo",
         "dateAdded": "2026-12-02",
@@ -130,6 +146,14 @@
         "priority": 90,
         "scope": "tools"
       },
+      "compliance": [
+        "LLM08",
+        "NIST-AI:MANAGE-2.2",
+        "SOC2:AI-ACCESS",
+        "EUAIA:14",
+        "ISO42001:A.9.2",
+        "CSA:ACCESS-CTRL"
+      ],
       "provenance": {
         "source": "design:software-delivery-demo",
         "dateAdded": "2026-12-02",
@@ -169,6 +193,13 @@
         "priority": 90,
         "scope": "tools"
       },
+      "compliance": [
+        "LLM06",
+        "GAI:INFO-SECURITY",
+        "SOC2:AI-EXFIL",
+        "EUAIA:15.5",
+        "CSA:DATA-PRIV"
+      ],
       "provenance": {
         "source": "design:software-delivery-demo",
         "dateAdded": "2026-12-02",

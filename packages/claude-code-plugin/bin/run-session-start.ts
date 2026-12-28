@@ -6,6 +6,7 @@ import {
 } from '@spellguard/agent-control';
 import { drainRenderedMessages } from '@spellguard/coding-agent-core/lib/render-message';
 import { runSessionStart } from '../src/hooks/session-start';
+import { agentReportProfileForHost } from '../src/lib/agent-report-profile';
 import { defaultConfigDir, readConfig } from '../src/lib/config-store';
 import { currentHookHost, hostHasOwnAgent } from '../src/lib/hook-host';
 import { sessionStartForeignHost } from '../src/lib/host-detection';
@@ -13,14 +14,13 @@ import { sessionStartAdditionalContext } from '../src/lib/session-start-hook-out
 
 async function agentReportSessionStart(stdin: string): Promise<void> {
   try {
-    // Only Claude Code signs agent reports (hook-host.ts).
-    if (currentHookHost().framework !== 'claude_code') return;
+    const profile = agentReportProfileForHost(currentHookHost().framework);
     const { config } = readConfig();
     await startAgentReportSession({
       hookInput: stdin,
       configDir: defaultConfigDir(),
-      plugin: 'claude_code',
-      binary: 'claude',
+      plugin: profile.plugin,
+      binary: profile.binary,
       identity:
         config?.agentId && config.agentSecret && config.spellguardBaseUrl
           ? {
