@@ -20,6 +20,14 @@
         "effect": "block",
         "priority": 100
       },
+      "compliance": [
+        "LLM06",
+        "GAI:PRIVACY",
+        "SOC2:AI-PII",
+        "EUAIA:10",
+        "ISO42001:A.7.4",
+        "CSA:DATA-PRIV"
+      ],
       "provenance": {
         "source": "extracted:builtin-engine",
         "dateAdded": "2026-03-09",

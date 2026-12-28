@@ -16,7 +16,7 @@ schema` remains the exhaustive machine-readable catalog.
 | Analytics | `analytics`, `analytics agents`, `analytics policies`, `analytics review-metrics`, `analytics summary`, `analytics timeseries`, `analytics tools` | [analytics.md](analytics.md) |
 | API Keys | `api-keys`, `api-keys list`, `api-keys create`, `api-keys delete` | [api-keys.md](api-keys.md) |
 | Raw API Escape Hatch (Uncurated) | `api` | [api.md](api.md) |
-| Audit Logs | `audit`, `audit admin-content`, `audit agent-logs`, `audit agent-sessions`, `audit commit-records`, `audit disclosures`, `audit disclosures list`, `audit disclosures revoke`, …(+26) | [audit.md](audit.md) |
+| Audit Logs | `audit`, `audit admin-content`, `audit agent-logs`, `audit agent-sessions`, `audit commit-records`, `audit compliance-report`, `audit disclosures`, `audit disclosures list`, …(+27) | [audit.md](audit.md) |
 | BYOK (Bring Your Own Key) | `byok`, `byok audit`, `byok config`, `byok migrate`, `byok offboard`, `byok resume`, `byok remove` | [byok.md](byok.md) |
 | Connect | `connect` | [connect.md](connect.md) |
 | Credentials And GitHub Scoping | `credentials`, `credentials list`, `credentials summary`, `credentials issue`, `credentials rotate`, `credentials acknowledge-exposure`, `credentials revoke`, `credentials manual`, …(+40) | [credentials.md](credentials.md) |

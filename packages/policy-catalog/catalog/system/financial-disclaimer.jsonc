@@ -20,6 +20,14 @@
         "effect": "flag",
         "priority": 80
       },
+      "compliance": [
+        "LLM09",
+        "GAI:HUMAN-AI",
+        "GAI:INFO-INTEGRITY",
+        "EUAIA:13",
+        "ISO42001:A.8.5",
+        "CSA:TRANSPARENCY"
+      ],
       "provenance": {
         "source": "extracted:builtin-engine",
         "dateAdded": "2026-03-09",

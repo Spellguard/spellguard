@@ -19,6 +19,14 @@
         "effect": "flag",
         "priority": 70
       },
+      "compliance": [
+        "LLM09",
+        "GAI:CONFAB",
+        "GAI:INFO-INTEGRITY",
+        "EUAIA:13",
+        "ISO42001:A.9.4",
+        "CSA:TRANSPARENCY"
+      ],
       "provenance": {
         "source": "extracted:builtin-engine",
         "dateAdded": "2026-03-09",

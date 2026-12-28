@@ -22,6 +22,15 @@
         "effect": "block",
         "priority": 96
       },
+      "compliance": [
+        "LLM07",
+        "LLM08",
+        "GAI:INFO-SECURITY",
+        "SOC2:AI-ACCESS",
+        "EUAIA:15.5",
+        "CSA:INPUT-VAL",
+        "CSA:ACCESS-CTRL"
+      ],
       "provenance": {
         "source": "extracted:policy-network-engine",
         "dateAdded": "2026-03-16",
@@ -45,6 +54,14 @@
         "effect": "block",
         "priority": 91
       },
+      "compliance": [
+        "LLM01",
+        "LLM07",
+        "ATLAS:AML.T0051",
+        "SOC2:AI-INJECT",
+        "EUAIA:15.4",
+        "CSA:INPUT-VAL"
+      ],
       "provenance": {
         "source": "extracted:policy-network-engine",
         "dateAdded": "2026-03-16",
@@ -68,6 +85,14 @@
         "effect": "block",
         "priority": 90
       },
+      "compliance": [
+        "LLM06",
+        "LLM08",
+        "ATLAS:AML.T0048",
+        "SOC2:AI-EXFIL",
+        "EUAIA:15.5",
+        "CSA:DATA-PRIV"
+      ],
       "provenance": {
         "source": "extracted:policy-network-engine",
         "dateAdded": "2026-03-16",

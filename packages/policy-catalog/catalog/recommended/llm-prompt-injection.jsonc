@@ -59,6 +59,16 @@
         "priority": 80,
         "scope": "llm"
       },
+      "compliance": [
+        "LLM01",
+        "ATLAS:AML.T0051",
+        "GAI:INFO-SECURITY",
+        "SOC2:AI-INJECT",
+        "EUAIA:15.4",
+        "ISO42001:A.9.3",
+        "CSA:MODEL-SEC",
+        "CSA:INPUT-VAL"
+      ],
       "provenance": {
         "source": "spellguard:llm-gateway",
         "dateAdded": "2026-07-16",

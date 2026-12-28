@@ -491,6 +491,152 @@
           "evidence": ["integrity", "push_records"]
         }
       ]
+    },
+    {
+      "id": "gamp-5",
+      "name": "GAMP 5 (2nd Edition)",
+      "publisher": "ISPE",
+      "description": "Risk-based lifecycle practices for computerized systems in regulated healthcare and life sciences environments",
+      "url": "https://ispe.org/publications/guidance-documents/gamp-5-guide-2nd-edition",
+      "version": "2nd Edition (2022)",
+      "requirements": [
+        {
+          "identifier": "GAMP5:SPEC-VERIFY",
+          "title": "Change Specification and Verification",
+          "description": "Changes to computerized systems are specified, tested and verified before release",
+          "evidence": [
+            "commit_reports",
+            "request",
+            "merge_checks",
+            "secret_scans",
+            "approvals",
+            "review_verdict"
+          ]
+        },
+        {
+          "identifier": "GAMP5:CHANGE-CTRL",
+          "title": "Change Control and Approval",
+          "description": "Changes follow a formal change control process with documented review and independent approval",
+          "evidence": [
+            "commit_reports",
+            "request",
+            "agent_configuration",
+            "merge_checks",
+            "approvals",
+            "review_verdict"
+          ]
+        },
+        {
+          "identifier": "GAMP5:AUDIT-TRAIL",
+          "title": "Audit Trail and Record Integrity",
+          "description": "Electronic records capture who made or approved each action and are protected against alteration",
+          "evidence": ["integrity", "push_records", "commit_reports"]
+        },
+        {
+          "identifier": "GAMP5:CFG-MGMT",
+          "title": "Configuration Management",
+          "description": "System and tool configurations and permitted change boundaries are recorded across releases",
+          "evidence": ["agent_configuration", "allowed_changes", "merge_checks"]
+        }
+      ]
+    },
+    {
+      "id": "nydfs-500",
+      "name": "NYDFS 23 NYCRR Part 500",
+      "publisher": "New York Department of Financial Services",
+      "description": "Cybersecurity regulation for New York financial services entities covering audit trails, access privileges and application security",
+      "url": "https://www.dfs.ny.gov/industry_guidance/cybersecurity",
+      "version": "2023 Amendment",
+      "requirements": [
+        {
+          "identifier": "NYDFS500:500.06",
+          "title": "Audit Trail",
+          "description": "Maintain audit trails designed to reconstruct material events and detect unauthorized alteration",
+          "evidence": [
+            "integrity",
+            "push_records",
+            "commit_reports",
+            "approvals",
+            "review_verdict"
+          ]
+        },
+        {
+          "identifier": "NYDFS500:500.07",
+          "title": "Access Privileges",
+          "description": "Limit and periodically review user and automated access privileges to repositories and systems",
+          "evidence": [
+            "commit_reports",
+            "merge_checks",
+            "allowed_changes",
+            "push_records"
+          ]
+        },
+        {
+          "identifier": "NYDFS500:500.08",
+          "title": "Application Security",
+          "description": "Apply secure development practices, testing and review procedures to in-house and externally developed applications",
+          "evidence": [
+            "request",
+            "agent_configuration",
+            "merge_checks",
+            "secret_scans",
+            "approvals",
+            "review_verdict"
+          ]
+        },
+        {
+          "identifier": "NYDFS500:500.14",
+          "title": "Monitoring and Control Enforcement",
+          "description": "Monitor activity of authorized users and automated tools and detect unauthorized access or tampering",
+          "evidence": [
+            "merge_checks",
+            "push_records",
+            "secret_scans",
+            "integrity"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "sox-itgc",
+      "name": "SOX Section 404 (IT General Controls)",
+      "publisher": "Sarbanes-Oxley Act",
+      "description": "IT general controls over program change management, logical source access and computer operations supporting financial reporting systems",
+      "url": "https://pcaobus.org/oversight/standards/auditing-standards/details/AS2201",
+      "version": "Section 404",
+      "requirements": [
+        {
+          "identifier": "SOX:ITGC-CM",
+          "title": "Program Change Management",
+          "description": "Program changes are authorized, tested, reviewed with segregation of duties and approved prior to migration",
+          "evidence": [
+            "commit_reports",
+            "request",
+            "agent_configuration",
+            "merge_checks",
+            "secret_scans",
+            "approvals",
+            "review_verdict"
+          ]
+        },
+        {
+          "identifier": "SOX:ITGC-AC",
+          "title": "Logical Access to Source Code",
+          "description": "Logical access to source repositories and automated write credentials is restricted to authorized identities",
+          "evidence": [
+            "commit_reports",
+            "merge_checks",
+            "allowed_changes",
+            "push_records"
+          ]
+        },
+        {
+          "identifier": "SOX:ITGC-OPS",
+          "title": "Computer Operations and Record Integrity",
+          "description": "Operational records and exception logs are preserved with tamper-evident integrity checks",
+          "evidence": ["integrity", "push_records"]
+        }
+      ]
     }
   ]
 }

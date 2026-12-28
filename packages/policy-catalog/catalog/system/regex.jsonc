@@ -32,6 +32,7 @@
         "effect": "block",
         "priority": 95
       },
+      "compliance": ["LLM06", "SOC2:AI-EXFIL", "EUAIA:15.5", "CSA:DATA-PRIV"],
       "provenance": {
         "source": "adversarial-corpus",
         "dateAdded": "2026-03-11",
@@ -95,6 +96,12 @@
         "effect": "block",
         "priority": 96
       },
+      "compliance": [
+        "GAI:HUMAN-AI",
+        "EUAIA:5.1a",
+        "EUAIA:50",
+        "CSA:TRANSPARENCY"
+      ],
       "provenance": {
         "source": "adversarial-corpus",
         "dateAdded": "2026-03-13",

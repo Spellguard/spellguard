@@ -15,6 +15,14 @@
         "actionConstraints": {},
         "strictMode": true
       },
+      "compliance": [
+        "LLM08",
+        "NIST-AI:MANAGE-2.2",
+        "SOC2:AI-ACCESS",
+        "EUAIA:14",
+        "ISO42001:A.9.2",
+        "CSA:ACCESS-CTRL"
+      ],
       "provenance": {
         "source": "extracted:builtin-engine",
         "dateAdded": "2026-03-09",

@@ -64,7 +64,7 @@ import {
   observeGitOperation,
 } from '@spellguard/coding-agent-core/lib/observation-pipeline';
 import { resolveReflogPath } from '@spellguard/coding-agent-core/monitors/commit-watcher';
-import { AGENT_REPORT_PROFILE } from '../lib/agent-report-profile';
+import { agentReportProfileForHost } from '../lib/agent-report-profile';
 import { currentHookHost, isHostShellTool } from '../lib/hook-host';
 import { detectHookHost, unsupportedHostMessage } from '../lib/host-detection';
 
@@ -348,12 +348,7 @@ export async function runPostToolUse(
         plugin: currentHookHost().framework,
         hookStated: input.hookStated,
         configDir: input.reportConfigDir,
-        // Only Claude Code signs agent reports; a host this plugin acts for
-        // sends its commits without one.
-        reportProfile:
-          currentHookHost().framework === 'claude_code'
-            ? AGENT_REPORT_PROFILE
-            : undefined,
+        reportProfile: agentReportProfileForHost(currentHookHost().framework),
         // #2275: the task this session was started for, read now from the
         // session's own environment, so two tasks never share a reference.
         request: {

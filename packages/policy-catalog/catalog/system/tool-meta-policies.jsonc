@@ -42,6 +42,14 @@
         "effect": "block",
         "priority": 90
       },
+      "compliance": [
+        "LLM06",
+        "LLM07",
+        "GAI:INFO-SECURITY",
+        "SOC2:AI-EXFIL",
+        "EUAIA:15.5",
+        "CSA:DATA-PRIV"
+      ],
       "provenance": {
         "source": "extracted:policy-meta-engine",
         "dateAdded": "2026-03-16",

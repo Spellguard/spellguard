@@ -39,7 +39,24 @@ export const UNRECOGNIZED = 'unrecognized';
 /** Where a stated value came from. */
 export type AgentReportValueSource = 'hook' | 'environment' | 'settings';
 
-export type AgentReportPlugin = 'claude_code' | 'codex';
+/** The coding-agent plugins that sign commit reports. */
+export const AGENT_REPORT_PLUGINS = [
+  'claude_code',
+  'codex',
+  'grok_build',
+  'oh_my_pi',
+  'copilot',
+] as const;
+export type AgentReportPlugin = (typeof AGENT_REPORT_PLUGINS)[number];
+
+export function isAgentReportPlugin(
+  value: unknown,
+): value is AgentReportPlugin {
+  return (
+    typeof value === 'string' &&
+    (AGENT_REPORT_PLUGINS as readonly string[]).includes(value)
+  );
+}
 export type AgentReportArrival = 'made' | 'replayed' | 'pulled' | 'unknown';
 
 export interface AgentReportModel {

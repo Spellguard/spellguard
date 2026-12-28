@@ -5079,6 +5079,16 @@ var AGENT_REPORT_PERMISSION_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
 var AGENT_REPORT_VERSION_PATTERN = /^[A-Za-z0-9._+-]{1,64}$/;
 var AGENT_REPORT_SOURCE_PATTERN = /^[a-z][a-z0-9_]{0,63}$/;
 var UNRECOGNIZED = "unrecognized";
+var AGENT_REPORT_PLUGINS = [
+  "claude_code",
+  "codex",
+  "grok_build",
+  "oh_my_pi",
+  "copilot"
+];
+function isAgentReportPlugin(value) {
+  return typeof value === "string" && AGENT_REPORT_PLUGINS.includes(value);
+}
 function bounded(value, pattern) {
   if (value === null) return null;
   const trimmed = value.trim();
@@ -5209,7 +5219,7 @@ function removeQuietly(path) {
 }
 function parseKeyFile(text) {
   const file = JSON.parse(text);
-  if (file.format !== KEY_FILE_FORMAT || file.algorithm !== "ed25519" || typeof file.agent_id !== "string" || file.plugin !== "claude_code" && file.plugin !== "codex" || typeof file.private_key_pkcs8 !== "string" || typeof file.created_at !== "string") {
+  if (file.format !== KEY_FILE_FORMAT || file.algorithm !== "ed25519" || typeof file.agent_id !== "string" || !isAgentReportPlugin(file.plugin) || typeof file.private_key_pkcs8 !== "string" || typeof file.created_at !== "string") {
     throw new Error("report key file is not format 1");
   }
   const privateKey = createPrivateKey({
@@ -13139,6 +13149,20 @@ function readJsonSource(path) {
     return "unreadable";
   }
 }
+function readTextSource(path) {
+  if (!path) return null;
+  try {
+    const stat = statSync6(path);
+    if (!stat.isFile() || stat.size > MAX_BYTES) return "unreadable";
+  } catch (error) {
+    return error.code === "ENOENT" ? null : "unreadable";
+  }
+  try {
+    return readFileSync9(path, "utf8");
+  } catch {
+    return "unreadable";
+  }
+}
 function userConfigDir(home, env) {
   return env.CLAUDE_CONFIG_DIR ? env.CLAUDE_CONFIG_DIR : join11(home, ".claude");
 }
@@ -13162,8 +13186,8 @@ var SETTINGS_ORDER = [
   "project_settings",
   "user_settings"
 ];
-function firstString(sources, read) {
-  for (const name of SETTINGS_ORDER) {
+function firstStringIn(sources, order, read) {
+  for (const name of order) {
     const settings = sources[name];
     if (!isRecord2(settings)) continue;
     const value = read(settings);
@@ -13172,6 +13196,13 @@ function firstString(sources, read) {
     }
   }
   return null;
+}
+function firstString(sources, read) {
+  return firstStringIn(sources, SETTINGS_ORDER, read);
+}
+function readSharedPluginVersion() {
+  const version = readPluginVersion();
+  return version === "unknown" ? null : version;
 }
 var AGENT_REPORT_PROFILE = {
   plugin: "claude_code",
@@ -13218,11 +13249,156 @@ var AGENT_REPORT_PROFILE = {
     const value = env.ANTHROPIC_MODEL?.trim();
     return value ? value : null;
   },
-  pluginVersion() {
-    const version = readPluginVersion();
-    return version === "unknown" ? null : version;
-  }
+  pluginVersion: readSharedPluginVersion
 };
+var GROK_SETTINGS_ORDER = [
+  "local_settings",
+  "project_settings",
+  "user_settings"
+];
+var GROK_BUILD_REPORT_PROFILE = {
+  plugin: "grok_build",
+  framework: "grok_build",
+  binary: "grok",
+  readSources({ repoRoot, home, env }) {
+    const userDir = env.GROK_CONFIG_DIR ? env.GROK_CONFIG_DIR : join11(home, ".grok");
+    return {
+      user_settings: readJsonSource(join11(userDir, "settings.json")),
+      user_mcp: readJsonSource(join11(userDir, "mcp.json")),
+      project_settings: readJsonSource(
+        repoRoot ? join11(repoRoot, ".grok", "settings.json") : null
+      ),
+      local_settings: readJsonSource(
+        repoRoot ? join11(repoRoot, ".grok", "settings.local.json") : null
+      ),
+      project_mcp: readJsonSource(
+        repoRoot ? join11(repoRoot, ".mcp.json") : null
+      ),
+      grok_mcp: readJsonSource(
+        repoRoot ? join11(repoRoot, ".grok", "mcp.json") : null
+      )
+    };
+  },
+  settingsModel(sources) {
+    return firstStringIn(
+      sources,
+      GROK_SETTINGS_ORDER,
+      (settings) => settings.model
+    );
+  },
+  settingsPermissions(sources) {
+    const mode = firstStringIn(
+      sources,
+      GROK_SETTINGS_ORDER,
+      (settings) => isRecord2(settings.permissions) ? settings.permissions.defaultMode ?? settings.permissions.mode : settings.permissionMode
+    );
+    return mode === null ? null : { mode, approval_policy: null, sandbox_mode: null };
+  },
+  environmentModel(env) {
+    const value = env.GROK_MODEL?.trim();
+    return value ? value : null;
+  },
+  pluginVersion: readSharedPluginVersion
+};
+var OMP_SETTINGS_ORDER = [
+  "project_settings",
+  "project_config",
+  "user_settings",
+  "user_config"
+];
+var OH_MY_PI_REPORT_PROFILE = {
+  plugin: "oh_my_pi",
+  framework: "oh_my_pi",
+  binary: "omp",
+  readSources({ repoRoot, home, env }) {
+    const userDir = env.PI_CODING_AGENT_DIR ? env.PI_CODING_AGENT_DIR : join11(home, ".omp", "agent");
+    return {
+      user_config: readJsonSource(join11(userDir, "config.json")),
+      user_settings: readJsonSource(join11(userDir, "settings.json")),
+      user_mcp: readJsonSource(join11(userDir, "mcp.json")),
+      project_config: readJsonSource(
+        repoRoot ? join11(repoRoot, ".omp", "config.json") : null
+      ),
+      project_settings: readJsonSource(
+        repoRoot ? join11(repoRoot, ".omp", "settings.json") : null
+      ),
+      project_mcp: readJsonSource(
+        repoRoot ? join11(repoRoot, ".omp", "mcp.json") : null
+      )
+    };
+  },
+  settingsModel(sources) {
+    return firstStringIn(
+      sources,
+      OMP_SETTINGS_ORDER,
+      (settings) => settings.model ?? settings.defaultModel
+    );
+  },
+  settingsPermissions(sources) {
+    const mode = firstStringIn(
+      sources,
+      OMP_SETTINGS_ORDER,
+      (settings) => isRecord2(settings.permissions) ? settings.permissions.mode ?? settings.permissions.defaultMode : settings.permissionMode
+    );
+    return mode === null ? null : { mode, approval_policy: null, sandbox_mode: null };
+  },
+  environmentModel(env) {
+    const value = (env.PI_MODEL ?? env.OMP_MODEL)?.trim();
+    return value ? value : null;
+  },
+  pluginVersion: readSharedPluginVersion
+};
+var COPILOT_SETTINGS_ORDER = ["user_config"];
+var COPILOT_REPORT_PROFILE = {
+  plugin: "copilot",
+  framework: "copilot",
+  binary: "copilot",
+  readSources({ repoRoot, home, env }) {
+    const userDir = env.COPILOT_CONFIG_DIR ? env.COPILOT_CONFIG_DIR : join11(home, ".copilot");
+    return {
+      user_config: readJsonSource(join11(userDir, "config.json")),
+      user_mcp: readJsonSource(join11(userDir, "mcp-config.json")),
+      project_mcp: readJsonSource(
+        repoRoot ? join11(repoRoot, ".vscode", "mcp.json") : null
+      ),
+      repo_instructions: readTextSource(
+        repoRoot ? join11(repoRoot, ".github", "copilot-instructions.md") : null
+      ),
+      repo_setup_steps: readTextSource(
+        repoRoot ? join11(repoRoot, ".github", "copilot-setup-steps.yml") : null
+      )
+    };
+  },
+  settingsModel(sources) {
+    return firstStringIn(
+      sources,
+      COPILOT_SETTINGS_ORDER,
+      (settings) => settings.model
+    );
+  },
+  settingsPermissions(sources) {
+    const mode = firstStringIn(
+      sources,
+      COPILOT_SETTINGS_ORDER,
+      (settings) => isRecord2(settings.permissions) ? settings.permissions.mode ?? settings.permissions.defaultMode : settings.permissionMode
+    );
+    return mode === null ? null : { mode, approval_policy: null, sandbox_mode: null };
+  },
+  environmentModel(env) {
+    const value = env.COPILOT_MODEL?.trim();
+    return value ? value : null;
+  },
+  pluginVersion: readSharedPluginVersion
+};
+var HOST_REPORT_PROFILES = {
+  claude_code: AGENT_REPORT_PROFILE,
+  grok_build: GROK_BUILD_REPORT_PROFILE,
+  oh_my_pi: OH_MY_PI_REPORT_PROFILE,
+  copilot: COPILOT_REPORT_PROFILE
+};
+function agentReportProfileForHost(host) {
+  return HOST_REPORT_PROFILES[host];
+}
 
 // src/lib/host-detection.ts
 var SHELL_TOOL_HOSTS = {
@@ -13407,9 +13583,7 @@ async function runPostToolUse(hookInput) {
         plugin: currentHookHost().framework,
         hookStated: input.hookStated,
         configDir: input.reportConfigDir,
-        // Only Claude Code signs agent reports; a host this plugin acts for
-        // sends its commits without one.
-        reportProfile: currentHookHost().framework === "claude_code" ? AGENT_REPORT_PROFILE : void 0,
+        reportProfile: agentReportProfileForHost(currentHookHost().framework),
         // #2275: the task this session was started for, read now from the
         // session's own environment, so two tasks never share a reference.
         request: {

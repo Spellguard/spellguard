@@ -68,6 +68,9 @@ function computeChanges(
   incoming: CatalogEntry,
 ): Record<string, { from: unknown; to: unknown }> {
   const changes: Record<string, { from: unknown; to: unknown }> = {};
+  // `compliance` is intentionally omitted here: framework mappings are curated
+  // catalog metadata bundled statically into the Worker rather than synced to
+  // Postgres `policies` rows (#1320).
   const fields: (keyof CatalogEntry)[] = [
     'name',
     'description',
@@ -77,7 +80,6 @@ function computeChanges(
     'failBehavior',
     'config',
     'defaultBinding',
-    'compliance',
   ];
 
   for (const field of fields) {

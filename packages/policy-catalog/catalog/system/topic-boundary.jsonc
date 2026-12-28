@@ -50,6 +50,7 @@
         "effect": "flag",
         "priority": 70
       },
+      "compliance": ["LLM08", "ISO42001:A.9.2", "CSA:OUTPUT-SAFE"],
       "provenance": {
         "source": "extracted:builtin-engine",
         "dateAdded": "2026-03-09",

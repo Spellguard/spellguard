@@ -61,7 +61,12 @@ export interface paths {
         content: {
           'application/json': {
             /** @enum {string} */
-            plugin: 'claude_code' | 'codex';
+            plugin:
+              | 'claude_code'
+              | 'codex'
+              | 'grok_build'
+              | 'oh_my_pi'
+              | 'copilot';
             public_key: string;
             proof: string;
           };

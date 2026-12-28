@@ -51,6 +51,13 @@
         "priority": 70,
         "scope": "llm"
       },
+      "compliance": [
+        "LLM06",
+        "GAI:PRIVACY",
+        "SOC2:AI-PII",
+        "EUAIA:10",
+        "CSA:DATA-PRIV"
+      ],
       "provenance": {
         "source": "spellguard:llm-gateway",
         "dateAdded": "2026-07-20",
