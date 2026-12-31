@@ -21,6 +21,7 @@ import { getAgentPolicies } from '../management/policy-cache';
 import { readCorrelationId } from '../session/keys';
 import type { SessionServices } from '../session/runtime';
 import { previewAllowed } from './archive-seal';
+import type { ToolActionMetadata } from './delegation';
 import {
   type ResponseLevel,
   mapResponseLevel,
@@ -67,6 +68,12 @@ interface McpEvaluateRequestSingle {
   params?: unknown;
   /** The tool's result as the caller holds it, on an inbound check. */
   result?: unknown;
+  /** Optional Verifier-signed delegation token propagated from inbound (#2811). */
+  delegationToken?: unknown;
+  /** Optional Phase-3 tool action capability/cost metadata (#2813). */
+  toolMeta?: ToolActionMetadata;
+  /** Optional MCP tool annotations (`readOnlyHint`, `destructiveHint`). */
+  annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean };
 }
 
 /**
@@ -94,6 +101,8 @@ interface McpEvaluateRequestBatch {
   messages: McpBatchMessage[];
   /** As on a single request; applies to every message in the batch. */
   correlationId?: unknown;
+  /** Optional Verifier-signed delegation token for all messages in the batch. */
+  delegationToken?: unknown;
 }
 
 type McpEvaluateRequest = McpEvaluateRequestSingle | McpEvaluateRequestBatch;
@@ -278,6 +287,8 @@ interface EvaluationInput {
   toolName?: string;
   identity?: NormalizedIdentityClaims[];
   correlationId?: string;
+  delegationToken?: string;
+  toolMeta?: ToolActionMetadata;
   /** The agent's policies; a tool call's check needs all of them. */
   config?: ResolvedPolicyConfig;
   sessionServices: SessionServices;
@@ -323,6 +334,8 @@ async function evaluateSingle(
             ? { params: toolArguments(content) ?? flatContent }
             : { result: flatContent }),
         correlationId: input.correlationId,
+        delegationToken: input.delegationToken,
+        toolMeta: input.toolMeta,
         agentPolicies: input.config,
         via: 'mcp',
         origin: input.origin,
@@ -612,6 +625,13 @@ export async function handleMcpEvaluate(
     );
   }
   const correlationId = correlation.value;
+  const headerDelegation = c.req.header('X-Spellguard-Delegation');
+  const delegationToken =
+    typeof body.delegationToken === 'string' && body.delegationToken.length > 0
+      ? body.delegationToken
+      : headerDelegation && headerDelegation.length > 0
+        ? headerDelegation
+        : undefined;
 
   // Extract bearer token for traffic reporting
   const bearerToken = c.req.header('Authorization')?.split(' ')[1] ?? '';
@@ -707,6 +727,7 @@ export async function handleMcpEvaluate(
         toolName: evaluationToolName(msg.context),
         identity,
         correlationId,
+        delegationToken,
         config,
         sessionServices,
         origin,
@@ -746,6 +767,19 @@ export async function handleMcpEvaluate(
     );
   }
 
+  const derivedToolMeta: ToolActionMetadata | undefined =
+    body.toolMeta || body.annotations
+      ? {
+          ...(body.annotations?.readOnlyHint === true
+            ? { readOnly: true }
+            : {}),
+          ...(body.annotations?.destructiveHint === true
+            ? { mutating: true }
+            : {}),
+          ...(body.toolMeta ?? {}),
+        }
+      : undefined;
+
   const {
     answer: evalResult,
     level,
@@ -758,6 +792,8 @@ export async function handleMcpEvaluate(
     toolName: evaluationToolName(body.context, body.tool),
     identity,
     correlationId,
+    delegationToken,
+    toolMeta: derivedToolMeta,
     config,
     sessionServices,
     origin,

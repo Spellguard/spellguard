@@ -47,6 +47,8 @@ export interface EvaluateRequest {
   content: ContentItem[];
   /** The conversation the call belongs to, when the MCP host named one. */
   correlationId?: string;
+  /** Optional MCP tool annotations (`readOnlyHint`, `destructiveHint`) for Phase-3 delegation enforcement. */
+  annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean };
 }
 
 export interface EvaluateBatchRequest {

@@ -65,6 +65,7 @@ import {
 } from '@spellguard/llm-wire-formats';
 import type { Context } from 'hono';
 
+import type { DelegationPayload } from '@spellguard/amp';
 import { getAgentPolicies } from '../management/policy-cache';
 import { reportBilateralEvent } from '../management/reporter';
 import { getSpendGate } from '../management/spend-gate-cache';
@@ -75,6 +76,16 @@ import {
 import { beginDelivery, endDelivery } from '../recycle-guard';
 import { checkAgentSecret, resolveIdentityMode } from './caller-identity';
 import { attributeBlock, evaluateParts } from './content-evaluate';
+import {
+  OPAQUE_UPSTREAM_DENY_MESSAGE,
+  buildDelegationAuditMetadata,
+  checkDelegationLlmSpend,
+  delegationSpendKey,
+  evaluateTransitiveAncestorPolicies,
+  reconcileDelegationSpend,
+  recordDelegationSpend,
+  resolveActiveDelegation,
+} from './delegation';
 import {
   handleQuarantine,
   resolveResponseLevel,
@@ -430,10 +441,75 @@ export async function handleLlmChatCompletions(c: Context): Promise<Response> {
       );
     }
 
+    // 3a-ii. TRANSITIVE DELEGATION CHECK (#2811, #2812, #2813) — enforce
+    //        ancestor LLM policies and `maxLlmSpendUsd` cap before forwarding.
+    const delegationHeader = c.req.header('X-Spellguard-Delegation');
+    const correlationHeader = c.req.header('X-Spellguard-Correlation-Id');
+    const delRes = await resolveActiveDelegation({
+      actingAgentId: agentId,
+      actingOrgId: cfg?.organizationId,
+      correlationId: correlationHeader || undefined,
+      explicitToken: delegationHeader || undefined,
+    });
+    if (!delRes.ok) {
+      return c.json(
+        openAiError(
+          delRes.error,
+          'invalid_request_error',
+          'spellguard_delegation_invalid',
+        ),
+        403,
+      );
+    }
+    const activeDelegation = delRes.delegation;
+
+    let delegationReservedUsd = 0;
+    let delegationSpendLedgerKey: string | undefined;
+    if (activeDelegation) {
+      const llmTransitive = await evaluateTransitiveAncestorPolicies({
+        activeDelegation,
+        actingAgentId: agentId,
+        actingOrgId: cfg?.organizationId,
+        leg: 'llm',
+        direction: 'outbound',
+        content: promptContent,
+        correlationId: activeDelegation.correlationId,
+      });
+      for (const rec of llmTransitive.ancestorAuditRecords) {
+        reportBilateralEvent(
+          makeArchivedCommitment(agentId, promptContent, 'outbound'),
+          resolveResponseLevel(rec.checks.map((x) => x.responseLevel)),
+          rec.checks,
+          'outbound',
+          rec.ancestorAgentId,
+          'delegation-policy-check',
+          {
+            model: reqBody.model,
+            ...buildDelegationAuditMetadata(
+              activeDelegation,
+              rec.ancestorAgentId,
+            ),
+          },
+        );
+      }
+      if (
+        llmTransitive.denied ||
+        llmTransitive.crossOrgRedactChecks.length > 0
+      ) {
+        return c.json(
+          openAiError(
+            llmTransitive.error ?? OPAQUE_UPSTREAM_DENY_MESSAGE,
+            'invalid_request_error',
+            'spellguard_policy_block',
+          ),
+          403,
+        );
+      }
+    }
+
     // 3b. SPEND GATE — hard 402 before any upstream call when the agent is over
-    //     a hard-enforced dollar budget. Only when management is configured
-    //     (matches the ungoverned-passthrough posture above); fails open on a
-    //     management error (see spend-gate-cache).
+    //     a hard-enforced dollar budget. Run BEFORE acquiring a delegation spend
+    //     reservation so a locally rejected 402 never consumes delegation budget.
     if (process.env.MANAGEMENT_URL) {
       const gate = await getSpendGate(agentId);
       if (gate?.over) {
@@ -446,6 +522,25 @@ export async function handleLlmChatCompletions(c: Context): Promise<Response> {
           402,
         );
       }
+    }
+
+    if (activeDelegation) {
+      const delSpend = checkDelegationLlmSpend({
+        activeDelegation,
+        actingOrgId: cfg?.organizationId,
+      });
+      if (!delSpend.allowed) {
+        return c.json(
+          openAiError(
+            delSpend.error ?? 'Delegation LLM spend limit exceeded',
+            'insufficient_quota',
+            'spellguard_delegation_spend_limit',
+          ),
+          402,
+        );
+      }
+      delegationReservedUsd = delSpend.reservedUsd ?? 0;
+      delegationSpendLedgerKey = delSpend.ledgerKey;
     }
 
     // 4. FORWARD UPSTREAM — relay the caller's per-agent (spend-capped) key
@@ -572,6 +667,21 @@ export async function handleLlmChatCompletions(c: Context): Promise<Response> {
                   totalTokens: reqCount(u.total_tokens),
                   costUsd: typeof u.cost === 'number' ? u.cost : null,
                 });
+                if (activeDelegation) {
+                  const key =
+                    delegationSpendLedgerKey ??
+                    delegationSpendKey(activeDelegation);
+                  if (typeof u.cost === 'number') {
+                    reconcileDelegationSpend(
+                      key,
+                      'llm',
+                      delegationReservedUsd,
+                      u.cost,
+                    );
+                  } else if (delegationReservedUsd === 0) {
+                    recordDelegationSpend(key, 'llm', 0);
+                  }
+                }
               }
               reportBilateralEvent(
                 // The commitment covers the completion the caller actually
@@ -646,6 +756,18 @@ export async function handleLlmChatCompletions(c: Context): Promise<Response> {
         totalTokens: reqCount(usage.total_tokens),
         costUsd: typeof usage.cost === 'number' ? usage.cost : null,
       });
+      if (activeDelegation) {
+        const key =
+          delegationSpendLedgerKey ?? delegationSpendKey(activeDelegation);
+        if (typeof usage.cost === 'number') {
+          reconcileDelegationSpend(
+            key,
+            'llm',
+            delegationReservedUsd,
+            usage.cost,
+          );
+        }
+      }
     }
 
     // 5. POST-FLIGHT — the completion returning to the agent is an INBOUND
@@ -1309,6 +1431,10 @@ interface WireCall {
   /** Every content part of the request: the parsed ones, then the rest. */
   parts: ContentPart[];
   countOnly: boolean;
+  /** Active transitive delegation resolved from header/cache (#2811, #2813). */
+  activeDelegation: DelegationPayload | null;
+  delegationReservedUsd?: number;
+  delegationSpendLedgerKey?: string;
 }
 
 function evaluateOptions(
@@ -1472,6 +1598,24 @@ async function readWireCall(
   if (!cfg && process.env.MANAGEMENT_URL) {
     return wireError(c, wire, 503, 'server', 'Policy data unavailable');
   }
+  const delegationHeader = c.req.header('X-Spellguard-Delegation');
+  const correlationHeader = c.req.header('X-Spellguard-Correlation-Id');
+  const delRes = await resolveActiveDelegation({
+    actingAgentId: agentId,
+    actingOrgId: cfg?.organizationId,
+    correlationId: correlationHeader || undefined,
+    explicitToken: delegationHeader || undefined,
+  });
+  if (!delRes.ok) {
+    return wireError(
+      c,
+      wire,
+      403,
+      'permission',
+      delRes.error,
+      'spellguard_delegation_invalid',
+    );
+  }
   return {
     c,
     wire,
@@ -1484,6 +1628,7 @@ async function readWireCall(
     hasTools: request.hasTools,
     parts: request.parts,
     countOnly: opts.countOnly === true,
+    activeDelegation: delRes.delegation,
   };
 }
 
@@ -1533,6 +1678,44 @@ async function checkWireRequest(call: WireCall): Promise<Response | null> {
     // Nothing goes upstream.
     return policyError(c, wire, level, `Blocked by policy: ${deny.policyName}`);
   }
+  if (call.activeDelegation) {
+    const promptText = parts.map((p) => p.value).join('\n');
+    const llmTransitive = await evaluateTransitiveAncestorPolicies({
+      activeDelegation: call.activeDelegation,
+      actingAgentId: agentId,
+      actingOrgId: cfg?.organizationId,
+      leg: 'llm',
+      direction: 'outbound',
+      content: promptText,
+      correlationId: call.activeDelegation.correlationId,
+    });
+    for (const rec of llmTransitive.ancestorAuditRecords) {
+      reportBilateralEvent(
+        makeArchivedCommitment(agentId, promptText, 'outbound'),
+        resolveResponseLevel(rec.checks.map((x) => x.responseLevel)),
+        rec.checks,
+        'outbound',
+        rec.ancestorAgentId,
+        'delegation-policy-check',
+        {
+          model: call.model,
+          wire,
+          ...buildDelegationAuditMetadata(
+            call.activeDelegation,
+            rec.ancestorAgentId,
+          ),
+        },
+      );
+    }
+    if (llmTransitive.denied || llmTransitive.crossOrgRedactChecks.length > 0) {
+      return policyError(
+        c,
+        wire,
+        'block',
+        llmTransitive.error ?? OPAQUE_UPSTREAM_DENY_MESSAGE,
+      );
+    }
+  }
   if (process.env.MANAGEMENT_URL && !call.countOnly) {
     const gate = await getSpendGate(agentId);
     if (gate?.over) {
@@ -1545,6 +1728,24 @@ async function checkWireRequest(call: WireCall): Promise<Response | null> {
         'spellguard_spend_limit',
       );
     }
+  }
+  if (call.activeDelegation && !call.countOnly) {
+    const delSpend = checkDelegationLlmSpend({
+      activeDelegation: call.activeDelegation,
+      actingOrgId: cfg?.organizationId,
+    });
+    if (!delSpend.allowed) {
+      return wireError(
+        c,
+        wire,
+        402,
+        'billing',
+        delSpend.error ?? 'Delegation LLM spend limit exceeded',
+        'spellguard_delegation_spend_limit',
+      );
+    }
+    call.delegationReservedUsd = delSpend.reservedUsd ?? 0;
+    call.delegationSpendLedgerKey = delSpend.ledgerKey;
   }
   return null;
 }
@@ -1635,6 +1836,15 @@ class InboundLeg {
         model: this.call.model ?? 'unknown',
         ...u,
       });
+      if (this.call.activeDelegation && typeof u.costUsd === 'number') {
+        reconcileDelegationSpend(
+          this.call.delegationSpendLedgerKey ??
+            delegationSpendKey(this.call.activeDelegation),
+          'llm',
+          this.call.delegationReservedUsd ?? 0,
+          u.costUsd,
+        );
+      }
     }
   }
 

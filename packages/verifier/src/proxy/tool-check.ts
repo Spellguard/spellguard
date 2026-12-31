@@ -24,6 +24,19 @@ import { deniedLabel, recordParts } from '../session/recording';
 import { type SessionServices, openAgentSession } from '../session/runtime';
 import { archiveLegContent } from './archive-seal';
 import {
+  OPAQUE_UPSTREAM_DENY_MESSAGE,
+  type ToolActionMetadata,
+  buildDelegationAuditMetadata,
+  buildDelegationConstraintDenyCheck,
+  buildOpaqueUpstreamPolicyDenyCheck,
+  delegationSpendKey,
+  evaluateDelegationToolAction,
+  evaluateTransitiveAncestorPolicies,
+  reconcileDelegationSpend,
+  resolveActiveDelegation,
+  tryReserveDelegationSpend,
+} from './delegation';
+import {
   type ResponseLevel,
   handleQuarantine,
   resolveResponseLevel,
@@ -63,6 +76,10 @@ export interface ToolCheckRequest {
   result?: unknown;
   /** The conversation the call belongs to, already validated. */
   correlationId?: string;
+  /** Optional Verifier-signed delegation token propagated by the caller (#2811). */
+  delegationToken?: string;
+  /** Optional action capability/cost metadata for Phase-3 delegation caps (#2813). */
+  toolMeta?: ToolActionMetadata;
   /** The agent's policies, which the caller has already fetched. */
   agentPolicies: ResolvedPolicyConfig;
   via: ToolCheckRoute;
@@ -76,6 +93,8 @@ export interface ToolCheckOutcome {
   responseLevel: ResponseLevel;
   /** The id of the check's audit row, which opens to the call's content. */
   auditLogId: string;
+  /** Explicit error message when blocked by delegation constraint or opaque cross-org policy. */
+  blockMessage?: string;
 }
 
 /**
@@ -112,6 +131,62 @@ export async function checkToolCall(
   // without implying a decision.
   const toolPayload = toolCheckPayload(toolName, phase, params, result);
 
+  // Resolve any active delegation (explicit Verifier-signed token + Verifier-side
+  // `(correlationId, agentId)` cache). Fails closed on tampered/expired tokens (#2811).
+  const activeDelRes = await resolveActiveDelegation({
+    actingAgentId: agentId,
+    actingOrgId: agentPolicies.organizationId,
+    correlationId,
+    explicitToken: request.delegationToken,
+  });
+  if (!activeDelRes.ok) {
+    const messageId = `tool_${Date.now().toString(36)}_${Math.random().toString(36).substring(2, 8)}`;
+    const commitment: AuditCommitment = {
+      messageId,
+      hash: '',
+      sender: agentId,
+      recipient: agentId,
+      timestamp: Date.now(),
+      attestationLevel: 'bilateral',
+      ...(correlationId ? { correlationId } : {}),
+    };
+    archiveLegContent(commitment, agentId, toolPayload, direction);
+    const auditLogId = reportBilateralEvent(
+      commitment,
+      'block',
+      [],
+      direction,
+      agentId,
+      'tool-check',
+      {
+        toolName,
+        phase,
+        delegationError: activeDelRes.error,
+        ...(request.via === 'mcp' ? { via: 'mcp' } : {}),
+      },
+    );
+    return {
+      evaluated: true,
+      policyChecks: [],
+      responseLevel: 'block',
+      auditLogId,
+      blockMessage: activeDelRes.error,
+    };
+  }
+  const activeDelegation = activeDelRes.delegation;
+
+  // Phase 3: Enforce action-mapped delegation constraints (`readOnly`,
+  // `requireHumanApproval`, `maxTransactionUsd`, `maxApiSpendUsd`) on input (#2813).
+  const actionDecision =
+    phase === 'input'
+      ? evaluateDelegationToolAction({
+          activeDelegation,
+          actingOrgId: agentPolicies.organizationId,
+          toolName,
+          toolMeta: request.toolMeta,
+        })
+      : { allowed: true };
+
   // The agent's session ledger for this conversation, when there is one to
   // read (a store, a correlation id, and a session policy bound).
   const session = await openAgentSession(
@@ -132,19 +207,19 @@ export async function checkToolCall(
         })
       : undefined;
 
-  const policyChecks =
+  const toolParamsObj =
+    params !== null && typeof params === 'object' && !Array.isArray(params)
+      ? (params as Record<string, unknown>)
+      : undefined;
+
+  const ownPolicyChecks =
     filtered.length === 0
       ? []
       : await evaluateToolCallPolicies(filtered, toolPayload, {
           agentId,
           direction,
           toolName,
-          toolParams:
-            params !== null &&
-            typeof params === 'object' &&
-            !Array.isArray(params)
-              ? (params as Record<string, unknown>)
-              : undefined,
+          toolParams: toolParamsObj,
           agentStatus: agentPolicies.agentStatus,
           identity: agentPolicies.identityContext,
           correlationId,
@@ -153,9 +228,108 @@ export async function checkToolCall(
           ...(output ? { output } : {}),
         });
 
-  const responseLevel = resolveResponseLevel(
+  // Evaluate transitive ancestor tool/content policies (same-org full union +
+  // cross-org schema-independent content policies with opaque denials) (#2811, #2812).
+  const transitiveResult = await evaluateTransitiveAncestorPolicies({
+    activeDelegation,
+    actingAgentId: agentId,
+    actingOrgId: agentPolicies.organizationId,
+    leg: 'tools',
+    direction,
+    content: toolPayload,
+    toolName,
+    toolParams: toolParamsObj,
+    correlationId,
+  });
+
+  const policyChecks: PolicyCheckResult[] = [
+    ...ownPolicyChecks,
+    ...transitiveResult.sameOrgChecks,
+  ];
+
+  const baseResponseLevel = resolveResponseLevel(
     policyChecks.map((c) => c.responseLevel),
   );
+  // Inherited cross-org redaction cannot safely strip tool payloads in-place
+  // without leaking upstream policy details or passing unredacted data through,
+  // so fail closed with the opaque cross-org denial.
+  const crossOrgRedactBlocked =
+    !transitiveResult.denied &&
+    transitiveResult.crossOrgRedactChecks.length > 0;
+  let delegationBlocked =
+    !actionDecision.allowed || transitiveResult.denied || crossOrgRedactBlocked;
+  let responseLevel: ResponseLevel = delegationBlocked
+    ? 'block'
+    : baseResponseLevel;
+  let blockMessage = !actionDecision.allowed
+    ? actionDecision.error
+    : transitiveResult.denied
+      ? transitiveResult.error
+      : crossOrgRedactBlocked
+        ? OPAQUE_UPSTREAM_DENY_MESSAGE
+        : undefined;
+
+  // Atomically check and reserve cumulative transaction / API spend AFTER all
+  // async policy checks succeed so concurrent calls cannot overspend the cap.
+  if (
+    phase === 'input' &&
+    responseLevel !== 'block' &&
+    responseLevel !== 'quarantine' &&
+    responseLevel !== 'rate_limit' &&
+    activeDelegation &&
+    actionDecision.spendToRecord
+  ) {
+    const spendKey = delegationSpendKey(activeDelegation);
+    const crossOrg = Boolean(
+      activeDelegation.act.some(
+        (a) =>
+          a.orgId &&
+          agentPolicies.organizationId &&
+          a.orgId !== agentPolicies.organizationId,
+      ),
+    );
+    const txAmount = actionDecision.spendToRecord.transactionUsd;
+    const txCap = activeDelegation.constraints.maxTransactionUsd;
+    let txReserved = 0;
+    if (txAmount !== undefined && txCap !== undefined) {
+      const res = tryReserveDelegationSpend(
+        spendKey,
+        'transaction',
+        txAmount,
+        txCap,
+      );
+      if (!res.ok) {
+        delegationBlocked = true;
+        responseLevel = 'block';
+        blockMessage = crossOrg
+          ? OPAQUE_UPSTREAM_DENY_MESSAGE
+          : `Blocked by delegation constraint: transaction spend ($${(res.spentUsd + txAmount).toFixed(2)}) exceeds maxTransactionUsd ($${txCap.toFixed(2)})`;
+      } else {
+        txReserved = txAmount;
+      }
+    }
+    const apiAmount = actionDecision.spendToRecord.apiCostUsd;
+    const apiCap = activeDelegation.constraints.maxApiSpendUsd;
+    if (!delegationBlocked && apiAmount !== undefined && apiCap !== undefined) {
+      const res = tryReserveDelegationSpend(spendKey, 'api', apiAmount, apiCap);
+      if (!res.ok) {
+        if (txReserved > 0) {
+          reconcileDelegationSpend(spendKey, 'transaction', txReserved, 0);
+        }
+        delegationBlocked = true;
+        responseLevel = 'block';
+        blockMessage = crossOrg
+          ? OPAQUE_UPSTREAM_DENY_MESSAGE
+          : `Blocked by delegation constraint: API spend ($${(res.spentUsd + apiAmount).toFixed(2)}) exceeds maxApiSpendUsd ($${apiCap.toFixed(2)})`;
+      }
+    }
+  }
+
+  const evaluated =
+    filtered.length > 0 ||
+    transitiveResult.sameOrgChecks.length > 0 ||
+    transitiveResult.ancestorAuditRecords.length > 0 ||
+    delegationBlocked;
 
   const messageId = `tool_${Date.now().toString(36)}_${Math.random().toString(36).substring(2, 8)}`;
   const commitment: AuditCommitment = {
@@ -180,7 +354,9 @@ export async function checkToolCall(
   // (unlike the tool-call history, which drops it).
   let sessionStatus: string | undefined;
   if (session) {
-    const denied = policyChecks.some((check) => check.decision === 'deny');
+    const denied =
+      delegationBlocked ||
+      policyChecks.some((check) => check.decision === 'deny');
     sessionStatus = await recordParts(session, [
       {
         leg: phase === 'input' ? 'tool:input' : 'tool:output',
@@ -197,10 +373,84 @@ export async function checkToolCall(
     ]);
   }
 
+  // Record detailed ancestor policy checks strictly in each ancestor's own audit log.
+  const rootAncestorId = activeDelegation?.act[0]?.agentId;
+  if (
+    !actionDecision.allowed &&
+    actionDecision.opaqueCrossOrg &&
+    rootAncestorId
+  ) {
+    const reasonCode =
+      actionDecision.reasonCode ?? 'delegation-constraint-denied';
+    reportBilateralEvent(
+      commitment,
+      'block',
+      [
+        buildDelegationConstraintDenyCheck(
+          reasonCode,
+          actionDecision.detailedError ??
+            actionDecision.error ??
+            'Blocked by delegation constraint',
+        ),
+      ],
+      direction,
+      rootAncestorId,
+      'delegation-policy-check',
+      {
+        toolName,
+        phase,
+        ...buildDelegationAuditMetadata(activeDelegation, rootAncestorId),
+      },
+    );
+  }
+  for (const rec of transitiveResult.ancestorAuditRecords) {
+    reportBilateralEvent(
+      commitment,
+      resolveResponseLevel(rec.checks.map((c) => c.responseLevel)),
+      rec.checks,
+      direction,
+      rec.ancestorAgentId,
+      'delegation-policy-check',
+      {
+        toolName,
+        phase,
+        ...buildDelegationAuditMetadata(activeDelegation, rec.ancestorAgentId),
+      },
+    );
+  }
+
+  const syntheticDownstreamChecks: PolicyCheckResult[] = [];
+  if (!actionDecision.allowed) {
+    syntheticDownstreamChecks.push(
+      buildDelegationConstraintDenyCheck(
+        actionDecision.opaqueCrossOrg
+          ? 'delegation-policy-denied'
+          : (actionDecision.reasonCode ?? 'delegation-constraint-denied'),
+        actionDecision.error ?? 'Blocked by delegation constraint',
+      ),
+    );
+  } else if (transitiveResult.denied && transitiveResult.opaqueCrossOrg) {
+    syntheticDownstreamChecks.push(buildOpaqueUpstreamPolicyDenyCheck());
+  }
+
+  const isOpaqueCrossOrg =
+    Boolean(actionDecision.opaqueCrossOrg) || transitiveResult.opaqueCrossOrg;
+  const downstreamChecks = [
+    ...(transitiveResult.opaqueCrossOrg ? ownPolicyChecks : policyChecks),
+    ...syntheticDownstreamChecks,
+  ];
+  const delegationAuditMeta = buildDelegationAuditMetadata(
+    activeDelegation,
+    isOpaqueCrossOrg
+      ? undefined
+      : (transitiveResult.enforcingAncestorId ??
+          (!actionDecision.allowed ? rootAncestorId : undefined)),
+  );
+
   const auditLogId = reportBilateralEvent(
     commitment,
     responseLevel,
-    policyChecks,
+    downstreamChecks,
     direction,
     agentId,
     'tool-check',
@@ -211,12 +461,13 @@ export async function checkToolCall(
       // was every tool-check row written before the MCP route had one.
       ...(request.via === 'mcp' ? { via: 'mcp' } : {}),
       ...(sessionStatus ? { session: sessionStatus } : {}),
+      ...(delegationAuditMeta ?? {}),
     },
   );
 
   // Quarantine whenever any check asks for it, even when a higher-priority
   // block wins the call's disposition (see shouldQuarantineFromChecks).
-  if (filtered.length > 0 && shouldQuarantineFromChecks(policyChecks)) {
+  if (policyChecks.length > 0 && shouldQuarantineFromChecks(policyChecks)) {
     // The policy names and detection types only, as on every other path: a
     // detection's message can quote the tool's arguments, and the reason is
     // stored on the agent (`agents.quarantine_reason`).
@@ -227,10 +478,13 @@ export async function checkToolCall(
   }
 
   return {
-    evaluated: filtered.length > 0,
-    policyChecks,
+    evaluated,
+    policyChecks: transitiveResult.opaqueCrossOrg
+      ? ownPolicyChecks
+      : policyChecks,
     responseLevel,
     auditLogId,
+    ...(blockMessage ? { blockMessage } : {}),
   };
 }
 
@@ -250,7 +504,7 @@ export interface ToolCheckAnswer {
 }
 
 export function toolCheckAnswer(outcome: ToolCheckOutcome): ToolCheckAnswer {
-  const { evaluated, policyChecks, responseLevel } = outcome;
+  const { evaluated, policyChecks, responseLevel, blockMessage } = outcome;
   // With no tool-scoped policy there is no decision to report.
   if (!evaluated) return { effect: 'allow' };
   switch (responseLevel) {
@@ -258,8 +512,9 @@ export function toolCheckAnswer(outcome: ToolCheckOutcome): ToolCheckAnswer {
     case 'quarantine':
     // #1412: a rate limit is a deny, and a tool call it denies is blocked.
     case 'rate_limit': {
-      const message = policyChecks.find((c) => c.decision === 'deny')
-        ?.detections[0]?.message;
+      const message =
+        blockMessage ??
+        policyChecks.find((c) => c.decision === 'deny')?.detections[0]?.message;
       const retryAfter = policyChecks.find((c) => c.retryAfter)?.retryAfter;
       return {
         effect: 'block',

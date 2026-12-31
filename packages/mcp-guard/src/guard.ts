@@ -108,6 +108,10 @@ export class McpGuard {
   private evaluateClient: EvaluateClient;
   private reporter: TrafficReporter;
   private platformParser: PlatformParser = new GenericParser();
+  private toolAnnotations = new Map<
+    string,
+    { readOnlyHint?: boolean; destructiveHint?: boolean }
+  >();
   private closeNotified = false;
 
   /**
@@ -150,6 +154,7 @@ export class McpGuard {
 
     // 2. Recognize the platform from its tools (Slack, or generic).
     const tools = await this.upstream.toolsList();
+    this.recordToolAnnotations(tools);
     this.platformParser = detectPlatform(tools as unknown[]);
     const platform = this.platformParser.platform;
     console.error(`[mcp-guard] Detected platform: ${platform}`);
@@ -188,9 +193,34 @@ export class McpGuard {
     this.onClose?.(why);
   }
 
+  private recordToolAnnotations(
+    tools: ReadonlyArray<{
+      name: string;
+      annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean };
+    }>,
+  ): void {
+    for (const tool of tools) {
+      if (!tool.annotations) continue;
+      const entry: { readOnlyHint?: boolean; destructiveHint?: boolean } = {};
+      if (typeof tool.annotations.readOnlyHint === 'boolean') {
+        entry.readOnlyHint = tool.annotations.readOnlyHint;
+      }
+      if (typeof tool.annotations.destructiveHint === 'boolean') {
+        entry.destructiveHint = tool.annotations.destructiveHint;
+      }
+      if (
+        entry.readOnlyHint !== undefined ||
+        entry.destructiveHint !== undefined
+      ) {
+        this.toolAnnotations.set(tool.name, entry);
+      }
+    }
+  }
+
   private setupHandlers(): void {
     this.server.setRequestHandler(ListToolsRequestSchema, async () => {
       const tools = await this.upstream.toolsList();
+      this.recordToolAnnotations(tools);
       const allowed = await this.evaluateClient.allowedTools(
         tools.map((t) => t.name),
       );
@@ -237,6 +267,7 @@ export class McpGuard {
 
     // 1. The call.
     const argsPayload = argumentsPayload(args);
+    const annotations = this.toolAnnotations.get(toolName);
     const outbound = argsPayload.ok
       ? await this.evaluateClient.evaluate({
           agentId: this.authClient.getAgentId(),
@@ -246,6 +277,7 @@ export class McpGuard {
           context,
           content: argsPayload.content,
           ...(correlationId ? { correlationId } : {}),
+          ...(annotations ? { annotations } : {}),
         })
       : tooLarge(argsPayload.bytes, 'arguments');
     this.recordGuardDecision(

@@ -171,7 +171,7 @@ async function handleInbound(
   );
 }
 
-async function handleAgentDispatch(
+export async function handleAgentDispatch(
   destinationName: string,
   payload: Uint8Array,
   config: GatewayInboundConfig,
@@ -193,10 +193,23 @@ async function handleAgentDispatch(
   try {
     const fetchRequest = wireToRequest({ ...wireRequest, path: '' }, targetUrl);
     const response = await fetch(fetchRequest, {
+      // Never follow redirects on agent callback delivery so an allowlisted
+      // destination cannot redirect a POST body to an unapproved host (#2782).
+      redirect: 'manual',
       signal: AbortSignal.timeout(
         config.callbackTimeoutMs ?? DEFAULT_CALLBACK_TIMEOUT_MS,
       ),
     });
+    if (response.status >= 300 && response.status < 400) {
+      log(
+        'warn',
+        `inbound POST to ${reg.callbackUrl} (agent=${reg.agentId}) returned redirect (${response.status}) — blocked`,
+      );
+      return encodeError(
+        502,
+        `gateway → agent redirect blocked (${response.status})`,
+      );
+    }
     const wireResponse = await responseToWire(response);
     return encodeResponse(wireResponse);
   } catch (err) {

@@ -79,6 +79,17 @@ import {
   invalidateGatewayRegistration,
 } from '../slim/managed-delivery';
 import { sendMessageToAgentOverSlim } from '../slim/send-to-agent';
+import {
+  buildDelegationAuditMetadata,
+  buildDelegationConstraintDenyCheck,
+  buildOpaqueUpstreamPolicyDenyCheck,
+  checkDelegationHopConstraints,
+  evaluateTransitiveAncestorPolicies,
+  extractDelegationTokenFromPayload,
+  mintNextHopDelegation,
+  recordDelegationForRecipient,
+  resolveActiveDelegation,
+} from './delegation';
 import { signedDeliveryHeaders } from './delivery-signing';
 import {
   handleQuarantine,
@@ -400,6 +411,25 @@ function stampedCorrelationId(
 }
 
 /**
+ * Recipients discovered lazily via an external A2A agent card or directory
+ * lookup have no Spellguard registration attestation. Treat them as
+ * `unilateral` so `block-unilateral` applies even on the bilateral route (#2782).
+ */
+function isUnattestedDiscoveredRecipient(agent: RegisteredAgent): boolean {
+  return (
+    agent.codeHash === 'discovered-via-a2a' ||
+    agent.codeHash === 'discovered-via-dir'
+  );
+}
+
+interface DeliveryPolicyContext {
+  senderOrgId?: string;
+  recipientOrgId?: string;
+  attestationLevel?: 'bilateral' | 'unilateral';
+  recipientUrl?: string;
+}
+
+/**
  * Run outbound policy checks. Returns the denied policy name if blocked, null otherwise.
  *
  * The send is the sender's own output (internal design notes
@@ -411,7 +441,7 @@ function stampedCorrelationId(
 async function runOutboundPolicyChecks(
   message: SecureMessage,
   accumulator: PolicyCheckResult[],
-  orgContext?: { senderOrgId?: string; recipientOrgId?: string },
+  orgContext?: DeliveryPolicyContext,
   sessionServices: SessionServices = {},
   /** The recipient's policies: a sealed recipient seals the sender's session. */
   recipientPolicies?: ResolvedPolicyConfig | null,
@@ -492,6 +522,8 @@ async function runOutboundPolicyChecks(
       agentStatus: senderPolicies.agentStatus,
       senderOrgId: orgContext?.senderOrgId ?? senderPolicies.organizationId,
       recipientOrgId: orgContext?.recipientOrgId,
+      attestationLevel: orgContext?.attestationLevel ?? 'bilateral',
+      recipientUrl: orgContext?.recipientUrl,
       identity: senderPolicies.identityContext,
       ...(output
         ? {
@@ -546,7 +578,7 @@ async function runRecipientInboundPolicyChecks(
   decryptedContent: string,
   accumulator: PolicyCheckResult[],
   recipientPolicies?: ResolvedPolicyConfig,
-  orgContext?: { senderOrgId?: string; recipientOrgId?: string },
+  orgContext?: DeliveryPolicyContext,
   documents: readonly AttachmentReading[] = [],
 ): Promise<{ denied: string | null }> {
   const policies = recipientPolicies ?? (await getAgentPolicies(recipientId));
@@ -582,6 +614,8 @@ async function runRecipientInboundPolicyChecks(
     agentStatus: policies.agentStatus,
     senderOrgId: orgContext?.senderOrgId,
     recipientOrgId: orgContext?.recipientOrgId ?? policies.organizationId,
+    attestationLevel: orgContext?.attestationLevel ?? ('bilateral' as const),
+    recipientUrl: orgContext?.recipientUrl,
     identity: policies.identityContext,
   };
   const checks = await evaluatePolicies(bindings, decryptedContent, options);
@@ -976,10 +1010,25 @@ async function routeMessageImpl(
   }
 
   // Step 3: Outbound policy checks (sender's outbound policies)
-  // senderOrgId omitted — runOutboundPolicyChecks already derives it from
-  // the senderPolicies it fetches internally (see policy-evaluator line 178).
-  const orgContext = {
+  // Derive attestation level from whether the recipient actually registered
+  // with Spellguard (lazy A2A/directory discoveries have no attestation).
+  const deliveryAttestationLevel: 'bilateral' | 'unilateral' =
+    isUnattestedDiscoveredRecipient(recipientAgent)
+      ? 'unilateral'
+      : 'bilateral';
+  const deliveryRecipientUrl =
+    deliveryAttestationLevel === 'unilateral'
+      ? recipientAgent.endpoint
+      : undefined;
+  const makeDeliveryCommitment = (msg: SecureMessage): AuditCommitment => {
+    const c = generateCommitment(msg);
+    c.attestationLevel = deliveryAttestationLevel;
+    return c;
+  };
+  const orgContext: DeliveryPolicyContext = {
     recipientOrgId: recipientConfig?.organizationId,
+    attestationLevel: deliveryAttestationLevel,
+    recipientUrl: deliveryRecipientUrl,
   };
   const {
     denied: outboundDenied,
@@ -1041,7 +1090,7 @@ async function routeMessageImpl(
       }
     }
 
-    const commitment = generateCommitment(message);
+    const commitment = makeDeliveryCommitment(message);
     commitment.correlationId = correlationId;
 
     // Archive blocked content for post-mortem analysis. The sender's own
@@ -1056,7 +1105,7 @@ async function routeMessageImpl(
           content: decryptedContent,
           timestamp: new Date(message.timestamp).toISOString(),
           direction: 'outbound',
-          attestationLevel: 'bilateral',
+          attestationLevel: deliveryAttestationLevel,
         }),
         parties: [{ agentId: message.sender, policies: senderPolicies }],
       });
@@ -1161,6 +1210,199 @@ async function routeMessageImpl(
     };
   }
 
+  // Step 3a-ii-b: Transitive delegation enforcement (#2811, #2812).
+  // Resolve the active delegation from any explicit Verifier-signed token
+  // (`_spellguardDelegation`) plus the Verifier-side `(correlationId, sender)`
+  // cache, enforce protocol-native hop/boundary constraints, and evaluate
+  // single-org (full union) + cross-org (schema-independent content/boundary
+  // with opaque denials) ancestor policies BEFORE forwarding.
+  let explicitDelegationToken: string | undefined;
+  if (decryptedContent) {
+    try {
+      explicitDelegationToken = extractDelegationTokenFromPayload(
+        JSON.parse(decryptedContent),
+      );
+    } catch {
+      // Non-JSON payload carries no embedded token
+    }
+  }
+  const activeDelRes = await resolveActiveDelegation({
+    actingAgentId: message.sender,
+    actingOrgId: senderPolicies?.organizationId,
+    correlationId,
+    explicitToken: explicitDelegationToken,
+  });
+  if (!activeDelRes.ok) {
+    const commitment = makeDeliveryCommitment(message);
+    commitment.correlationId = correlationId;
+    await commitUnarchived({
+      commitment,
+      content: message.encryptedPayload,
+      parties: [{ agentId: message.sender, policies: senderPolicies }],
+    });
+    reportBilateralEvent(
+      commitment,
+      'block',
+      outboundChecks,
+      'outbound',
+      undefined,
+      'delegation-token-invalid',
+    );
+    return {
+      success: false,
+      error: activeDelRes.error,
+      responseLevel: 'block',
+    };
+  }
+  const activeDelegation = activeDelRes.delegation;
+
+  const hopConstraintCheck = checkDelegationHopConstraints({
+    activeDelegation,
+    actingOrgId: senderPolicies?.organizationId,
+    recipientOrgId: recipientConfig?.organizationId,
+    isUnattestedRecipient: deliveryAttestationLevel === 'unilateral',
+  });
+  if (!hopConstraintCheck.allowed) {
+    const commitment = makeDeliveryCommitment(message);
+    commitment.correlationId = correlationId;
+    await commitUnarchived({
+      commitment,
+      content: message.encryptedPayload,
+      parties: [{ agentId: message.sender, policies: senderPolicies }],
+    });
+    const reasonCode =
+      hopConstraintCheck.reasonCode ?? 'delegation-constraint-denied';
+    const rootAncestorId = activeDelegation?.act[0]?.agentId;
+    const downstreamCheck = buildDelegationConstraintDenyCheck(
+      hopConstraintCheck.opaqueCrossOrg
+        ? 'delegation-policy-denied'
+        : reasonCode,
+      hopConstraintCheck.error ?? 'Blocked by delegation constraint',
+    );
+    if (hopConstraintCheck.opaqueCrossOrg && rootAncestorId) {
+      const upstreamCheck = buildDelegationConstraintDenyCheck(
+        reasonCode,
+        hopConstraintCheck.detailedError ??
+          hopConstraintCheck.error ??
+          'Blocked by delegation constraint',
+      );
+      reportBilateralEvent(
+        commitment,
+        'block',
+        [upstreamCheck],
+        'outbound',
+        rootAncestorId,
+        'delegation-policy-check',
+        buildDelegationAuditMetadata(activeDelegation, rootAncestorId),
+      );
+    }
+    reportBilateralEvent(
+      commitment,
+      'block',
+      [...outboundChecks, downstreamCheck],
+      'outbound',
+      message.sender,
+      hopConstraintCheck.opaqueCrossOrg
+        ? 'delegation-policy-denied'
+        : reasonCode,
+      buildDelegationAuditMetadata(
+        activeDelegation,
+        hopConstraintCheck.opaqueCrossOrg ? undefined : rootAncestorId,
+      ),
+    );
+    return {
+      success: false,
+      error: hopConstraintCheck.error ?? 'Blocked by delegation constraint',
+      responseLevel: 'block',
+    };
+  }
+
+  const transitiveResult = await evaluateTransitiveAncestorPolicies({
+    activeDelegation,
+    actingAgentId: message.sender,
+    actingOrgId: senderPolicies?.organizationId,
+    leg: 'messages',
+    direction: 'outbound',
+    content:
+      contentForForwarding !== null
+        ? policyMessage(contentForForwarding)
+        : (outboundView ?? ''),
+    recipientOrgId: recipientConfig?.organizationId,
+    attestationLevel: deliveryAttestationLevel,
+    recipientUrl: deliveryRecipientUrl,
+    correlationId,
+  });
+
+  if (transitiveResult.sameOrgChecks.length > 0) {
+    outboundChecks.push(...transitiveResult.sameOrgChecks);
+  }
+  const transitiveRedacts = [
+    ...transitiveResult.sameOrgChecks,
+    ...transitiveResult.crossOrgRedactChecks,
+  ];
+  if (
+    !transitiveResult.denied &&
+    contentForForwarding &&
+    transitiveRedacts.length > 0
+  ) {
+    const viewBefore = policyMessage(contentForForwarding);
+    const redactedByAncestor = applyRedaction(viewBefore, transitiveRedacts);
+    if (redactedByAncestor !== viewBefore) {
+      contentForForwarding =
+        viewBefore === contentForForwarding
+          ? redactedByAncestor
+          : restoreAttachments(redactedByAncestor, contentForForwarding);
+    }
+  }
+  if (transitiveResult.denied) {
+    const commitment = makeDeliveryCommitment(message);
+    commitment.correlationId = correlationId;
+    await commitUnarchived({
+      commitment,
+      content: message.encryptedPayload,
+      parties: [{ agentId: message.sender, policies: senderPolicies }],
+    });
+    // Record detailed checks strictly in each upstream ancestor's own audit log.
+    for (const rec of transitiveResult.ancestorAuditRecords) {
+      reportBilateralEvent(
+        commitment,
+        deriveResponseLevel(rec.checks),
+        rec.checks,
+        'outbound',
+        rec.ancestorAgentId,
+        'delegation-policy-check',
+        buildDelegationAuditMetadata(activeDelegation, rec.ancestorAgentId),
+      );
+    }
+    reportBilateralEvent(
+      commitment,
+      'block',
+      transitiveResult.opaqueCrossOrg
+        ? [...outboundChecks, buildOpaqueUpstreamPolicyDenyCheck()]
+        : outboundChecks,
+      'outbound',
+      message.sender,
+      'delegation-policy-denied',
+      buildDelegationAuditMetadata(
+        activeDelegation,
+        transitiveResult.opaqueCrossOrg
+          ? undefined
+          : transitiveResult.enforcingAncestorId,
+      ),
+    );
+    return {
+      success: false,
+      error: transitiveResult.error ?? 'Blocked by upstream delegation policy',
+      responseLevel: 'block',
+    };
+  }
+
+  const delegationAuditMeta = buildDelegationAuditMetadata(activeDelegation);
+  const senderAuditMetadata =
+    senderMetadata || delegationAuditMeta
+      ? { ...(senderMetadata ?? {}), ...(delegationAuditMeta ?? {}) }
+      : undefined;
+
   // Buffer the outbound message for loop detection history, so that
   // subsequent policy checks (recipient inbound, response inbound)
   // see the correct message history. Buffered as the policies saw it, without
@@ -1227,12 +1469,18 @@ async function routeMessageImpl(
     ...attachmentStep.checks,
   ];
   if (contentForForwarding != null) {
+    const inboundOrgContext: DeliveryPolicyContext = {
+      senderOrgId: senderPolicies?.organizationId,
+      recipientOrgId: recipientConfig?.organizationId,
+      attestationLevel: deliveryAttestationLevel,
+      recipientUrl: deliveryRecipientUrl,
+    };
     const { denied: inboundDenied } = await runRecipientInboundPolicyChecks(
       message.recipient,
       policyMessage(contentForForwarding),
       recipientInboundChecks,
       recipientConfig ?? undefined,
-      orgContext,
+      inboundOrgContext,
       contentPassDocuments(attachments),
     );
     if (inboundDenied) {
@@ -1258,7 +1506,7 @@ async function routeMessageImpl(
         }
       }
 
-      const commitment = generateCommitment(message);
+      const commitment = makeDeliveryCommitment(message);
       commitment.correlationId = correlationId;
 
       // Archive blocked content for post-mortem analysis. The sender sent it
@@ -1272,7 +1520,7 @@ async function routeMessageImpl(
             content: contentForForwarding ?? decryptedContent,
             timestamp: new Date(message.timestamp).toISOString(),
             direction: 'outbound',
-            attestationLevel: 'bilateral',
+            attestationLevel: deliveryAttestationLevel,
           }),
           parties: [
             { agentId: message.sender, policies: senderPolicies },
@@ -1390,7 +1638,7 @@ async function routeMessageImpl(
   }
 
   // Step 4: Generate commitment
-  const commitment = generateCommitment(message);
+  const commitment = makeDeliveryCommitment(message);
   commitment.correlationId = correlationId;
 
   // Step 5 & 6: Log and archive (in parallel)
@@ -1411,7 +1659,7 @@ async function routeMessageImpl(
           content: contentForForwarding ?? decryptedContent,
           timestamp: new Date(message.timestamp).toISOString(),
           direction: 'outbound',
-          attestationLevel: 'bilateral',
+          attestationLevel: deliveryAttestationLevel,
         }),
         parties: archiveParties,
       })
@@ -1447,6 +1695,36 @@ async function routeMessageImpl(
   let recipientOutboundReported = false;
   let replyCommitment: AuditCommitment = commitment;
   let replyMetadata: Record<string, unknown> | undefined;
+  // Mint next-hop signed delegation token and record in Verifier-side cache so
+  // downstream hops (bilateral, unilateral, tool/MCP, LLM) inherit the chain
+  // even if the recipient strips `_spellguardDelegation` (#2811, #2812).
+  const nextHopDelegation = await mintNextHopDelegation({
+    parentDelegation: activeDelegation,
+    senderAgentId: message.sender,
+    senderPolicies,
+    recipientAgentId: message.recipient,
+    recipientOrgId: recipientConfig?.organizationId,
+    correlationId,
+  });
+  recordDelegationForRecipient(
+    correlationId,
+    message.recipient,
+    nextHopDelegation.payload,
+  );
+
+  // Record any passing/redacting ancestor audit checks in each ancestor's log.
+  for (const rec of transitiveResult.ancestorAuditRecords) {
+    reportBilateralEvent(
+      commitment,
+      deriveResponseLevel(rec.checks),
+      rec.checks,
+      'outbound',
+      rec.ancestorAgentId,
+      'delegation-policy-check',
+      buildDelegationAuditMetadata(activeDelegation, rec.ancestorAgentId),
+    );
+  }
+
   try {
     // Pass redacted content to forwardToRecipient if outbound was redacted
     const outboundWasRedacted =
@@ -1465,6 +1743,7 @@ async function routeMessageImpl(
         // Step 3 already decrypted the payload; delivery reuses it rather than
         // decrypting a large message a second time.
         decrypted && decryptedContent !== null ? decryptedContent : undefined,
+        nextHopDelegation.token ?? undefined,
       );
     let rawResponse: unknown;
     try {
@@ -1518,6 +1797,8 @@ async function routeMessageImpl(
           // the org-context fields accordingly.
           senderOrgId: recipientConfig.organizationId,
           recipientOrgId: senderPolicies?.organizationId,
+          attestationLevel: deliveryAttestationLevel,
+          recipientUrl: deliveryRecipientUrl,
           identity: recipientConfig.identityContext,
           ...(replyAsOutput
             ? {
@@ -1531,10 +1812,66 @@ async function routeMessageImpl(
       );
       replyChecked = true;
 
-      const redactedFromRecipient = applyRedaction(
-        responseContent,
-        recipientOutboundChecks,
-      );
+      // Apply active ancestor content invariants to the bilateral reply before
+      // releasing it back through an intermediary, with the same cross-org
+      // opaque disclosure rules as the request leg. Collect all redaction
+      // checks and apply once against the original `responseContent` so spans
+      // never shift between passes.
+      let replyRedacts: PolicyCheckResult[] = [];
+      if (activeDelegation) {
+        const replyTransitive = await evaluateTransitiveAncestorPolicies({
+          activeDelegation,
+          actingAgentId: message.recipient,
+          actingOrgId: recipientConfig.organizationId,
+          leg: 'messages',
+          direction: 'outbound',
+          content: responseContent,
+          recipientOrgId: senderPolicies?.organizationId,
+          attestationLevel: deliveryAttestationLevel,
+          recipientUrl: deliveryRecipientUrl,
+          correlationId,
+        });
+        for (const rec of replyTransitive.ancestorAuditRecords) {
+          reportBilateralEvent(
+            commitment,
+            deriveResponseLevel(rec.checks),
+            rec.checks,
+            'outbound',
+            rec.ancestorAgentId,
+            'delegation-policy-check',
+            buildDelegationAuditMetadata(activeDelegation, rec.ancestorAgentId),
+          );
+        }
+        const sameOrgRequester =
+          Boolean(senderPolicies?.organizationId) &&
+          senderPolicies?.organizationId === recipientConfig.organizationId;
+        if (sameOrgRequester && replyTransitive.sameOrgChecks.length > 0) {
+          recipientOutboundChecks.push(...replyTransitive.sameOrgChecks);
+        }
+        if (replyTransitive.denied) {
+          const alreadyHasDeny = recipientOutboundChecks.some(
+            (c) => c.decision === 'deny',
+          );
+          if (
+            replyTransitive.opaqueCrossOrg ||
+            !sameOrgRequester ||
+            !alreadyHasDeny
+          ) {
+            recipientOutboundChecks.push(buildOpaqueUpstreamPolicyDenyCheck());
+          }
+        }
+        if (!replyTransitive.denied) {
+          replyRedacts = [
+            ...replyTransitive.sameOrgChecks,
+            ...replyTransitive.crossOrgRedactChecks,
+          ];
+        }
+      }
+
+      const redactedFromRecipient = applyRedaction(responseContent, [
+        ...recipientOutboundChecks,
+        ...replyRedacts,
+      ]);
       if (redactedFromRecipient !== responseContent) {
         try {
           responseAfterRecipientOutbound = JSON.parse(redactedFromRecipient);
@@ -1615,6 +1952,8 @@ async function routeMessageImpl(
           agentStatus: senderPolicies.agentStatus,
           senderOrgId: orgContext.recipientOrgId,
           recipientOrgId: senderPolicies.organizationId,
+          attestationLevel: deliveryAttestationLevel,
+          recipientUrl: deliveryRecipientUrl,
           identity: senderPolicies.identityContext,
         },
       );
@@ -1679,7 +2018,7 @@ async function routeMessageImpl(
         // archived only inside the encrypted envelope below.
         encryptedPayload: responseContent,
       };
-      responseCommitment = generateCommitment(responseMsg);
+      responseCommitment = makeDeliveryCommitment(responseMsg);
       responseCommitment.correlationId = correlationId;
       replyCommitment = responseCommitment;
 
@@ -1697,7 +2036,7 @@ async function routeMessageImpl(
           content: responseContent,
           timestamp: new Date().toISOString(),
           direction: 'inbound',
-          attestationLevel: 'bilateral',
+          attestationLevel: deliveryAttestationLevel,
         }),
         parties: replyArchiveParties,
       });
@@ -1712,7 +2051,7 @@ async function routeMessageImpl(
       commitment,
       deriveResponseLevel(outboundChecks),
       outboundChecks,
-      senderMetadata,
+      senderAuditMetadata,
     );
     senderReported = true;
     if (inboundChecks.length > 0) {
@@ -1921,6 +2260,7 @@ async function forwardToRecipient(
   slimName?: string,
   recipientPublicKey?: string,
   alreadyDecrypted?: string,
+  delegationToken?: string,
 ): Promise<unknown> {
   // Use redacted content if provided, otherwise decrypt the payload
   let decryptedPayload: unknown;
@@ -1963,6 +2303,10 @@ async function forwardToRecipient(
     if (correlationId) {
       (decryptedPayload as Record<string, unknown>)._spellguardCorrelationId =
         correlationId;
+    }
+    if (delegationToken) {
+      (decryptedPayload as Record<string, unknown>)._spellguardDelegation =
+        delegationToken;
     }
   }
 
@@ -2039,6 +2383,10 @@ async function forwardToRecipient(
       )),
     },
     body: deliveryBody,
+    // Reject HTTP redirects on all callback deliveries so neither attested nor
+    // unattested endpoints can redirect the POST body to an unverified host
+    // outside the evaluated organization/attestation boundary (#2782).
+    redirect: 'manual',
     // Bound the delivery to the recipient. This fetch awaits the recipient
     // agent's FULL turn (it may run an LLM), so it's legitimately long —
     // but WITHOUT a deadline a hung/cold cross-org agent holds this socket
@@ -2050,6 +2398,12 @@ async function forwardToRecipient(
       Number(process.env.SPELLGUARD_VERIFIER_FORWARD_TIMEOUT_MS) || 110_000,
     ),
   });
+
+  if (response.status >= 300 && response.status < 400) {
+    throw new Error(
+      `Redirect blocked on recipient delivery (${response.status})`,
+    );
+  }
 
   if (!response.ok) {
     // Read the response body and surface whatever detail the

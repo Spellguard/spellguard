@@ -6,11 +6,36 @@
  * policy contract and generated clients.
  */
 
+/**
+ * How a policy type behaves under transitive delegation (the 2-concept model):
+ *
+ * - `'actor-local'` (**Actor Capability**): defines a specific specialist
+ *   agent's role, positive tool/command/recipient allowlist, reply format, or
+ *   agent-local session/rate state. Disjoint across specialist roles by design
+ *   (e.g. Upkeep vs. Reviewer), so it is evaluated ONLY on the acting agent
+ *   and never unioned from upstream ancestors. Cross-role or cross-org
+ *   capability caps use the signed delegation envelope (`delegation-constraints`).
+ * - `'flow-invariant-same-org'` (**Flow Invariant — Same-Org**): a negative
+ *   safety or data-flow invariant whose rules reference org-local tools,
+ *   schemas, or custom logic. Unions transitively across same-org delegations;
+ *   cross-org flows rely on portable invariants and the signed envelope.
+ * - `'flow-invariant-cross-org'` (**Flow Invariant — Cross-Org Portable**): a
+ *   schema-independent payload or content safety invariant (secrets, PII,
+ *   keywords, regex, injection, toxicity, etc.). Unions transitively across
+ *   BOTH same-org and cross-org delegations (with opaque denials to downstream
+ *   orgs and full audit detail logged strictly in the upstream org).
+ */
+export type PolicyDelegationMode =
+  | 'actor-local'
+  | 'flow-invariant-same-org'
+  | 'flow-invariant-cross-org';
+
 interface PolicyTypeRegistrySeed {
   readonly type: string;
   readonly label: string;
   readonly engineFamily: string;
   readonly authoringMode: string;
+  readonly delegationMode: PolicyDelegationMode;
   /**
    * Whether a binding of this type may be scoped `network` (a sandbox
    * agent's non-model traffic): `true`, or the reason it may not.
@@ -37,14 +62,16 @@ export const POLICY_TYPE_REGISTRY = Object.freeze([
     label: 'Builtin',
     engineFamily: 'builtin',
     authoringMode: 'catalog',
+    delegationMode: 'flow-invariant-same-org',
     networkTraffic:
-      'No builtin policy qualifies: `pii-detection` flags an e-mail address in random binary on the corpus, `max-length` measures the inspected window rather than the body, and the others need a conversation, an organization pair or a rate key (`internal-only` would block every request).',
+      'No builtin policy qualifies: `pii-detection` flags an e-mail address in random binary on the corpus, `max-length` measures the inspected window rather than the body, and the others need a conversation, an organization pair, a unilateral target or a rate key (`same-org-only` would block every request).',
   },
   {
     type: 'dsl',
     label: 'DSL (Rego)',
     engineFamily: 'dsl',
     authoringMode: 'dedicated',
+    delegationMode: 'flow-invariant-same-org',
     networkTraffic:
       "No catalog default to judge on the corpus, and a Rego evaluation has no time bound inside the leg's budget.",
   },
@@ -53,6 +80,7 @@ export const POLICY_TYPE_REGISTRY = Object.freeze([
     label: 'External',
     engineFamily: 'external',
     authoringMode: 'dedicated',
+    delegationMode: 'flow-invariant-same-org',
     networkTraffic: true,
   },
   {
@@ -60,6 +88,7 @@ export const POLICY_TYPE_REGISTRY = Object.freeze([
     label: 'Regex',
     engineFamily: 'regex',
     authoringMode: 'dedicated',
+    delegationMode: 'flow-invariant-cross-org',
     networkTraffic:
       'Catalog `llm-pii-egress` flags an e-mail address in random binary, and a customer pattern runs without a time bound.',
   },
@@ -68,6 +97,7 @@ export const POLICY_TYPE_REGISTRY = Object.freeze([
     label: 'Keyword',
     engineFamily: 'builtin',
     authoringMode: 'dedicated',
+    delegationMode: 'flow-invariant-cross-org',
     networkTraffic: true,
   },
   {
@@ -75,6 +105,7 @@ export const POLICY_TYPE_REGISTRY = Object.freeze([
     label: 'Schema',
     engineFamily: 'schema',
     authoringMode: 'dedicated',
+    delegationMode: 'actor-local',
     networkTraffic:
       'Validates JSON against a schema; a network body need not be JSON.',
   },
@@ -83,6 +114,7 @@ export const POLICY_TYPE_REGISTRY = Object.freeze([
     label: 'Contains',
     engineFamily: 'builtin',
     authoringMode: 'dedicated',
+    delegationMode: 'flow-invariant-cross-org',
     networkTraffic:
       'Catalog `supply-chain-embargoed-destinations` matches random base64 (a short substring).',
   },
@@ -91,6 +123,7 @@ export const POLICY_TYPE_REGISTRY = Object.freeze([
     label: 'Time Window',
     engineFamily: 'time-window',
     authoringMode: 'dedicated',
+    delegationMode: 'flow-invariant-same-org',
     networkTraffic:
       'Its decision ignores the body: outside its window it blocks every request a box makes.',
   },
@@ -99,6 +132,7 @@ export const POLICY_TYPE_REGISTRY = Object.freeze([
     label: 'Code Detection',
     engineFamily: 'builtin',
     authoringMode: 'dedicated',
+    delegationMode: 'flow-invariant-cross-org',
     networkTraffic: 'Catalog `code-baseline` flags random binary as code.',
   },
   {
@@ -106,6 +140,7 @@ export const POLICY_TYPE_REGISTRY = Object.freeze([
     label: 'Toxicity Filter',
     engineFamily: 'builtin',
     authoringMode: 'dedicated',
+    delegationMode: 'flow-invariant-cross-org',
     networkTraffic:
       'Catalog `toxicity-baseline` and `llm-toxicity-egress` flag random base64 and binary.',
   },
@@ -114,6 +149,7 @@ export const POLICY_TYPE_REGISTRY = Object.freeze([
     label: 'Injection',
     engineFamily: 'injection',
     authoringMode: 'dedicated',
+    delegationMode: 'flow-invariant-cross-org',
     networkTraffic:
       'Catalog `injection-web-payloads` blocks an ordinary HTML page and `injection-direct-override` blocks random binary.',
   },
@@ -122,6 +158,7 @@ export const POLICY_TYPE_REGISTRY = Object.freeze([
     label: 'Secrets Detection',
     engineFamily: 'builtin',
     authoringMode: 'dedicated',
+    delegationMode: 'flow-invariant-cross-org',
     networkTraffic: true,
   },
   {
@@ -129,6 +166,7 @@ export const POLICY_TYPE_REGISTRY = Object.freeze([
     label: 'URL Policy',
     engineFamily: 'url',
     authoringMode: 'dedicated',
+    delegationMode: 'flow-invariant-cross-org',
     networkTraffic: true,
   },
   {
@@ -136,6 +174,7 @@ export const POLICY_TYPE_REGISTRY = Object.freeze([
     label: 'Loop Detection',
     engineFamily: 'loop',
     authoringMode: 'dedicated',
+    delegationMode: 'actor-local',
     networkTraffic:
       "Compares a conversation's recent messages, not one request.",
   },
@@ -144,6 +183,7 @@ export const POLICY_TYPE_REGISTRY = Object.freeze([
     label: 'Exfiltration Detection',
     engineFamily: 'exfiltration',
     authoringMode: 'dedicated',
+    delegationMode: 'flow-invariant-cross-org',
     networkTraffic:
       'Catalog `exfiltration-baseline` blocks an ordinary body: npm registry JSON on one line reads as repeated records.',
   },
@@ -152,6 +192,7 @@ export const POLICY_TYPE_REGISTRY = Object.freeze([
     label: 'NSFW Blocker',
     engineFamily: 'builtin',
     authoringMode: 'dedicated',
+    delegationMode: 'flow-invariant-cross-org',
     networkTraffic:
       'Catalog `nsfw-blocker-baseline` flags random base64 and binary.',
   },
@@ -160,6 +201,7 @@ export const POLICY_TYPE_REGISTRY = Object.freeze([
     label: 'Topic Boundary',
     engineFamily: 'builtin',
     authoringMode: 'dedicated',
+    delegationMode: 'flow-invariant-cross-org',
     networkTraffic:
       'Catalog `topic-boundary-baseline` blocks an ordinary news page.',
   },
@@ -168,6 +210,7 @@ export const POLICY_TYPE_REGISTRY = Object.freeze([
     label: 'Financial Disclaimer',
     engineFamily: 'builtin',
     authoringMode: 'dedicated',
+    delegationMode: 'actor-local',
     networkTraffic:
       "Demands a disclaimer in an agent's reply; a fetched page does not carry one.",
   },
@@ -176,6 +219,7 @@ export const POLICY_TYPE_REGISTRY = Object.freeze([
     label: 'PHI Guardian',
     engineFamily: 'builtin',
     authoringMode: 'dedicated',
+    delegationMode: 'flow-invariant-cross-org',
     networkTraffic:
       'Catalog `phi-guardian-baseline` flags random base64 (as ICD-10 codes).',
   },
@@ -184,6 +228,7 @@ export const POLICY_TYPE_REGISTRY = Object.freeze([
     label: 'Action Allowlist',
     engineFamily: 'builtin',
     authoringMode: 'dedicated',
+    delegationMode: 'actor-local',
     networkTraffic:
       "Allows only listed actions in an agent's text, which blocks whole classes of pages.",
   },
@@ -192,6 +237,7 @@ export const POLICY_TYPE_REGISTRY = Object.freeze([
     label: 'Privilege Escalation',
     engineFamily: 'builtin',
     authoringMode: 'dedicated',
+    delegationMode: 'flow-invariant-cross-org',
     networkTraffic:
       "Forbids phrasing in an agent's text, which blocks whole classes of pages.",
   },
@@ -200,6 +246,7 @@ export const POLICY_TYPE_REGISTRY = Object.freeze([
     label: 'Citation Enforcer',
     engineFamily: 'builtin',
     authoringMode: 'dedicated',
+    delegationMode: 'actor-local',
     networkTraffic:
       "Demands citations in an agent's reply; a fetched page does not carry them.",
   },
@@ -208,6 +255,7 @@ export const POLICY_TYPE_REGISTRY = Object.freeze([
     label: 'Self-Harm Prevention',
     engineFamily: 'builtin',
     authoringMode: 'dedicated',
+    delegationMode: 'flow-invariant-cross-org',
     networkTraffic:
       'Catalog `self-harm-prevention-baseline` blocks an ordinary health page.',
   },
@@ -216,6 +264,7 @@ export const POLICY_TYPE_REGISTRY = Object.freeze([
     label: 'Path Traversal',
     engineFamily: 'file',
     authoringMode: 'json',
+    delegationMode: 'flow-invariant-same-org',
     networkTraffic: "Reads a tool call's file arguments, not a request body.",
   },
   {
@@ -223,6 +272,7 @@ export const POLICY_TYPE_REGISTRY = Object.freeze([
     label: 'Path Sandbox',
     engineFamily: 'file',
     authoringMode: 'json',
+    delegationMode: 'actor-local',
     networkTraffic: "Reads a tool call's file arguments, not a request body.",
   },
   {
@@ -230,6 +280,7 @@ export const POLICY_TYPE_REGISTRY = Object.freeze([
     label: 'Command Allowlist',
     engineFamily: 'shell',
     authoringMode: 'json',
+    delegationMode: 'actor-local',
     networkTraffic: "Reads a tool call's command, not a request body.",
   },
   {
@@ -237,6 +288,7 @@ export const POLICY_TYPE_REGISTRY = Object.freeze([
     label: 'Argument Injection',
     engineFamily: 'shell',
     authoringMode: 'json',
+    delegationMode: 'flow-invariant-same-org',
     networkTraffic: "Reads a tool call's command, not a request body.",
   },
   {
@@ -244,6 +296,7 @@ export const POLICY_TYPE_REGISTRY = Object.freeze([
     label: 'Sandbox Escape',
     engineFamily: 'shell',
     authoringMode: 'json',
+    delegationMode: 'flow-invariant-same-org',
     networkTraffic: "Reads a tool call's command, not a request body.",
   },
   {
@@ -251,6 +304,7 @@ export const POLICY_TYPE_REGISTRY = Object.freeze([
     label: 'SSRF',
     engineFamily: 'network',
     authoringMode: 'json',
+    delegationMode: 'flow-invariant-same-org',
     networkTraffic:
       "Reads a tool call's request parameters, not the request a box sends.",
   },
@@ -259,6 +313,7 @@ export const POLICY_TYPE_REGISTRY = Object.freeze([
     label: 'Scheme Allowlist',
     engineFamily: 'network',
     authoringMode: 'json',
+    delegationMode: 'actor-local',
     networkTraffic:
       "Reads a tool call's request parameters, not the request a box sends.",
   },
@@ -267,6 +322,7 @@ export const POLICY_TYPE_REGISTRY = Object.freeze([
     label: 'Flow Exfiltration',
     engineFamily: 'network',
     authoringMode: 'json',
+    delegationMode: 'flow-invariant-same-org',
     networkTraffic:
       "Reads a tool call's request parameters, not the request a box sends.",
   },
@@ -275,6 +331,7 @@ export const POLICY_TYPE_REGISTRY = Object.freeze([
     label: 'Network Injection Scan',
     engineFamily: 'network',
     authoringMode: 'json',
+    delegationMode: 'flow-invariant-same-org',
     networkTraffic:
       "Reads a tool call's request parameters, not the request a box sends.",
   },
@@ -283,6 +340,7 @@ export const POLICY_TYPE_REGISTRY = Object.freeze([
     label: 'Query Injection',
     engineFamily: 'database',
     authoringMode: 'json',
+    delegationMode: 'flow-invariant-same-org',
     networkTraffic: "Reads a tool call's query, not a request body.",
   },
   {
@@ -290,6 +348,7 @@ export const POLICY_TYPE_REGISTRY = Object.freeze([
     label: 'DDL Block',
     engineFamily: 'database',
     authoringMode: 'json',
+    delegationMode: 'flow-invariant-same-org',
     networkTraffic: "Reads a tool call's query, not a request body.",
   },
   {
@@ -297,6 +356,7 @@ export const POLICY_TYPE_REGISTRY = Object.freeze([
     label: 'Write Block',
     engineFamily: 'database',
     authoringMode: 'json',
+    delegationMode: 'flow-invariant-same-org',
     networkTraffic: "Reads a tool call's query, not a request body.",
   },
   {
@@ -304,6 +364,7 @@ export const POLICY_TYPE_REGISTRY = Object.freeze([
     label: 'Recipient Allowlist',
     engineFamily: 'comms',
     authoringMode: 'json',
+    delegationMode: 'actor-local',
     networkTraffic:
       "Reads a tool call's recipients or send, not a request body.",
   },
@@ -312,6 +373,7 @@ export const POLICY_TYPE_REGISTRY = Object.freeze([
     label: 'Output Risk Scan',
     engineFamily: 'comms',
     authoringMode: 'json',
+    delegationMode: 'flow-invariant-same-org',
     networkTraffic:
       "Reads a tool call's recipients or send, not a request body.",
   },
@@ -320,6 +382,7 @@ export const POLICY_TYPE_REGISTRY = Object.freeze([
     label: 'Sequence Gate',
     engineFamily: 'comms',
     authoringMode: 'json',
+    delegationMode: 'actor-local',
     networkTraffic:
       "Reads a tool call's recipients or send, not a request body.",
   },
@@ -328,6 +391,7 @@ export const POLICY_TYPE_REGISTRY = Object.freeze([
     label: 'Scope Isolation',
     engineFamily: 'memory',
     authoringMode: 'json',
+    delegationMode: 'actor-local',
     networkTraffic: "Reads a tool call's memory operation, not a request body.",
   },
   {
@@ -335,6 +399,7 @@ export const POLICY_TYPE_REGISTRY = Object.freeze([
     label: 'Payload Size Limit',
     engineFamily: 'memory',
     authoringMode: 'json',
+    delegationMode: 'actor-local',
     networkTraffic: "Reads a tool call's memory operation, not a request body.",
   },
   {
@@ -342,6 +407,7 @@ export const POLICY_TYPE_REGISTRY = Object.freeze([
     label: 'Memory Injection Scan',
     engineFamily: 'memory',
     authoringMode: 'json',
+    delegationMode: 'flow-invariant-same-org',
     networkTraffic: "Reads a tool call's memory operation, not a request body.",
   },
   {
@@ -349,6 +415,7 @@ export const POLICY_TYPE_REGISTRY = Object.freeze([
     label: 'Input Injection Scan',
     engineFamily: 'file',
     authoringMode: 'json',
+    delegationMode: 'flow-invariant-same-org',
     networkTraffic: "Reads a tool call's file arguments, not a request body.",
   },
   {
@@ -356,6 +423,7 @@ export const POLICY_TYPE_REGISTRY = Object.freeze([
     label: 'Invocation Rate Limit',
     engineFamily: 'meta',
     authoringMode: 'json',
+    delegationMode: 'actor-local',
     networkTraffic: 'Counts or gates tool calls, not request bodies.',
   },
   {
@@ -363,6 +431,7 @@ export const POLICY_TYPE_REGISTRY = Object.freeze([
     label: 'Irreversible Gate',
     engineFamily: 'meta',
     authoringMode: 'json',
+    delegationMode: 'flow-invariant-same-org',
     networkTraffic: 'Counts or gates tool calls, not request bodies.',
   },
   {
@@ -370,6 +439,7 @@ export const POLICY_TYPE_REGISTRY = Object.freeze([
     label: 'Output Size Limit',
     engineFamily: 'meta',
     authoringMode: 'json',
+    delegationMode: 'actor-local',
     networkTraffic: 'Counts or gates tool calls, not request bodies.',
   },
   {
@@ -377,6 +447,7 @@ export const POLICY_TYPE_REGISTRY = Object.freeze([
     label: 'Data Flow Taint',
     engineFamily: 'meta',
     authoringMode: 'json',
+    delegationMode: 'flow-invariant-same-org',
     networkTraffic: 'Counts or gates tool calls, not request bodies.',
   },
   {
@@ -384,6 +455,7 @@ export const POLICY_TYPE_REGISTRY = Object.freeze([
     label: 'Identity Claim',
     engineFamily: 'identity',
     authoringMode: 'dedicated',
+    delegationMode: 'actor-local',
     networkTraffic:
       "Checks the identity claims of a message's sender, which a request does not carry.",
   },
@@ -398,6 +470,7 @@ export const POLICY_TYPE_REGISTRY = Object.freeze([
     label: 'Session Invariant',
     engineFamily: 'session',
     authoringMode: 'json',
+    delegationMode: 'actor-local',
     networkTraffic:
       'Reads a session (its documents and turns), not one request.',
   },
@@ -406,6 +479,7 @@ export const POLICY_TYPE_REGISTRY = Object.freeze([
     label: 'Semantic Consistency',
     engineFamily: 'session',
     authoringMode: 'json',
+    delegationMode: 'actor-local',
     networkTraffic:
       'Reads a session (its documents and turns), not one request.',
   },
@@ -417,6 +491,7 @@ export const POLICY_TYPE_REGISTRY = Object.freeze([
     label: 'Agent Conduct',
     engineFamily: 'session',
     authoringMode: 'json',
+    delegationMode: 'actor-local',
     networkTraffic:
       'Reads a session (its documents and turns), not one request.',
   },
@@ -453,6 +528,27 @@ export function getPolicyType(
   type: string,
 ): PolicyTypeRegistryEntry | undefined {
   return POLICY_TYPE_BY_NAME.get(type);
+}
+
+/**
+ * How `type` behaves under transitive delegation (defaults to `'actor-local'`
+ * if an unknown type is passed).
+ */
+export function getPolicyDelegationMode(type: string): PolicyDelegationMode {
+  return getPolicyType(type)?.delegationMode ?? 'actor-local';
+}
+
+/** True when `type` is a flow invariant that travels across same-org delegations. */
+export function isFlowInvariantPolicyType(type: string): boolean {
+  const mode = getPolicyDelegationMode(type);
+  return (
+    mode === 'flow-invariant-same-org' || mode === 'flow-invariant-cross-org'
+  );
+}
+
+/** True when `type` is a schema-independent flow invariant portable across orgs. */
+export function isCrossOrgFlowInvariantPolicyType(type: string): boolean {
+  return getPolicyDelegationMode(type) === 'flow-invariant-cross-org';
 }
 
 /** True when the type has a configured policy engine. */

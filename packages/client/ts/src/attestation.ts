@@ -20,7 +20,11 @@ import {
   encryptForVerifier,
 } from '@spellguard/amp/client';
 
-import { getCurrentCorrelationId, getCurrentHops } from './hop-context';
+import {
+  getCurrentCorrelationId,
+  getCurrentDelegationToken,
+  getCurrentHops,
+} from './hop-context';
 // Local types
 import type {
   ClientChannel,
@@ -55,6 +59,10 @@ function stampTraceContext(payload: unknown): unknown {
   const correlationId = getCurrentCorrelationId();
   if (existing._spellguardCorrelationId === undefined && correlationId) {
     stamps._spellguardCorrelationId = correlationId;
+  }
+  const delegationToken = getCurrentDelegationToken();
+  if (existing._spellguardDelegation === undefined && delegationToken) {
+    stamps._spellguardDelegation = delegationToken;
   }
   if (Object.keys(stamps).length === 0) {
     return payload;
@@ -1203,6 +1211,7 @@ async function askMcpGuardRoute(
   }
 
   const correlationId = toolCheckCorrelationId(getCurrentCorrelationId());
+  const delegationToken = getCurrentDelegationToken();
   const text = JSON.stringify(phase === 'input' ? params : result) ?? '';
   const client = new VerdictClient(sdkVerdictSession(), {
     timeout: TOOL_CHECK_TIMEOUT_MS,
@@ -1219,6 +1228,7 @@ async function askMcpGuardRoute(
       params,
       ...(phase === 'output' ? { result } : {}),
       ...(correlationId ? { correlationId } : {}),
+      ...(delegationToken ? { delegationToken } : {}),
     });
   } catch (error) {
     if (!(error instanceof VerdictRequestFailure)) {
@@ -1291,6 +1301,7 @@ async function askToolPolicy(
   // agent's session. Omitted outside any trace context, and omitted when the
   // id is one the Verifier would refuse (it answers 400, which fails closed).
   const correlationId = toolCheckCorrelationId(getCurrentCorrelationId());
+  const delegationToken = getCurrentDelegationToken();
 
   let response: Response;
   try {
@@ -1307,6 +1318,7 @@ async function askToolPolicy(
         params,
         result,
         ...(correlationId ? { correlationId } : {}),
+        ...(delegationToken ? { delegationToken } : {}),
       }),
       // Same SLIM hop as the other control-plane calls; keep above the
       // ~20-30s cold-session establishment so a first tool check after an

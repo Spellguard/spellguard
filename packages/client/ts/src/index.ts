@@ -123,6 +123,7 @@ export type { SpellguardInstance } from './spellguard';
 export {
   getCurrentHops,
   getCurrentCorrelationId,
+  getCurrentDelegationToken,
   runWithHops,
 } from './hop-context';
 

@@ -41,7 +41,7 @@
     }
   },
   "files": {
-    "maxSize": 4194304,
+    "maxSize": 8388608,
     "ignore": [
       "node_modules",
       "dist",
