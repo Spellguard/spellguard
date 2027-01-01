@@ -287,6 +287,8 @@ export async function evaluatePolicies(
     agentStatus?: 'active' | 'flagged' | 'quarantined';
     senderOrgId?: string;
     recipientOrgId?: string;
+    attestationLevel?: 'bilateral' | 'unilateral';
+    recipientUrl?: string;
     correlationId?: string;
     session?: SessionHandle;
     decisionModel?: DecisionModelClient;
@@ -324,6 +326,8 @@ export async function evaluatePolicies(
           identity: options?.identity,
           senderOrgId: options?.senderOrgId,
           recipientOrgId: options?.recipientOrgId,
+          attestationLevel: options?.attestationLevel,
+          recipientUrl: options?.recipientUrl,
           correlationId: options?.correlationId,
           session: options?.session,
           decisionModel: options?.decisionModel,

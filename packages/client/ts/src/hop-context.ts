@@ -40,6 +40,12 @@ interface TraceContext {
    * hop-0 top-level sends and /chat (no inbound to inherit from).
    */
   senderId?: string;
+  /**
+   * Verifier-signed transitive delegation token stamped on inbound forwards
+   * (`_spellguardDelegation`) and propagated automatically to downstream
+   * bilateral, unilateral, and tool/MCP checks (#2811).
+   */
+  delegationToken?: string;
 }
 
 const contextStore = new AsyncLocalStorage<TraceContext>();
@@ -77,6 +83,14 @@ export function getCurrentSenderId(): string | undefined {
 }
 
 /**
+ * Return the Verifier-signed transitive delegation token for the current
+ * async trace context, or `undefined` when outside a delegated turn (#2811).
+ */
+export function getCurrentDelegationToken(): string | undefined {
+  return contextStore.getStore()?.delegationToken;
+}
+
+/**
  * Run `fn` with the given hop count and (optionally) correlation id
  * set in the async context.  All nested async operations — including
  * `generateText` → `sendToAgent` → `channel.send` — see both via
@@ -99,11 +113,13 @@ export function runWithHops<T>(
   fn: () => T,
   correlationId?: string,
   senderId?: string,
+  delegationToken?: string,
 ): T {
   const ctx: TraceContext = {
     hops,
     correlationId: correlationId ?? generateCorrelationId(),
     senderId,
+    ...(delegationToken ? { delegationToken } : {}),
   };
   return contextStore.run(ctx, fn);
 }

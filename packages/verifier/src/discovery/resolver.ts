@@ -89,6 +89,44 @@ export async function resolveAgentCard(
 }
 
 /**
+ * Resolve the authoritative base endpoint URL for a managed/registered agent
+ * name from the local CTLS registry or Management DB (never from the remote
+ * server's self-reported A2A agent card). Used to verify that a discovered
+ * card's `url` belongs to the scoped agent (#2782).
+ */
+export async function resolveAuthoritativeAgentEndpoint(
+  agentName: string,
+): Promise<string | null> {
+  const parsed = parseRecipientAddress(agentName);
+  if (!parsed || parsed.scope !== 'own') return null;
+  const normalized = parsed.agent;
+
+  const registeredAgent = getAgent(normalized);
+  const isAttestedRegistration =
+    registeredAgent !== undefined &&
+    registeredAgent.codeHash !== 'discovered-via-a2a' &&
+    registeredAgent.codeHash !== 'discovered-via-dir';
+  if (isAttestedRegistration) {
+    if (registeredAgent.agentCardUrl) {
+      return registeredAgent.agentCardUrl.replace(
+        /\/\.well-known\/agent\.json$/i,
+        '',
+      );
+    }
+    if (registeredAgent.endpoint) {
+      return registeredAgent.endpoint;
+    }
+  }
+
+  const data = await resolveViaManagement(normalized);
+  if (data?.endpointUrl) {
+    return data.endpointUrl;
+  }
+
+  return null;
+}
+
+/**
  * Discover agent URL from name.
  * Tries in order:
  * 1. Verifier agent registry (agents that have completed attestation)

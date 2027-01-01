@@ -4,7 +4,7 @@
  * Built-in policy engine implementation.
  *
  * Handles all pattern-matching policy types:
- * - Original builtin slugs: PII, max-length, blocked-patterns, rate-limit, internal-only
+ * - Original builtin slugs: PII, max-length, blocked-patterns, rate-limit, same-org-only (alias: internal-only), block-unilateral
  * - keyword: exact keyword matching with optional word-boundary matching
  * - contains: simple substring matching
  * - code: fenced code block and language pattern detection
@@ -508,8 +508,11 @@ export class BuiltinEngine implements PolicyEngine {
         return this.checkBlockedPatterns(ctx.content, ctx.binding.config);
       case 'rate-limit-standard':
         return this.checkRateLimit(ctx);
+      case 'same-org-only':
       case 'internal-only':
-        return this.checkInternalOnly(ctx);
+        return this.checkSameOrgOnly(ctx);
+      case 'block-unilateral':
+        return this.checkBlockUnilateral(ctx);
       default:
         return [];
     }
@@ -517,33 +520,74 @@ export class BuiltinEngine implements PolicyEngine {
 
   /* ---- Original builtin checks ----------------------------------- */
 
-  private checkInternalOnly(ctx: PolicyEvalContext): PolicyDetection[] {
-    const { senderOrgId, recipientOrgId } = ctx;
+  private checkSameOrgOnly(ctx: PolicyEvalContext): PolicyDetection[] {
+    const { senderOrgId, recipientOrgId, direction } = ctx;
+    const detectionType =
+      ctx.binding.policySlug === 'internal-only'
+        ? 'internal-only'
+        : 'same-org-only';
 
-    // If org context is missing, we cannot verify org boundary — fail closed
+    // If org context is missing (including unattested recipients with no org),
+    // we cannot verify org boundary — fail closed.
     if (!senderOrgId || !recipientOrgId) {
       return [
         {
-          type: 'internal-only',
+          type: detectionType,
           confidence: 1.0,
-          message:
-            'Organization context unavailable — cannot verify internal-only boundary',
+          message: `Organization context unavailable — cannot verify ${detectionType} boundary`,
         },
       ];
     }
 
     if (senderOrgId !== recipientOrgId) {
+      const allowedOrgIds = readStringList(ctx.binding.config?.allowedOrgIds);
+      const counterpartyOrgId =
+        direction === 'inbound' ? senderOrgId : recipientOrgId;
+      if (allowedOrgIds.includes(counterpartyOrgId)) {
+        return [];
+      }
+
       return [
         {
-          type: 'internal-only',
+          type: detectionType,
           confidence: 1.0,
-          message:
-            'Message crosses organization boundary (internal-only policy)',
+          message: `Message crosses organization boundary (${detectionType} policy)`,
         },
       ];
     }
 
     return [];
+  }
+
+  private checkBlockUnilateral(ctx: PolicyEvalContext): PolicyDetection[] {
+    if (ctx.attestationLevel !== 'unilateral') {
+      return [];
+    }
+
+    if (!ctx.recipientUrl) {
+      return [
+        {
+          type: 'block-unilateral',
+          confidence: 1.0,
+          message:
+            'Unattested recipient URL unavailable — cannot verify block-unilateral policy',
+        },
+      ];
+    }
+
+    const allowedTargets = readStringList(ctx.binding.config?.allowedTargets);
+    if (matchesAllowedUnilateralTarget(ctx.recipientUrl, allowedTargets)) {
+      return [];
+    }
+
+    return [
+      {
+        type: 'block-unilateral',
+        confidence: 1.0,
+        message:
+          'Communication with unattested agent blocked (block-unilateral policy)',
+      },
+    ];
   }
 
   private checkPii(content: string): PolicyDetection[] {
@@ -2461,4 +2505,99 @@ export class BuiltinEngine implements PolicyEngine {
 
     return detections;
   }
+}
+
+function readStringList(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((v): v is string => typeof v === 'string')
+    .map((v) => v.trim())
+    .filter((v) => v.length > 0);
+}
+
+/**
+ * Match a unilateral A2A target URL against an admin-configured allowlist of
+ * domains (`acme.com`, `*.acme.com`) or URL prefixes (`https://bot.run.app`,
+ * `https://bot.run.app/a2a`). Fails closed on invalid or non-HTTP(S) URLs.
+ */
+export function matchesAllowedUnilateralTarget(
+  targetUrlRaw: string,
+  allowedTargets: readonly string[],
+): boolean {
+  if (allowedTargets.length === 0) return false;
+
+  let target: URL;
+  try {
+    target = new URL(targetUrlRaw);
+  } catch {
+    return false;
+  }
+  if (target.protocol !== 'http:' && target.protocol !== 'https:') {
+    return false;
+  }
+
+  const targetHostname = target.hostname.toLowerCase();
+  const targetHost = target.host.toLowerCase();
+  const targetPath = target.pathname;
+
+  for (const rawEntry of allowedTargets) {
+    const entry = rawEntry.trim();
+    if (!entry) continue;
+
+    // Full URL / origin prefix (e.g. "https://legacy-bot.run.app" or "https://legacy-bot.run.app/a2a")
+    if (/^https?:\/\//i.test(entry)) {
+      let allowed: URL;
+      try {
+        allowed = new URL(entry);
+      } catch {
+        continue;
+      }
+      if (allowed.origin.toLowerCase() !== target.origin.toLowerCase()) {
+        continue;
+      }
+      const allowedPath = allowed.pathname.replace(/\/+$/, '');
+      if (allowedPath === '' || allowedPath === '/') {
+        return true;
+      }
+      if (
+        targetPath === allowedPath ||
+        targetPath.startsWith(`${allowedPath}/`)
+      ) {
+        return true;
+      }
+      continue;
+    }
+
+    // Wildcard subdomain (e.g. "*.acme.com") — strictly matches subdomains,
+    // never "notacme.com" or "acme.com.evil.com".
+    if (entry.startsWith('*.')) {
+      const suffix = entry.slice(2).toLowerCase();
+      if (
+        suffix.length === 0 ||
+        suffix.includes('*') ||
+        suffix.includes('/') ||
+        suffix.includes(':') ||
+        /\s/.test(suffix)
+      ) {
+        continue;
+      }
+      if (targetHostname.endsWith(`.${suffix}`)) {
+        return true;
+      }
+      continue;
+    }
+
+    // Bare host or host:port (e.g. "acme.com" or "internal.acme.com:8443")
+    if (entry.includes('/') || entry.includes('*') || /\s/.test(entry)) {
+      continue;
+    }
+    const lowerEntry = entry.toLowerCase();
+    if (lowerEntry.includes(':')) {
+      if (targetHost === lowerEntry) return true;
+    } else if (targetHostname === lowerEntry) {
+      return true;
+    }
+  }
+
+  return false;
 }

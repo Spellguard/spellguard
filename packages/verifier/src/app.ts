@@ -1611,6 +1611,18 @@ export function createVerifierApp(options: VerifierAppOptions): Hono {
        * audit row to that conversation and selects the agent's session.
        */
       correlationId?: unknown;
+      /** Optional Verifier-signed delegation token propagated from inbound (#2811). */
+      delegationToken?: unknown;
+      /** Optional Phase-3 tool action capability/cost metadata (#2813). */
+      toolMeta?: {
+        readOnly?: boolean;
+        mutating?: boolean;
+        transactionUsd?: number;
+        isTransactional?: boolean;
+        apiCostUsd?: number;
+        isPaidApi?: boolean;
+        humanApproved?: boolean;
+      };
     };
     try {
       body = await c.req.json();
@@ -1634,6 +1646,14 @@ export function createVerifierApp(options: VerifierAppOptions): Hono {
       return c.json({ error: correlation.error }, 400);
     }
     const correlationId = correlation.value;
+    const headerDelegation = c.req.header('X-Spellguard-Delegation');
+    const delegationToken =
+      typeof body.delegationToken === 'string' &&
+      body.delegationToken.length > 0
+        ? body.delegationToken
+        : headerDelegation && headerDelegation.length > 0
+          ? headerDelegation
+          : undefined;
 
     if (tokenOwner.agentId !== body.agentId) {
       return c.json({ error: 'Agent ID does not match channel token' }, 403);
@@ -1655,6 +1675,8 @@ export function createVerifierApp(options: VerifierAppOptions): Hono {
         params: body.params,
         result: body.result,
         correlationId,
+        delegationToken,
+        toolMeta: body.toolMeta,
         agentPolicies,
         via: 'sdk',
         origin: 'sdk',

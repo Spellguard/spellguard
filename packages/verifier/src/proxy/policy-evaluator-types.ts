@@ -51,6 +51,10 @@ export interface ResolvedPolicyBinding {
   externalEndpoint?: string;
   externalTimeout?: number;
   externalMtlsCert?: string;
+  delegationMode?:
+    | 'actor-local'
+    | 'flow-invariant-same-org'
+    | 'flow-invariant-cross-org';
   sourceLevel?: 'org' | 'group' | 'agent';
   sourceName?: string;
   /**
@@ -254,6 +258,13 @@ export interface PolicyEvalContext {
   senderOrgId?: string;
   /** Recipient's organization ID (for cross-org policy checks) */
   recipientOrgId?: string;
+  /**
+   * Attestation level of the message leg (`bilateral` when both parties are
+   * Spellguard-attested, `unilateral` when sending to an unattested A2A URL).
+   */
+  attestationLevel?: 'bilateral' | 'unilateral';
+  /** Target URL for unilateral A2A sends (for `block-unilateral` allowlists). */
+  recipientUrl?: string;
   /**
    * The conversation this leg belongs to, when the caller supplied one (the
    * message leg always has one; the tool leg has one when the SDK sent it).

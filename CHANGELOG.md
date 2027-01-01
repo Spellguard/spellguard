@@ -9,6 +9,85 @@ in any minor version bump — see the release notes for details.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-31
+
+Adds hybrid transitive policy enforcement across multi-agent delegations,
+built-in unilateral and same-org-only communication controls, and Spellguard
+Endpoint MDM pilot integration. Ships with Spellguard CLI `0.5.2`.
+
+### Added
+
+- **Hybrid transitive policy enforcement (`@spellguard/amp`,
+  `@spellguard/client`, `@spellguard/mcp-guard`, `@spellguard/verifier`,
+  #2811, #2812, #2813, #2814).** Prevents delegated agents from bypassing an
+  upstream agent's security boundaries across multi-hop agent-to-agent, tool,
+  MCP, and LLM calls:
+  - **Signed delegation envelope (`sgdel1...`):** Verifier-signed tokens
+    carrying RFC 7519 `sub`, RFC 8693 `act` actor chains, recipient binding
+    (`aud`), Verifier-generated root ledger IDs (`rootJti`), and monotonically
+    attenuating standard constraints (`maxHopsRemaining`,
+    `allowExternalReDelegation`, `allowUnattestedTargets`,
+    `dataClassification`, `readOnly`, `requireHumanApproval`,
+    `maxLlmSpendUsd`, `maxTransactionUsd`, `maxApiSpendUsd`). Backed by a
+    Verifier-side `(correlationId, agentId)` cache so stripping the token
+    cannot bypass enforcement.
+  - **Actor Capabilities vs. Transitive Constraints:** Every policy engine in
+    `POLICY_TYPE_REGISTRY` declares a compile-time `delegationMode`
+    (`actor-local`, `flow-invariant-same-org`, or `flow-invariant-cross-org`),
+    keeping specialist role allowlists local (preserving separation-of-duties
+    handoffs) while propagating safety and data-protection constraints across
+    hops. Custom policies (`dsl` / Rego and `external` endpoints) expose a
+    per-policy `delegationMode` selector (`Actor-Local` / `Same-Org` /
+    `Cross-Org` for Rego; `Actor-Local` / `Same-Org` for external endpoints so
+    cross-org payloads never leave to an upstream webhook).
+  - **Zero-leakage cross-org enforcement:** Schema-independent content and
+    boundary constraints plus standard envelope caps enforce across org
+    boundaries with opaque denials to downstream orgs and full audit detail
+    logged strictly to the upstream org when a policy acts.
+  - **MCP tool annotation forwarding & spend caps:** `@spellguard/mcp-guard`
+    caches and forwards upstream MCP tool `annotations` (`readOnlyHint`,
+    `destructiveHint`) to `/v1/mcp/evaluate`, and the Verifier enforces
+    atomic per-delegation transaction, API, and LLM spend reservations.
+  - **Dashboard & demo visibility:** Added the built-in
+    `delegation-constraints` policy, Org Settings delegation guardrails,
+    Delegation Chain audit views, read-only Delegation badges on Policy pages
+    and previews, and multi-hop transitive bypass scenarios across both demo
+    fleets.
+
+- **Built-in unilateral gating and `same-org-only` controls (#2782, #2784).**
+  Promoted unilateral A2A gating (`block-unilateral`) to a built-in policy
+  alongside `same-org-only` (renamed from `internal-only` for clarity), with
+  per-org/group/agent toggles for allowing unattested internal targets,
+  unattested external targets, and external organizations.
+
+- **Spellguard Endpoint MDM pilot integration (#2651).** End-to-end device
+  management enrollment, policy activation, and macOS endpoint reporting
+  integration.
+
+### Security
+
+- **Dependency updates (#2787, #2810).** Updated `vite` to `8.3.7` and
+  `pyarrow` to `26.0.1`.
+
+## [0.5.2] - 2026-12-28
+
+Adds compliance framework packs and one-click evidence export, signed agent
+reports across additional local coding frameworks, and the Spellguard
+Endpoint MDM foundation.
+
+### Added
+
+- **Compliance frameworks & evidence export (#1319, #1320, #2645, #2646).**
+  Added GAMP 5, NYDFS 500, and SOX framework packs with policy framework
+  tagging, one-click compliance evidence reports, dual CSV export, and CLI
+  support.
+- **Signed agent reports for Grok Build, Oh My Pi, Copilot CLI, and cloud
+  runners (#2353, #2648).** Extended signed agent report verification beyond
+  Claude Code and Codex.
+- **Spellguard Endpoint MDM foundation (#2574–#2606).** Added Jamf, Intune,
+  and Apple Business Manager integration, setup-code Mac enrollment, signed
+  batch reporting, and the Endpoint management console.
+
 ## [0.5.1] - 2026-12-23
 
 Security dependency updates across the TypeScript workspace.

@@ -196,8 +196,11 @@ export {
   decisionModelIdsFor,
   getDecisionModel,
   getDocumentReader,
+  getPolicyDelegationMode,
   getPolicyType,
   isConfiguredPolicyType,
+  isCrossOrgFlowInvariantPolicyType,
+  isFlowInvariantPolicyType,
   POLICY_TYPE_REGISTRY,
   POLICY_TYPES,
 } from './policy-types';
@@ -214,6 +217,7 @@ export type {
   DocumentReaderId,
   DocumentReaderProvider,
   PolicyAuthoringMode,
+  PolicyDelegationMode,
   PolicyEngineFamily,
   PolicyType,
   PolicyTypeRegistryEntry,
@@ -282,3 +286,27 @@ export {
   parseRecipientAddress,
 } from './recipient-address';
 export type { RecipientAddress } from './recipient-address';
+
+// Verifier-signed transitive delegation tokens & monotonic attenuation
+// (#2811, #2812, #2813).
+export {
+  DATA_CLASSIFICATION_LEVELS,
+  DEFAULT_DELEGATION_TTL_MS,
+  DELEGATION_TOKEN_PREFIX,
+  MAX_DELEGATION_CHAIN_LENGTH,
+  attenuateDelegationConstraints,
+  encodeDelegationToken,
+  isDataClassification,
+  normalizeDelegationConstraints,
+  validateDelegationPayload,
+  verifyDelegationToken,
+} from './delegation';
+export type {
+  DataClassification,
+  DelegationActor,
+  DelegationConstraints,
+  DelegationPayload,
+  DelegationSignFn,
+  DelegationVerifyFn,
+  DelegationVerifyResult,
+} from './delegation';

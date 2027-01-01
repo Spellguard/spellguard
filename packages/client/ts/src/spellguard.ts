@@ -469,6 +469,14 @@ export function createSpellguard<E extends object = object, M = unknown>(
                   ._spellguardCorrelationId as string)
               : undefined
             : undefined;
+        const delegationToken =
+          typeof message === 'object' && message !== null
+            ? typeof (message as Record<string, unknown>)
+                ._spellguardDelegation === 'string'
+              ? ((message as Record<string, unknown>)
+                  ._spellguardDelegation as string)
+              : undefined
+            : undefined;
 
         const response = await runWithHops(
           hops,
@@ -484,6 +492,7 @@ export function createSpellguard<E extends object = object, M = unknown>(
           // routing this handler triggers excludes back-routing to the
           // sender (2-node cycle prevention — keeps the graph a DAG).
           senderId,
+          delegationToken,
         );
         // Return leg: if the inbound was encrypted (so the Verifier supports it
         // and registered its X25519 key with us), encrypt our reply back TO the
