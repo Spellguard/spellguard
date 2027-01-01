@@ -81,6 +81,8 @@ import {
   buildDelegationAuditMetadata,
   checkDelegationLlmSpend,
   delegationSpendKey,
+  estimateLlmActualCostUsd,
+  estimateLlmMaxCostUsd,
   evaluateTransitiveAncestorPolicies,
   reconcileDelegationSpend,
   recordDelegationSpend,
@@ -525,9 +527,22 @@ export async function handleLlmChatCompletions(c: Context): Promise<Response> {
     }
 
     if (activeDelegation) {
+      const reqRecord = reqBody as Record<string, unknown>;
+      const rawMaxTokens =
+        typeof reqRecord.max_completion_tokens === 'number'
+          ? reqRecord.max_completion_tokens
+          : typeof reqRecord.max_tokens === 'number'
+            ? reqRecord.max_tokens
+            : undefined;
+      const estimatedUsd = estimateLlmMaxCostUsd({
+        model: reqBody.model,
+        promptChars: promptContent.length,
+        maxOutputTokens: rawMaxTokens,
+      });
       const delSpend = checkDelegationLlmSpend({
         activeDelegation,
         actingOrgId: cfg?.organizationId,
+        estimatedUsd,
       });
       if (!delSpend.allowed) {
         return c.json(
@@ -542,6 +557,18 @@ export async function handleLlmChatCompletions(c: Context): Promise<Response> {
       delegationReservedUsd = delSpend.reservedUsd ?? 0;
       delegationSpendLedgerKey = delSpend.ledgerKey;
     }
+
+    const releaseDelegationReservation = () => {
+      if (delegationReservedUsd > 0 && delegationSpendLedgerKey) {
+        reconcileDelegationSpend(
+          delegationSpendLedgerKey,
+          'llm',
+          delegationReservedUsd,
+          0,
+        );
+        delegationReservedUsd = 0;
+      }
+    };
 
     // 4. FORWARD UPSTREAM — relay the caller's per-agent (spend-capped) key
     //    verbatim; never log or persist it.
@@ -581,6 +608,8 @@ export async function handleLlmChatCompletions(c: Context): Promise<Response> {
           : AbortSignal.timeout(FORWARD_TIMEOUT_MS),
       });
     } catch (err) {
+      // Keep the pre-flight reservation on network/timeout errors: the upstream
+      // provider may still have executed and billed the request.
       return c.json(
         openAiError(
           `Upstream request failed: ${err instanceof Error ? err.message : 'unknown'}`,
@@ -590,6 +619,9 @@ export async function handleLlmChatCompletions(c: Context): Promise<Response> {
       );
     }
     if (!upstream.ok) {
+      if (isConfirmedUnbilledUpstreamStatus(upstream.status)) {
+        releaseDelegationReservation();
+      }
       // Relay the provider's error status + body verbatim (the SDK expects it).
       const errText = await upstream.text();
       return new Response(errText, {
@@ -671,14 +703,22 @@ export async function handleLlmChatCompletions(c: Context): Promise<Response> {
                   const key =
                     delegationSpendLedgerKey ??
                     delegationSpendKey(activeDelegation);
-                  if (typeof u.cost === 'number') {
+                  const actualCost =
+                    typeof u.cost === 'number'
+                      ? u.cost
+                      : estimateLlmActualCostUsd({
+                          model: reqBody.model,
+                          inputTokens: reqCount(u.prompt_tokens),
+                          outputTokens: reqCount(u.completion_tokens),
+                        });
+                  if (delegationReservedUsd > 0 || actualCost > 0) {
                     reconcileDelegationSpend(
                       key,
                       'llm',
                       delegationReservedUsd,
-                      u.cost,
+                      actualCost,
                     );
-                  } else if (delegationReservedUsd === 0) {
+                  } else {
                     recordDelegationSpend(key, 'llm', 0);
                   }
                 }
@@ -759,14 +799,15 @@ export async function handleLlmChatCompletions(c: Context): Promise<Response> {
       if (activeDelegation) {
         const key =
           delegationSpendLedgerKey ?? delegationSpendKey(activeDelegation);
-        if (typeof usage.cost === 'number') {
-          reconcileDelegationSpend(
-            key,
-            'llm',
-            delegationReservedUsd,
-            usage.cost,
-          );
-        }
+        const actualCost =
+          typeof usage.cost === 'number'
+            ? usage.cost
+            : estimateLlmActualCostUsd({
+                model: reqBody.model,
+                inputTokens: reqCount(usage.prompt_tokens),
+                outputTokens: reqCount(usage.completion_tokens),
+              });
+        reconcileDelegationSpend(key, 'llm', delegationReservedUsd, actualCost);
       }
     }
 
@@ -1267,6 +1308,7 @@ function responsesUsage(u: Json): GatewayUsage {
  */
 export class UsageTracker {
   private raw: Json | undefined;
+  private finalSeen = false;
 
   constructor(private readonly wire: GatewayWire) {}
 
@@ -1277,6 +1319,7 @@ export class UsageTracker {
         this.merge(event.message.usage);
       } else if (event.type === 'message_delta') {
         this.merge(event.usage);
+        if (isObj(event.usage)) this.finalSeen = true;
       }
       return;
     }
@@ -1287,11 +1330,29 @@ export class UsageTracker {
       isObj(event.response.usage)
     ) {
       this.raw = event.response.usage;
+      if (
+        event.type === 'response.completed' ||
+        event.type === 'response.incomplete'
+      ) {
+        this.finalSeen = true;
+      }
     }
   }
 
   onJson(body: Json | undefined): void {
-    if (body && isObj(body.usage)) this.raw = body.usage;
+    if (body && isObj(body.usage)) {
+      this.raw = body.usage;
+      this.finalSeen = true;
+    }
+  }
+
+  /**
+   * True only when final provider usage was observed (a whole JSON response,
+   * Anthropic `message_delta`, or OpenAI `response.completed`), rather than
+   * interim streaming counts such as Anthropic `message_start`.
+   */
+  hasFinalUsage(): boolean {
+    return this.finalSeen;
   }
 
   usage(): GatewayUsage | undefined {
@@ -1414,7 +1475,15 @@ interface WireCallOptions {
   countOnly?: boolean;
 }
 
-/** One authenticated, parsed call. */
+/**
+ * True only for upstream HTTP status codes that confirm the provider rejected
+ * the request before billing tokens (4xx except 408 Request Timeout). Network
+ * errors, client aborts, and 5xx timeouts have ambiguous billing outcomes and
+ * must retain the pre-flight reservation.
+ */
+export function isConfirmedUnbilledUpstreamStatus(status: number): boolean {
+  return status >= 400 && status < 500 && status !== 408;
+}
 interface WireCall {
   c: Context;
   wire: GatewayWire;
@@ -1428,6 +1497,7 @@ interface WireCall {
   model: string | undefined;
   stream: boolean;
   hasTools: boolean;
+  maxOutputTokens: number | undefined;
   /** Every content part of the request: the parsed ones, then the rest. */
   parts: ContentPart[];
   countOnly: boolean;
@@ -1491,6 +1561,7 @@ export function readWireRequest(
   model: string | undefined;
   stream: boolean;
   hasTools: boolean;
+  maxOutputTokens: number | undefined;
   refused: string | undefined;
   parts: ContentPart[];
 } {
@@ -1500,11 +1571,20 @@ export function readWireRequest(
   }
   const parsed = parseRequest(wire, decoded);
   const { body } = parsed;
+  const maxOutputTokens =
+    typeof body.max_output_tokens === 'number'
+      ? body.max_output_tokens
+      : typeof body.max_completion_tokens === 'number'
+        ? body.max_completion_tokens
+        : typeof body.max_tokens === 'number'
+          ? body.max_tokens
+          : undefined;
   // Read before `unreadRequestText` blanks the parts in `body`.
   const facts = {
     model: typeof body.model === 'string' ? body.model : undefined,
     stream: body.stream === true,
     hasTools: body.tools !== undefined,
+    maxOutputTokens,
     refused: refusedRequestField(wire, body),
   };
   const parts: ContentPart[] = [...parsed.current, ...parsed.history].map(
@@ -1626,6 +1706,7 @@ async function readWireCall(
     model: request.model,
     stream: request.stream,
     hasTools: request.hasTools,
+    maxOutputTokens: request.maxOutputTokens,
     parts: request.parts,
     countOnly: opts.countOnly === true,
     activeDelegation: delRes.delegation,
@@ -1730,9 +1811,15 @@ async function checkWireRequest(call: WireCall): Promise<Response | null> {
     }
   }
   if (call.activeDelegation && !call.countOnly) {
+    const estimatedUsd = estimateLlmMaxCostUsd({
+      model: call.model,
+      promptChars: call.parts.reduce((sum, p) => sum + p.value.length, 0),
+      maxOutputTokens: call.maxOutputTokens,
+    });
     const delSpend = checkDelegationLlmSpend({
       activeDelegation: call.activeDelegation,
       actingOrgId: cfg?.organizationId,
+      estimatedUsd,
     });
     if (!delSpend.allowed) {
       return wireError(
@@ -1773,6 +1860,8 @@ async function forwardWire(
     );
     return { upstream };
   } catch (err) {
+    // Keep the pre-flight reservation on network/timeout errors: the upstream
+    // provider may still have executed and billed the request.
     return wireError(
       c,
       wire,
@@ -1828,7 +1917,7 @@ class InboundLeg {
    * Meter the call; the tokens were billed whatever the check decides. Sent
    * to management only with a dollar figure (`shouldMeter`).
    */
-  meter(): void {
+  meter(opts?: { failed?: boolean }): void {
     const u = this.usage.usage();
     recordCompletionSeen(!!u);
     if (u && shouldMeter(u)) {
@@ -1836,15 +1925,33 @@ class InboundLeg {
         model: this.call.model ?? 'unknown',
         ...u,
       });
-      if (this.call.activeDelegation && typeof u.costUsd === 'number') {
-        reconcileDelegationSpend(
-          this.call.delegationSpendLedgerKey ??
-            delegationSpendKey(this.call.activeDelegation),
-          'llm',
-          this.call.delegationReservedUsd ?? 0,
-          u.costUsd,
-        );
-      }
+    }
+    // Reconcile delegation spend ONLY on final provider usage from a completed
+    // response/stream. If a stream failed/cancelled or ended without final
+    // usage (e.g. only Anthropic `message_start` arrived), keep the conservative
+    // pre-flight reservation so billed tokens cannot slip past the cap.
+    if (
+      u &&
+      this.call.activeDelegation &&
+      opts?.failed !== true &&
+      this.usage.hasFinalUsage()
+    ) {
+      const actualCost =
+        typeof u.costUsd === 'number'
+          ? u.costUsd
+          : estimateLlmActualCostUsd({
+              model: this.call.model,
+              inputTokens: u.promptTokens,
+              outputTokens: u.completionTokens,
+            });
+      reconcileDelegationSpend(
+        this.call.delegationSpendLedgerKey ??
+          delegationSpendKey(this.call.activeDelegation),
+        'llm',
+        this.call.delegationReservedUsd ?? 0,
+        actualCost,
+      );
+      this.call.delegationReservedUsd = 0;
     }
   }
 
@@ -1907,7 +2014,7 @@ function relayLive(
     onEnd: async (failed) => {
       try {
         leg.assembler.push(Buffer.alloc(0), true);
-        leg.meter();
+        leg.meter({ failed });
         const { parts, checks } = await leg.evaluate();
         await leg.record(parts, checks, { streamMode: 'passthrough', failed });
       } finally {
@@ -2094,6 +2201,21 @@ async function handleWireCall(
     const contentType =
       upstream.headers.get('content-type') ?? 'application/json';
     if (!upstream.ok || opts.countOnly) {
+      if (
+        !upstream.ok &&
+        isConfirmedUnbilledUpstreamStatus(upstream.status) &&
+        call.delegationReservedUsd &&
+        call.delegationReservedUsd > 0 &&
+        call.delegationSpendLedgerKey
+      ) {
+        reconcileDelegationSpend(
+          call.delegationSpendLedgerKey,
+          'llm',
+          call.delegationReservedUsd,
+          0,
+        );
+        call.delegationReservedUsd = 0;
+      }
       // Errors and token counts are relayed as the provider sent them.
       return new Response(await upstream.text(), {
         status: upstream.status,

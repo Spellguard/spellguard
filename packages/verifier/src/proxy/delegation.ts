@@ -24,6 +24,7 @@
  */
 
 import {
+  type AuditCommitment,
   DEFAULT_DELEGATION_TTL_MS,
   type DataClassification,
   type DelegationActor,
@@ -40,6 +41,7 @@ import {
 import { getSessionPublicKey, signWithSessionKey } from '@spellguard/ctls';
 import { verify as verifyEd25519 } from '@spellguard/ctls/crypto';
 import { getAgentPolicies } from '../management/policy-cache';
+import { markUnverifiable } from './archive-seal';
 import { selectModelTrafficBindings } from './model-traffic-selection';
 import {
   type PolicyCheckResult,
@@ -111,16 +113,53 @@ function delegationCacheKey(correlationId: string, agentId: string): string {
   return `${correlationId}\0${agentId}`;
 }
 
+export interface DelegationSpendEntry {
+  llm: number;
+  transaction: number;
+  api: number;
+  expiresAt: number;
+}
+
+export interface DelegationStateSnapshot {
+  v: 1;
+  cache: Array<{ key: string; payload: DelegationPayload }>;
+  spend: Array<{ key: string; entry: DelegationSpendEntry }>;
+}
+
+/**
+ * Optional durable persistence hook (wired by `VerifierState` DO on Cloudflare
+ * Workers, #2842) so active delegation context and spend balances survive DO
+ * eviction and worker redeploys without requiring a new DO class migration.
+ */
+export interface DelegationStatePersistenceHook {
+  onCachePut?: (key: string, payload: DelegationPayload) => void;
+  onCacheDelete?: (key: string) => void;
+  onSpendPut?: (key: string, entry: DelegationSpendEntry) => void;
+  onSpendDelete?: (key: string) => void;
+}
+
+let persistenceHook: DelegationStatePersistenceHook | null = null;
+
+export function setDelegationStatePersistenceHook(
+  hook: DelegationStatePersistenceHook | null,
+): void {
+  persistenceHook = hook;
+}
+
 function evictExpiredCache(nowMs: number): void {
   if (activeDelegationCache.size <= MAX_CACHE_ENTRIES) return;
   for (const [k, v] of activeDelegationCache) {
-    if (nowMs >= v.exp) activeDelegationCache.delete(k);
+    if (nowMs >= v.exp) {
+      activeDelegationCache.delete(k);
+      persistenceHook?.onCacheDelete?.(k);
+    }
   }
   // If still above cap after removing expired entries, drop oldest entries.
   while (activeDelegationCache.size > MAX_CACHE_ENTRIES) {
     const first = activeDelegationCache.keys().next();
     if (first.done) break;
     activeDelegationCache.delete(first.value);
+    persistenceHook?.onCacheDelete?.(first.value);
   }
 }
 
@@ -139,11 +178,12 @@ export function recordDelegationForRecipient(
   evictExpiredCache(now);
   const key = delegationCacheKey(correlationId, recipientAgentId);
   const existing = activeDelegationCache.get(key);
-  if (existing && now < existing.exp) {
-    activeDelegationCache.set(key, mergeDelegationPayloads(existing, payload));
-  } else {
-    activeDelegationCache.set(key, payload);
-  }
+  const next =
+    existing && now < existing.exp
+      ? mergeDelegationPayloads(existing, payload)
+      : payload;
+  activeDelegationCache.set(key, next);
+  persistenceHook?.onCachePut?.(key, next);
 }
 
 export function getCachedDelegation(
@@ -156,6 +196,7 @@ export function getCachedDelegation(
   if (!entry) return null;
   if (nowMs >= entry.exp) {
     activeDelegationCache.delete(key);
+    persistenceHook?.onCacheDelete?.(key);
     return null;
   }
   return entry;
@@ -167,14 +208,7 @@ export function getCachedDelegation(
 
 export type DelegationSpendKind = 'llm' | 'transaction' | 'api';
 
-interface SpendEntry {
-  llm: number;
-  transaction: number;
-  api: number;
-  expiresAt: number;
-}
-
-const spendLedger = new Map<string, SpendEntry>();
+const spendLedger = new Map<string, DelegationSpendEntry>();
 
 /**
  * Stable Verifier-generated ledger key for a delegation chain. Uses `rootJti`
@@ -204,6 +238,7 @@ export function recordDelegationSpend(
   }
   entry[kind] += amountUsd;
   entry.expiresAt = Math.max(entry.expiresAt, now + ttlMs);
+  persistenceHook?.onSpendPut?.(ledgerKey, { ...entry });
   return entry[kind];
 }
 
@@ -252,6 +287,7 @@ export function reconcileDelegationSpend(
   }
   entry[kind] = Math.max(0, entry[kind] - safeReserved + safeActual);
   entry.expiresAt = Math.max(entry.expiresAt, now + ttlMs);
+  persistenceHook?.onSpendPut?.(ledgerKey, { ...entry });
   return entry[kind];
 }
 
@@ -264,9 +300,94 @@ export function getDelegationSpend(
   if (!entry) return 0;
   if (nowMs >= entry.expiresAt) {
     spendLedger.delete(ledgerKey);
+    persistenceHook?.onSpendDelete?.(ledgerKey);
     return 0;
   }
   return entry[kind];
+}
+
+/** Export all unexpired delegation cache and spend ledger entries (#2842). */
+export function exportDelegationSnapshot(
+  nowMs: number = Date.now(),
+): DelegationStateSnapshot {
+  const cache: DelegationStateSnapshot['cache'] = [];
+  for (const [key, payload] of activeDelegationCache) {
+    if (nowMs < payload.exp) cache.push({ key, payload });
+  }
+  const spend: DelegationStateSnapshot['spend'] = [];
+  for (const [key, entry] of spendLedger) {
+    if (nowMs < entry.expiresAt) spend.push({ key, entry: { ...entry } });
+  }
+  return { v: 1, cache, spend };
+}
+
+/** Restore unexpired delegation cache and spend ledger entries from durable storage (#2842). */
+export function restoreDelegationSnapshot(
+  snapshot: DelegationStateSnapshot | null | undefined,
+  nowMs: number = Date.now(),
+): { cacheRestored: number; spendRestored: number } {
+  if (!snapshot || snapshot.v !== 1) {
+    return { cacheRestored: 0, spendRestored: 0 };
+  }
+  let cacheRestored = 0;
+  for (const item of snapshot.cache ?? []) {
+    if (item?.key && item.payload && nowMs < item.payload.exp) {
+      const existing = activeDelegationCache.get(item.key);
+      activeDelegationCache.set(
+        item.key,
+        existing && nowMs < existing.exp
+          ? mergeDelegationPayloads(existing, item.payload)
+          : item.payload,
+      );
+      cacheRestored++;
+    }
+  }
+  let spendRestored = 0;
+  for (const item of snapshot.spend ?? []) {
+    if (item?.key && item.entry && nowMs < item.entry.expiresAt) {
+      const existing = spendLedger.get(item.key);
+      if (existing && nowMs < existing.expiresAt) {
+        spendLedger.set(item.key, {
+          llm: Math.max(existing.llm, item.entry.llm),
+          transaction: Math.max(existing.transaction, item.entry.transaction),
+          api: Math.max(existing.api, item.entry.api),
+          expiresAt: Math.max(existing.expiresAt, item.entry.expiresAt),
+        });
+      } else {
+        spendLedger.set(item.key, { ...item.entry });
+      }
+      spendRestored++;
+    }
+  }
+  return { cacheRestored, spendRestored };
+}
+
+/** Evict expired cache and spend ledger entries, returning deleted keys (#2842). */
+export function evictExpiredDelegationState(
+  nowMs: number = Date.now(),
+  opts?: { notifyHook?: boolean },
+): {
+  expiredCacheKeys: string[];
+  expiredSpendKeys: string[];
+} {
+  const notifyHook = opts?.notifyHook !== false;
+  const expiredCacheKeys: string[] = [];
+  for (const [key, payload] of activeDelegationCache) {
+    if (nowMs >= payload.exp) {
+      activeDelegationCache.delete(key);
+      if (notifyHook) persistenceHook?.onCacheDelete?.(key);
+      expiredCacheKeys.push(key);
+    }
+  }
+  const expiredSpendKeys: string[] = [];
+  for (const [key, entry] of spendLedger) {
+    if (nowMs >= entry.expiresAt) {
+      spendLedger.delete(key);
+      if (notifyHook) persistenceHook?.onSpendDelete?.(key);
+      expiredSpendKeys.push(key);
+    }
+  }
+  return { expiredCacheKeys, expiredSpendKeys };
 }
 
 /** Test helper: reset all in-memory delegation caches & spend ledgers. */
@@ -274,6 +395,7 @@ export function clearDelegationState(): void {
   activeDelegationCache.clear();
   spendLedger.clear();
   trustedPeerKeys.clear();
+  persistenceHook = null;
 }
 
 // ────────────────────────────────────────────────────────────────────
@@ -1054,6 +1176,46 @@ export interface ActionConstraintDecision {
 }
 
 /**
+ * Build an ingestible, content-free AuditCommitment for cross-org ancestor
+ * audit rows: `markUnverifiable(..., 'none')` assigns a non-empty random
+ * 64-hex `hash` (accepted by Management log ingestion without exposing a
+ * guessable raw payload hash), labels `metadata.seal` as
+ * `{ archive: 'none', commitment: 'unverifiable' }`, and leaves
+ * `archiveWriteOf(commitment)` unset so the reporter never attaches an
+ * `archiveRef` pointing to the downstream org's content.
+ */
+export function buildCrossOrgAncestorAuditCommitment(
+  base: AuditCommitment,
+): AuditCommitment {
+  const commitment: AuditCommitment = {
+    messageId: base.messageId,
+    hash: '',
+    sender: base.sender,
+    recipient: base.recipient,
+    timestamp: base.timestamp,
+    attestationLevel: base.attestationLevel,
+    ...(base.correlationId ? { correlationId: base.correlationId } : {}),
+  };
+  markUnverifiable(commitment, 'none');
+  return commitment;
+}
+
+/**
+ * Strip raw content quotes and redaction spans from cross-org ancestor audit
+ * checks so an upstream org sees which policy fired and its decision without
+ * receiving raw downstream payload text.
+ */
+export function sanitizeCrossOrgAuditChecks(
+  checks: PolicyCheckResult[],
+): PolicyCheckResult[] {
+  return checks.map((check) => ({
+    ...check,
+    detections: check.detections.map(({ message: _msg, ...rest }) => rest),
+    redactionMetadata: undefined,
+  }));
+}
+
+/**
  * Enforce Phase-3 action-mapped delegation constraints (`readOnly`,
  * `requireHumanApproval`, `maxTransactionUsd`, `maxApiSpendUsd`) on a tool
  * invocation input check. Fails closed on unclassified/unmetered tools whenever
@@ -1064,15 +1226,34 @@ export function evaluateDelegationToolAction(params: {
   actingOrgId?: string;
   toolName: string;
   toolMeta?: ToolActionMetadata;
+  /**
+   * True ONLY when `toolMeta.readOnly` / `toolMeta.humanApproved` came from
+   * Verifier-authenticated proxy provenance (never caller-controlled body
+   * fields authenticated only by the agent's own Bearer token, and never bare
+   * tool-name matching) (#2844).
+   */
+  trustedMetadata?: boolean;
 }): ActionConstraintDecision {
-  const { activeDelegation, actingOrgId, toolName, toolMeta } = params;
+  const {
+    activeDelegation,
+    actingOrgId,
+    toolName,
+    toolMeta,
+    trustedMetadata = false,
+  } = params;
   if (!activeDelegation) return { allowed: true };
 
   const crossOrg = hasCrossOrgAncestor(activeDelegation, actingOrgId);
   const { constraints } = activeDelegation;
   const spendKey = delegationSpendKey(activeDelegation);
+  // Only honor `readOnly: true` and `humanApproved: true` when backed by
+  // Verifier-authenticated proxy provenance (never direct caller self-
+  // attestation or unverified tool-name matching).
   const isExplicitReadOnly =
-    toolMeta?.readOnly === true && toolMeta?.mutating !== true;
+    trustedMetadata &&
+    toolMeta?.readOnly === true &&
+    toolMeta?.mutating !== true;
+  const isHumanApproved = trustedMetadata && toolMeta?.humanApproved === true;
 
   if (constraints.readOnly === true && !isExplicitReadOnly) {
     const detailedError = `Blocked by delegation constraint: read-only mode forbids mutating or unclassified tool "${toolName}"`;
@@ -1093,7 +1274,7 @@ export function evaluateDelegationToolAction(params: {
   if (
     constraints.requireHumanApproval === true &&
     (!isExplicitReadOnly || isTransactional) &&
-    toolMeta?.humanApproved !== true
+    !isHumanApproved
   ) {
     const detailedError = `Blocked by delegation constraint: human approval required for tool "${toolName}"`;
     return {
@@ -1178,17 +1359,117 @@ export function evaluateDelegationToolAction(params: {
 }
 
 /**
+ * Conservative USD-per-1M-token pricing table (high-water marks) for computing
+ * a defensible pre-flight LLM spend upper bound before forwarding upstream
+ * (#2844). Unrecognized models fall back to the conservative ceiling so a new
+ * or expensive model can never silently under-reserve.
+ */
+interface ModelRatePerMillion {
+  inputUsd: number;
+  outputUsd: number;
+}
+
+const DEFAULT_CONSERVATIVE_MODEL_RATE: ModelRatePerMillion = {
+  inputUsd: 15,
+  outputUsd: 60,
+};
+
+function modelRateFor(model: string | undefined): ModelRatePerMillion {
+  if (!model) return DEFAULT_CONSERVATIVE_MODEL_RATE;
+  const m = model.toLowerCase();
+  if (
+    m.includes('gpt-4o-mini') ||
+    m.includes('gpt-4.1-mini') ||
+    m.includes('gpt-5-mini')
+  ) {
+    return { inputUsd: 0.6, outputUsd: 2.4 };
+  }
+  if (m.includes('gpt-4.1-nano') || m.includes('gpt-5-nano')) {
+    return { inputUsd: 0.2, outputUsd: 0.8 };
+  }
+  if (m.includes('claude-') && m.includes('haiku')) {
+    return { inputUsd: 1.0, outputUsd: 5.0 };
+  }
+  if (m.includes('gemini-') && m.includes('flash-lite')) {
+    return { inputUsd: 0.15, outputUsd: 0.6 };
+  }
+  if (m.includes('gemini-') && m.includes('flash')) {
+    return { inputUsd: 0.5, outputUsd: 3.0 };
+  }
+  if (m.includes('claude-') && m.includes('sonnet')) {
+    return { inputUsd: 3.5, outputUsd: 18.0 };
+  }
+  if (m.includes('claude-') && m.includes('opus')) {
+    return { inputUsd: 15.0, outputUsd: 75.0 };
+  }
+  if (m.includes('gpt-4o') || m.includes('gpt-4.1') || m.includes('gpt-5')) {
+    return { inputUsd: 5.0, outputUsd: 20.0 };
+  }
+  if (m.includes('o1') || m.includes('o3') || m.includes('o4')) {
+    return { inputUsd: 15.0, outputUsd: 60.0 };
+  }
+  if (m.includes('gemini-') && m.includes('pro')) {
+    return { inputUsd: 2.5, outputUsd: 15.0 };
+  }
+  return DEFAULT_CONSERVATIVE_MODEL_RATE;
+}
+
+const DEFAULT_FALLBACK_MAX_OUTPUT_TOKENS = 4096;
+const MIN_LLM_RESERVE_USD = 0.001;
+
+/**
+ * Compute a conservative pre-flight USD upper bound for an LLM request from
+ * its model, prompt length (chars), and explicit `max_tokens` ceiling (#2844).
+ */
+export function estimateLlmMaxCostUsd(params: {
+  model?: string;
+  promptChars: number;
+  maxOutputTokens?: number;
+}): number {
+  const rate = modelRateFor(params.model);
+  const inputTokens = Math.max(
+    1,
+    Math.ceil(Math.max(0, params.promptChars) / 3),
+  );
+  const outputTokens =
+    typeof params.maxOutputTokens === 'number' &&
+    Number.isFinite(params.maxOutputTokens) &&
+    params.maxOutputTokens > 0
+      ? Math.min(params.maxOutputTokens, 128_000)
+      : DEFAULT_FALLBACK_MAX_OUTPUT_TOKENS;
+  const usd =
+    (inputTokens * rate.inputUsd + outputTokens * rate.outputUsd) / 1_000_000;
+  return Math.max(MIN_LLM_RESERVE_USD, Number(usd.toFixed(6)));
+}
+
+/**
+ * Fallback cost estimate from reported token counts when a provider returns a
+ * 200 completion with token usage but omits an authoritative dollar `cost`.
+ */
+export function estimateLlmActualCostUsd(params: {
+  model?: string;
+  inputTokens: number;
+  outputTokens: number;
+}): number {
+  const rate = modelRateFor(params.model);
+  const safeIn = Math.max(0, params.inputTokens);
+  const safeOut = Math.max(0, params.outputTokens);
+  const usd = (safeIn * rate.inputUsd + safeOut * rate.outputUsd) / 1_000_000;
+  return Number(usd.toFixed(6));
+}
+
+/**
  * Default pre-flight reservation (USD) held against a delegation's
- * `maxLlmSpendUsd` cap while an upstream LLM call is in flight, then
- * reconciled against authoritative usage on completion.
+ * `maxLlmSpendUsd` cap when no model/prompt estimate was provided.
  */
 const DEFAULT_LLM_RESERVE_USD = 0.01;
 
 /**
  * Enforce and atomically reserve Phase-3 `maxLlmSpendUsd` before forwarding an
- * LLM gateway call under an active delegation (#2813). Returns the reserved
- * amount (or 0 if no cap is active) so the caller can reconcile with actual
- * usage once the completion finishes.
+ * LLM gateway call under an active delegation (#2813, #2844). When
+ * `estimatedUsd` is provided (from `estimateLlmMaxCostUsd`), the call is
+ * refused before forwarding if `spent + estimatedUsd > cap` so a single
+ * expensive call cannot blow past the cap.
  */
 export function checkDelegationLlmSpend(params: {
   activeDelegation: DelegationPayload | null;
@@ -1213,12 +1494,13 @@ export function checkDelegationLlmSpend(params: {
         : `Delegation LLM spend limit exceeded ($${spent.toFixed(4)} / $${cap.toFixed(4)})`,
     };
   }
-  const desiredReserve =
+  const hasExplicitEstimate =
     typeof params.estimatedUsd === 'number' &&
     Number.isFinite(params.estimatedUsd) &&
-    params.estimatedUsd > 0
-      ? params.estimatedUsd
-      : Math.min(DEFAULT_LLM_RESERVE_USD, Math.max(0, cap - spent));
+    params.estimatedUsd > 0;
+  const desiredReserve = hasExplicitEstimate
+    ? (params.estimatedUsd as number)
+    : Math.min(DEFAULT_LLM_RESERVE_USD, Math.max(0, cap - spent));
   const reserved = tryReserveDelegationSpend(
     ledgerKey,
     'llm',
@@ -1232,7 +1514,7 @@ export function checkDelegationLlmSpend(params: {
       reasonCode: 'delegation-llm-spend-limit',
       error: crossOrg
         ? OPAQUE_UPSTREAM_DENY_MESSAGE
-        : `Delegation LLM spend limit exceeded ($${reserved.spentUsd.toFixed(4)} / $${cap.toFixed(4)})`,
+        : `Delegation LLM spend limit exceeded (estimated $${desiredReserve.toFixed(4)} + spent $${reserved.spentUsd.toFixed(4)} > $${cap.toFixed(4)})`,
     };
   }
   return { allowed: true, reservedUsd: desiredReserve, ledgerKey };

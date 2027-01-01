@@ -26,6 +26,7 @@ import { archiveLegContent } from './archive-seal';
 import {
   OPAQUE_UPSTREAM_DENY_MESSAGE,
   type ToolActionMetadata,
+  buildCrossOrgAncestorAuditCommitment,
   buildDelegationAuditMetadata,
   buildDelegationConstraintDenyCheck,
   buildOpaqueUpstreamPolicyDenyCheck,
@@ -34,6 +35,7 @@ import {
   evaluateTransitiveAncestorPolicies,
   reconcileDelegationSpend,
   resolveActiveDelegation,
+  sanitizeCrossOrgAuditChecks,
   tryReserveDelegationSpend,
 } from './delegation';
 import {
@@ -84,6 +86,12 @@ export interface ToolCheckRequest {
   agentPolicies: ResolvedPolicyConfig;
   via: ToolCheckRoute;
   origin: ToolCallOrigin;
+  /**
+   * True ONLY when the Verifier cryptographically authenticated that the
+   * request came from a trusted MCP Guard proxy outside the acting agent's
+   * trust boundary (never derived solely from caller-supplied body fields).
+   */
+  trustedMcpProvenance?: boolean;
 }
 
 export interface ToolCheckOutcome {
@@ -177,6 +185,9 @@ export async function checkToolCall(
 
   // Phase 3: Enforce action-mapped delegation constraints (`readOnly`,
   // `requireHumanApproval`, `maxTransactionUsd`, `maxApiSpendUsd`) on input (#2813).
+  // Require Verifier-authenticated MCP proxy provenance (`trustedMcpProvenance`)
+  // so a delegated agent holding its own Bearer token cannot self-attest
+  // `readOnly` or `humanApproved` by forging `platform`/`annotations` (#2844).
   const actionDecision =
     phase === 'input'
       ? evaluateDelegationToolAction({
@@ -184,6 +195,10 @@ export async function checkToolCall(
           actingOrgId: agentPolicies.organizationId,
           toolName,
           toolMeta: request.toolMeta,
+          trustedMetadata:
+            request.trustedMcpProvenance === true &&
+            request.via === 'mcp' &&
+            request.origin === 'mcp',
         })
       : { allowed: true };
 
@@ -374,6 +389,7 @@ export async function checkToolCall(
   }
 
   // Record detailed ancestor policy checks strictly in each ancestor's own audit log.
+  const crossOrgCommitment = buildCrossOrgAncestorAuditCommitment(commitment);
   const rootAncestorId = activeDelegation?.act[0]?.agentId;
   if (
     !actionDecision.allowed &&
@@ -383,7 +399,7 @@ export async function checkToolCall(
     const reasonCode =
       actionDecision.reasonCode ?? 'delegation-constraint-denied';
     reportBilateralEvent(
-      commitment,
+      crossOrgCommitment,
       'block',
       [
         buildDelegationConstraintDenyCheck(
@@ -405,9 +421,9 @@ export async function checkToolCall(
   }
   for (const rec of transitiveResult.ancestorAuditRecords) {
     reportBilateralEvent(
-      commitment,
+      rec.crossOrg ? crossOrgCommitment : commitment,
       resolveResponseLevel(rec.checks.map((c) => c.responseLevel)),
-      rec.checks,
+      rec.crossOrg ? sanitizeCrossOrgAuditChecks(rec.checks) : rec.checks,
       direction,
       rec.ancestorAgentId,
       'delegation-policy-check',

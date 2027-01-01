@@ -42,8 +42,11 @@ const BASELINE_NAMES = [
 
 export const RESERVED_PREFIX = 'SPELLGUARD_';
 
+const RESERVED_EXACT_NAMES = new Set(['MCP_GUARD_TRUSTED_SECRET']);
+
 export function isReservedName(name: string): boolean {
-  return name.toUpperCase().startsWith(RESERVED_PREFIX);
+  const upper = name.toUpperCase();
+  return upper.startsWith(RESERVED_PREFIX) || RESERVED_EXACT_NAMES.has(upper);
 }
 
 /** A valid environment variable name for `--pass-env`. */

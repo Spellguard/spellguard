@@ -102,12 +102,33 @@ export function parseBatchVerdict(
   return parsed;
 }
 
+const MCP_GUARD_SECRET_HEADER = 'X-Spellguard-Mcp-Guard-Secret';
+
+/**
+ * Only use an explicitly provided `guardSecret` on isolated, operator-controlled
+ * Guard instances — never read an ambient environment variable so local stdio
+ * proxies cannot accidentally opt in or expose a deployment-wide secret.
+ */
+function resolveGuardSecret(explicit?: string): string | undefined {
+  const trimmed = explicit?.trim();
+  return trimmed || undefined;
+}
+
 export class EvaluateClient {
   private readonly verdicts: VerdictClient;
 
   constructor(
     private authClient: AuthClient,
-    private options: { failOpen: boolean; timeout: number },
+    private options: {
+      failOpen: boolean;
+      timeout: number;
+      /**
+       * Optional shared secret proving to the Verifier that this request came
+       * from a trusted MCP Guard proxy outside the acting agent's trust
+       * boundary (#2844).
+       */
+      guardSecret?: string;
+    },
   ) {
     // The one signed-request client (`@spellguard/ctls`), on the guard's
     // proxy-connect session: a 401 on an old token reconnects, and a
@@ -121,7 +142,13 @@ export class EvaluateClient {
         keys: () => authClient.getVerifierKeys(),
         refreshKeys: () => authClient.refreshVerifierKeys(),
       },
-      { timeout: options.timeout },
+      {
+        timeout: options.timeout,
+        extraHeaders: (): Record<string, string> => {
+          const secret = resolveGuardSecret(this.options.guardSecret);
+          return secret ? { [MCP_GUARD_SECRET_HEADER]: secret } : {};
+        },
+      },
     );
   }
 

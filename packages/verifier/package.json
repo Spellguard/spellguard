@@ -6,6 +6,7 @@
   "exports": {
     "./app": "./src/app.ts",
     "./proxy/router": "./src/proxy/router.ts",
+    "./proxy/delegation": "./src/proxy/delegation.ts",
     "./proxy/unilateral-router": "./src/proxy/unilateral-router.ts",
     "./proxy/policy-evaluator": "./src/proxy/policy-evaluator.ts",
     "./proxy/policy-evaluator-types": "./src/proxy/policy-evaluator-types.ts",

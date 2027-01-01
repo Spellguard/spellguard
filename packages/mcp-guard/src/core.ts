@@ -7,6 +7,7 @@
 
 export {
   CORRELATION_ID_META_KEY,
+  DELEGATION_TOKEN_META_KEY,
   McpGuard,
   type McpGuardOptions,
 } from './guard';

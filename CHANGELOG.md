@@ -9,6 +9,46 @@ in any minor version bump — see the release notes for details.
 
 ## [Unreleased]
 
+## [0.6.1] - 2027-01-01
+
+Hardens transitive policy enforcement across Cloudflare Durable Object
+evictions, automatic SDK and MCP Guard propagation, tool metadata provenance,
+LLM spend reservations, and dashboard authoring guardrails.
+
+### Fixed
+
+- **Cloudflare Verifier DO persistence for transitive delegation (#2842, #2846).**
+  Persists the active delegation cache (`del:cache:*`) and cumulative spend
+  ledgers (`del:spend:*`) in `VerifierState` Durable Object storage across
+  cold starts and evictions, with bounded 128-key chunked cleanup during alarm
+  sweeps.
+
+- **Automatic delegation context propagation in SDK & MCP Guard (#2843, #2846).**
+  Exports `getDelegationHeaders()` and `getDelegationMeta()` from
+  `@spellguard/client`, injects `X-Spellguard-Delegation` at the HTTP
+  transport boundary in `generateText` / `streamText` strictly for the
+  configured Verifier/gateway origin (with same-origin redirect guards), and
+  forwards `ai.spellguard/delegationToken` from MCP `tools/call` `_meta` in
+  `@spellguard/mcp-guard` across outbound, inbound, and batch channel-read
+  evaluations.
+
+- **MCP metadata provenance, cross-org audit isolation, and LLM spend upper bounds (#2844, #2846).**
+  Requires Verifier-authenticated MCP Guard provenance
+  (`X-Spellguard-Mcp-Guard-Secret` on isolated proxies, stripped from child
+  server environments and never followed across redirects) before `readOnlyHint`
+  can relax `readOnly` or `requireHumanApproval` constraints; replaces cached
+  tool annotations atomically on `tools/list` refreshes; marks cross-org
+  ancestor audit rows unverifiable with no downstream archive access; enforces
+  linear pre-flight LLM spend upper bounds from decoded (including gzipped)
+  wire requests, releasing reservations only on confirmed unbilled `4xx`
+  responses and reconciling only against final provider usage.
+
+- **Custom Rego `Cross-Org` authoring guardrail (#2845, #2846).**
+  Adds a dashboard advisory and live warning callout when authoring or editing
+  a custom Rego (`dsl`) policy set to `Cross-Org` that references org-local
+  inputs (`input.tool`, `input.agent`, `input.identity`, `input.sender`,
+  `input.recipient`).
+
 ## [0.6.0] - 2026-12-31
 
 Adds hybrid transitive policy enforcement across multi-agent delegations,
