@@ -47,6 +47,8 @@ export interface EvaluateRequest {
   content: ContentItem[];
   /** The conversation the call belongs to, when the MCP host named one. */
   correlationId?: string;
+  /** Optional Verifier-signed delegation token propagated via MCP `_meta` (#2843). */
+  delegationToken?: string;
   /** Optional MCP tool annotations (`readOnlyHint`, `destructiveHint`) for Phase-3 delegation enforcement. */
   annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean };
 }
@@ -58,6 +60,8 @@ export interface EvaluateBatchRequest {
   batch: true;
   /** As on a single request; applies to every message. */
   correlationId?: string;
+  /** Optional Verifier-signed delegation token for every message in the batch (#2843). */
+  delegationToken?: string;
   messages: Array<{
     messageId: string;
     content: ContentItem[];

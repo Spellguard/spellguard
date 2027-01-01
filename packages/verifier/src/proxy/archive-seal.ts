@@ -432,7 +432,7 @@ function randomHex(): string {
  * A commitment nobody can check: a random value, labelled `unverifiable`, in
  * place of a plain hash that would let a reader test guesses.
  */
-function markUnverifiable(
+export function markUnverifiable(
   commitment: AuditCommitment,
   archive: RecordSealState['archive'],
 ): void {

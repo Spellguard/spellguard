@@ -66,11 +66,27 @@ function tooLarge(
  */
 export const CORRELATION_ID_META_KEY = 'ai.spellguard/correlationId';
 
+/**
+ * The meta key an MCP host may set on a `tools/call` request to forward the
+ * Verifier-signed transitive delegation token (`sgdel1...`) to `/v1/mcp/evaluate`
+ * (#2843).
+ */
+export const DELEGATION_TOKEN_META_KEY = 'ai.spellguard/delegationToken';
+
 /** The correlation id a `tools/call` request's `_meta` names, if any. */
 function correlationIdOf(meta: unknown): string | undefined {
   if (meta === null || typeof meta !== 'object') return undefined;
   const value = (meta as Record<string, unknown>)[CORRELATION_ID_META_KEY];
   return typeof value === 'string' && value.length > 0 && value.length <= 200
+    ? value
+    : undefined;
+}
+
+/** The Verifier-signed delegation token a `tools/call` request's `_meta` carries, if any. */
+function delegationTokenOf(meta: unknown): string | undefined {
+  if (meta === null || typeof meta !== 'object') return undefined;
+  const value = (meta as Record<string, unknown>)[DELEGATION_TOKEN_META_KEY];
+  return typeof value === 'string' && value.length > 0 && value.length <= 32768
     ? value
     : undefined;
 }
@@ -92,6 +108,12 @@ export interface McpGuardOptions {
   workspace?: string;
   failOpen?: boolean;
   verifierTimeout?: number;
+  /**
+   * Optional shared secret authenticating this MCP Guard instance to the
+   * Verifier (`X-Spellguard-Mcp-Guard-Secret`) so upstream `readOnlyHint`
+   * annotations can be trusted under `readOnly` delegation constraints (#2844).
+   */
+  guardSecret?: string;
 }
 
 /**
@@ -137,6 +159,7 @@ export class McpGuard {
     this.evaluateClient = new EvaluateClient(this.authClient, {
       failOpen: config.failOpen ?? false,
       timeout: config.verifierTimeout ?? 5000,
+      guardSecret: config.guardSecret,
     });
     this.reporter = new TrafficReporter(this.authClient, managementUrl);
 
@@ -199,6 +222,10 @@ export class McpGuard {
       annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean };
     }>,
   ): void {
+    // Atomically replace cached annotations on every complete `tools/list`
+    // refresh so dropped tools or tools whose `readOnlyHint` was removed can
+    // never inherit stale read-only status.
+    this.toolAnnotations.clear();
     for (const tool of tools) {
       if (!tool.annotations) continue;
       const entry: { readOnlyHint?: boolean; destructiveHint?: boolean } = {};
@@ -241,6 +268,7 @@ export class McpGuard {
         request.params.name,
         (request.params.arguments ?? {}) as Record<string, unknown>,
         correlationIdOf(request.params._meta),
+        delegationTokenOf(request.params._meta),
       ),
     );
   }
@@ -254,6 +282,7 @@ export class McpGuard {
     toolName: string,
     args: Record<string, unknown>,
     correlationId?: string,
+    delegationToken?: string,
   ): Promise<CallToolResult> {
     const parser = this.platformParser;
     const parsed = parser.parseToolCall(toolName, args);
@@ -277,6 +306,7 @@ export class McpGuard {
           context,
           content: argsPayload.content,
           ...(correlationId ? { correlationId } : {}),
+          ...(delegationToken ? { delegationToken } : {}),
           ...(annotations ? { annotations } : {}),
         })
       : tooLarge(argsPayload.bytes, 'arguments');
@@ -322,6 +352,7 @@ export class McpGuard {
         result,
         messages.messages,
         correlationId,
+        delegationToken,
       );
     }
 
@@ -336,6 +367,7 @@ export class McpGuard {
           context,
           content: resultContent.content,
           ...(correlationId ? { correlationId } : {}),
+          ...(delegationToken ? { delegationToken } : {}),
         })
       : tooLarge(resultContent.bytes, 'result');
     this.recordGuardDecision(
@@ -367,6 +399,7 @@ export class McpGuard {
     result: CallToolResult,
     messages: Array<{ messageId: string; content: ContentItem[] }>,
     correlationId?: string,
+    delegationToken?: string,
   ): Promise<CallToolResult> {
     const batch = await this.evaluateClient.evaluateBatch({
       agentId: this.authClient.getAgentId(),
@@ -374,6 +407,7 @@ export class McpGuard {
       direction: 'inbound',
       batch: true,
       ...(correlationId ? { correlationId } : {}),
+      ...(delegationToken ? { delegationToken } : {}),
       messages: messages.map((msg) => ({
         messageId: msg.messageId,
         content: msg.content,

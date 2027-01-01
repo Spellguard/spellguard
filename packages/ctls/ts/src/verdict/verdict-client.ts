@@ -179,6 +179,8 @@ export class VerdictClient {
     private readonly options: {
       /** Milliseconds to wait for an answer. */
       timeout: number;
+      /** Optional extra HTTP headers attached to each Verifier check request. */
+      extraHeaders?: () => Record<string, string>;
     },
   ) {}
 
@@ -294,14 +296,41 @@ export class VerdictClient {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.options.timeout);
     try {
-      const res = await fetch(`${this.session.verifierUrl()}${path}`, {
+      const targetUrl = `${this.session.verifierUrl()}${path}`;
+      const rawExtra = this.options.extraHeaders
+        ? this.options.extraHeaders()
+        : {};
+      // Only attach operator-supplied extra headers (such as the MCP Guard
+      // provenance secret) to HTTPS Verifier origins (or loopback in local dev)
+      // and disable redirect following so custom headers are never disclosed
+      // to a redirected origin.
+      const hasExtra = Object.keys(rawExtra).length > 0;
+      let extraHeaders: Record<string, string> = {};
+      if (hasExtra) {
+        let safeForSecret = false;
+        try {
+          const parsed = new URL(targetUrl);
+          safeForSecret =
+            parsed.protocol === 'https:' ||
+            parsed.hostname === 'localhost' ||
+            parsed.hostname === '127.0.0.1';
+        } catch {
+          safeForSecret = false;
+        }
+        if (safeForSecret) extraHeaders = rawExtra;
+      }
+      const res = await fetch(targetUrl, {
         method: 'POST',
         headers: {
+          ...extraHeaders,
           'Content-Type': 'application/json',
           Authorization: `Bearer ${this.session.token()}`,
           [VERDICT_NONCE_HEADER]: nonce,
         },
         body: JSON.stringify(body),
+        ...(Object.keys(extraHeaders).length > 0
+          ? { redirect: 'error' as const }
+          : {}),
         signal: controller.signal,
       });
       return { res, nonce };

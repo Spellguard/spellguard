@@ -14,14 +14,25 @@
  * Auth: Management JWT via Authorization: Bearer <token>
  */
 
+import { createHash, timingSafeEqual } from 'node:crypto';
+import type { AuditCommitment } from '@spellguard/amp';
 import type { Context } from 'hono';
 
 import { verifyAndExtractAgentPublicKey } from '../auth/management-jwt';
 import { getAgentPolicies } from '../management/policy-cache';
+import { reportBilateralEvent } from '../management/reporter';
 import { readCorrelationId } from '../session/keys';
 import type { SessionServices } from '../session/runtime';
-import { previewAllowed } from './archive-seal';
-import type { ToolActionMetadata } from './delegation';
+import { archiveLegContent, previewAllowed } from './archive-seal';
+import {
+  OPAQUE_UPSTREAM_DENY_MESSAGE,
+  type ToolActionMetadata,
+  buildCrossOrgAncestorAuditCommitment,
+  buildDelegationAuditMetadata,
+  evaluateTransitiveAncestorPolicies,
+  resolveActiveDelegation,
+  sanitizeCrossOrgAuditChecks,
+} from './delegation';
 import {
   type ResponseLevel,
   mapResponseLevel,
@@ -85,6 +96,30 @@ export const SDK_TOOLS_PLATFORM = 'sdk';
 /** Who made the call, from the platform the caller names. */
 function callOrigin(platform: unknown): ToolCallOrigin {
   return platform === SDK_TOOLS_PLATFORM ? 'sdk' : 'mcp';
+}
+
+/**
+ * Header carrying the shared secret proving a `/v1/mcp/evaluate` request came
+ * from a Verifier-trusted MCP Guard proxy (outside the acting agent's trust
+ * boundary), distinct from the agent's own Management Bearer JWT.
+ */
+export const MCP_GUARD_SECRET_HEADER = 'X-Spellguard-Mcp-Guard-Secret';
+
+/**
+ * True ONLY when `MCP_GUARD_TRUSTED_SECRET` is configured on the Verifier and
+ * the incoming request presents a matching `X-Spellguard-Mcp-Guard-Secret`
+ * header (verified in constant time). Without this proof, caller-supplied
+ * `annotations` and `toolMeta` cannot relax `readOnly` or
+ * `requireHumanApproval` delegation constraints.
+ */
+function isAuthenticatedMcpGuardRequest(c: Context): boolean {
+  const configured = process.env.MCP_GUARD_TRUSTED_SECRET?.trim();
+  if (!configured) return false;
+  const presented = c.req.header(MCP_GUARD_SECRET_HEADER)?.trim();
+  if (!presented) return false;
+  const a = createHash('sha256').update(configured, 'utf8').digest();
+  const b = createHash('sha256').update(presented, 'utf8').digest();
+  return timingSafeEqual(a, b);
 }
 
 interface McpBatchMessage {
@@ -294,6 +329,8 @@ interface EvaluationInput {
   sessionServices: SessionServices;
   /** Who made a tool call: an MCP guard, or the SDK's tool wrappers. */
   origin: ToolCallOrigin;
+  /** True only when the Verifier authenticated a trusted MCP Guard proxy. */
+  trustedMcpProvenance?: boolean;
   /** A tool call's structured arguments and result, when the caller sent them. */
   toolCall?: { params?: unknown; result?: unknown };
 }
@@ -339,6 +376,7 @@ async function evaluateSingle(
         agentPolicies: input.config,
         via: 'mcp',
         origin: input.origin,
+        trustedMcpProvenance: input.trustedMcpProvenance,
       },
       input.sessionServices,
     );
@@ -354,32 +392,165 @@ async function evaluateSingle(
     };
   }
 
+  const activeDelRes = await resolveActiveDelegation({
+    actingAgentId: agentId,
+    actingOrgId: input.config?.organizationId,
+    correlationId: input.correlationId,
+    explicitToken: input.delegationToken,
+  });
+  if (!activeDelRes.ok) {
+    return {
+      answer: {
+        result: 'block',
+        detections: [
+          {
+            engine: 'delegation',
+            policy: 'delegation-verification',
+            confidence: 1,
+            detail: activeDelRes.error,
+          },
+        ],
+        redactions: [],
+      },
+      level: 'block',
+    };
+  }
+  const activeDelegation = activeDelRes.delegation;
+
   const scopedBindings = filterByScope(bindings, scope);
 
-  if (scopedBindings.length === 0) {
+  const ownChecks =
+    scopedBindings.length === 0
+      ? []
+      : await evaluatePolicies(scopedBindings, flatContent, {
+          agentId,
+          direction,
+          toolName,
+          identity: input.identity,
+          correlationId: input.correlationId,
+        });
+
+  const transitiveResult = await evaluateTransitiveAncestorPolicies({
+    activeDelegation,
+    actingAgentId: agentId,
+    actingOrgId: input.config?.organizationId,
+    leg: 'messages',
+    direction,
+    content: flatContent,
+    correlationId: input.correlationId,
+  });
+
+  if (activeDelegation && transitiveResult.ancestorAuditRecords.length > 0) {
+    const baseCommitment: AuditCommitment = {
+      messageId: `mcp_${Date.now().toString(36)}_${Math.random().toString(36).substring(2, 8)}`,
+      hash: '',
+      sender: agentId,
+      recipient: agentId,
+      timestamp: Date.now(),
+      attestationLevel: 'bilateral',
+      ...(input.correlationId ? { correlationId: input.correlationId } : {}),
+    };
+    const crossOrgCommitment =
+      buildCrossOrgAncestorAuditCommitment(baseCommitment);
+    const hasSameOrgRecord = transitiveResult.ancestorAuditRecords.some(
+      (r) => !r.crossOrg,
+    );
+    // Archive full downstream content ONLY for same-org ancestor rows so a
+    // cross-org ancestor org never gains archive access to downstream channel
+    // messages via the commitment's `archiveRef`.
+    if (hasSameOrgRecord) {
+      archiveLegContent(baseCommitment, agentId, flatContent, direction);
+    }
+    for (const rec of transitiveResult.ancestorAuditRecords) {
+      reportBilateralEvent(
+        rec.crossOrg ? crossOrgCommitment : baseCommitment,
+        resolveResponseLevel(rec.checks.map((c) => c.responseLevel)),
+        rec.crossOrg ? sanitizeCrossOrgAuditChecks(rec.checks) : rec.checks,
+        direction,
+        rec.ancestorAgentId,
+        'delegation-policy-check',
+        {
+          via: 'mcp',
+          ...buildDelegationAuditMetadata(
+            activeDelegation,
+            rec.ancestorAgentId,
+          ),
+        },
+      );
+    }
+  }
+
+  const allChecks: PolicyCheckResult[] = [
+    ...ownChecks,
+    ...transitiveResult.sameOrgChecks,
+  ];
+  const crossOrgBlocked =
+    (transitiveResult.denied && transitiveResult.opaqueCrossOrg) ||
+    (!transitiveResult.denied &&
+      transitiveResult.crossOrgRedactChecks.length > 0);
+
+  if (crossOrgBlocked) {
+    return {
+      answer: {
+        result: 'block',
+        detections: [
+          ...mapDetections(allChecks),
+          {
+            engine: 'delegation',
+            policy: 'upstream-policy',
+            confidence: 1,
+            detail: OPAQUE_UPSTREAM_DENY_MESSAGE,
+          },
+        ],
+        redactions: [],
+      },
+      level: 'block',
+    };
+  }
+
+  // Honor same-org ancestor denials even when no individual policy check was
+  // produced (for example, fail-closed when an ancestor's policy data could
+  // not be loaded from Management).
+  if (transitiveResult.denied) {
+    const detections = mapDetections(allChecks);
+    return {
+      answer: {
+        result: 'block',
+        detections:
+          detections.length > 0
+            ? detections
+            : [
+                {
+                  engine: 'delegation',
+                  policy: 'delegation-policy',
+                  confidence: 1,
+                  detail:
+                    transitiveResult.error ??
+                    'Blocked by transitive delegation policy',
+                },
+              ],
+        redactions: mapRedactions(allChecks),
+      },
+      level: 'block',
+    };
+  }
+
+  if (scopedBindings.length === 0 && !activeDelegation) {
     return {
       answer: { result: 'allow', detections: [], redactions: [] },
       level: 'allow',
     };
   }
 
-  const checks = await evaluatePolicies(scopedBindings, flatContent, {
-    agentId,
-    direction,
-    toolName,
-    identity: input.identity,
-    correlationId: input.correlationId,
-  });
-
   const responseLevel = resolveResponseLevel(
-    checks.map((c) => c.responseLevel),
+    allChecks.map((c) => c.responseLevel),
   );
 
   return {
     answer: {
       result: mapResponseLevel(responseLevel),
-      detections: mapDetections(checks),
-      redactions: mapRedactions(checks),
+      detections: mapDetections(allChecks),
+      redactions: mapRedactions(allChecks),
     },
     level: responseLevel,
   };
@@ -659,6 +830,8 @@ export async function handleMcpEvaluate(
   }
 
   const origin = callOrigin(body.platform);
+  const trustedMcpProvenance =
+    origin === 'mcp' && isAuthenticatedMcpGuardRequest(c);
 
   // 6. Dispatch based on batch vs single mode
   if (isBatchRequest(body)) {
@@ -767,16 +940,42 @@ export async function handleMcpEvaluate(
     );
   }
 
+  // Only trust server-sourced MCP annotations (`readOnlyHint`) when the
+  // Verifier cryptographically authenticated a trusted MCP Guard proxy
+  // (`trustedMcpProvenance`). Strip constraint-relaxing fields (`readOnly`,
+  // `humanApproved`) from caller-supplied `body.toolMeta` while preserving
+  // tightening metadata (`mutating`, `isTransactional`, `transactionUsd`,
+  // `isPaidApi`, `apiCostUsd`) (#2844).
+  const sanitizedToolMeta: ToolActionMetadata | undefined = body.toolMeta
+    ? {
+        ...(body.toolMeta.mutating === true ? { mutating: true } : {}),
+        ...(body.toolMeta.isTransactional === true
+          ? { isTransactional: true }
+          : {}),
+        ...(typeof body.toolMeta.transactionUsd === 'number'
+          ? { transactionUsd: body.toolMeta.transactionUsd }
+          : {}),
+        ...(body.toolMeta.isPaidApi === true ? { isPaidApi: true } : {}),
+        ...(typeof body.toolMeta.apiCostUsd === 'number'
+          ? { apiCostUsd: body.toolMeta.apiCostUsd }
+          : {}),
+      }
+    : undefined;
+
+  const isTrustedReadOnlyHint =
+    trustedMcpProvenance &&
+    body.annotations?.readOnlyHint === true &&
+    body.annotations?.destructiveHint !== true &&
+    sanitizedToolMeta?.mutating !== true;
+
   const derivedToolMeta: ToolActionMetadata | undefined =
-    body.toolMeta || body.annotations
+    sanitizedToolMeta || body.annotations
       ? {
-          ...(body.annotations?.readOnlyHint === true
-            ? { readOnly: true }
-            : {}),
+          ...(sanitizedToolMeta ?? {}),
           ...(body.annotations?.destructiveHint === true
             ? { mutating: true }
             : {}),
-          ...(body.toolMeta ?? {}),
+          ...(isTrustedReadOnlyHint ? { readOnly: true } : {}),
         }
       : undefined;
 
@@ -797,6 +996,7 @@ export async function handleMcpEvaluate(
     config,
     sessionServices,
     origin,
+    trustedMcpProvenance,
     // The SDK's call is structured even when it has no arguments, so a
     // tool called with none commits what /v1/tools/check did.
     ...(origin === 'sdk' || 'params' in body || 'result' in body

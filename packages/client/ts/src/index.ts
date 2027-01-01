@@ -124,6 +124,8 @@ export {
   getCurrentHops,
   getCurrentCorrelationId,
   getCurrentDelegationToken,
+  getDelegationHeaders,
+  getDelegationMeta,
   runWithHops,
 } from './hop-context';
 

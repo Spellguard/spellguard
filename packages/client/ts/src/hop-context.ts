@@ -91,6 +91,42 @@ export function getCurrentDelegationToken(): string | undefined {
 }
 
 /**
+ * Return HTTP headers carrying the active async trace context
+ * (`X-Spellguard-Correlation-Id` and `X-Spellguard-Delegation`) for LLM
+ * gateway or HTTP tool calls made inside a delegated turn (#2843).
+ */
+export function getDelegationHeaders(): Record<string, string> {
+  const store = contextStore.getStore();
+  if (!store) return {};
+  const headers: Record<string, string> = {};
+  if (store.correlationId) {
+    headers['X-Spellguard-Correlation-Id'] = store.correlationId;
+  }
+  if (store.delegationToken) {
+    headers['X-Spellguard-Delegation'] = store.delegationToken;
+  }
+  return headers;
+}
+
+/**
+ * Return MCP `tools/call` `_meta` entries carrying the active correlation ID
+ * and Verifier-signed delegation token (`ai.spellguard/correlationId` and
+ * `ai.spellguard/delegationToken`) for MCP Guard (#2843).
+ */
+export function getDelegationMeta(): Record<string, string> {
+  const store = contextStore.getStore();
+  if (!store) return {};
+  const meta: Record<string, string> = {};
+  if (store.correlationId) {
+    meta['ai.spellguard/correlationId'] = store.correlationId;
+  }
+  if (store.delegationToken) {
+    meta['ai.spellguard/delegationToken'] = store.delegationToken;
+  }
+  return meta;
+}
+
+/**
  * Run `fn` with the given hop count and (optionally) correlation id
  * set in the async context.  All nested async operations — including
  * `generateText` → `sendToAgent` → `channel.send` — see both via

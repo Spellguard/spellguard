@@ -11,7 +11,11 @@ import { checkToolPolicy, getConfig, getOrCreateChannel } from './attestation';
 import type { ToolCheckResult } from './attestation';
 import { mapWithConcurrency } from './concurrency';
 import { discoverAgents } from './discovery';
-import { getCurrentHops, getCurrentSenderId } from './hop-context';
+import {
+  getCurrentHops,
+  getCurrentSenderId,
+  getDelegationHeaders,
+} from './hop-context';
 import {
   detectAgentReferences,
   finalizeAgentReferences,
@@ -108,11 +112,267 @@ export interface GenerateTextOptions {
  * rather than at each call site. The emit is fire-and-forget + fail-open
  * (`reportAiSdkUsage`) — it never throws into, blocks, or slows the LLM call.
  */
+function safeUrlOrigin(raw: string | undefined): string | null {
+  if (!raw) return null;
+  try {
+    return new URL(raw).origin;
+  } catch {
+    return null;
+  }
+}
+
+function resolveConfiguredGatewayOrigins(): Set<string> {
+  const origins = new Set<string>();
+  const cfgOrigin = safeUrlOrigin(getConfig()?.verifierUrl);
+  if (cfgOrigin) origins.add(cfgOrigin);
+  try {
+    if (typeof process !== 'undefined' && process.env) {
+      for (const envUrl of [
+        process.env.SPELLGUARD_VERIFIER_URL,
+        process.env.SPELLGUARD_LLM_GATEWAY_URL,
+      ]) {
+        const o = safeUrlOrigin(envUrl);
+        if (o) origins.add(o);
+      }
+    }
+  } catch {
+    // Non-Node runtimes may restrict process.env
+  }
+  return origins;
+}
+
+const GATEWAY_PROBE_PATHS = [
+  '/chat/completions',
+  '/messages',
+  '/responses',
+] as const;
+
+function requestUrlOf(input: unknown): string | null {
+  if (typeof input === 'string') return input;
+  if (input instanceof URL) return input.toString();
+  if (
+    input &&
+    typeof input === 'object' &&
+    'url' in input &&
+    typeof (input as { url?: unknown }).url === 'string'
+  ) {
+    return (input as { url: string }).url;
+  }
+  return null;
+}
+
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const MAX_GATEWAY_REDIRECTS = 3;
+
+/**
+ * Wrap `baseFetch` at the HTTP transport boundary so `X-Spellguard-Delegation`
+ * and `X-Spellguard-Correlation-Id` are injected ONLY onto requests whose
+ * actual destination URL origin matches a configured Spellguard Verifier /
+ * gateway origin. Requests carrying delegation headers use `redirect: 'manual'`
+ * and only follow redirects whose target origin also remains in
+ * `allowedOrigins`, so a gateway redirect can never leak signed delegation
+ * context to a third-party origin.
+ */
+export function createGatewayDelegationFetch(
+  delegationHeaders: Record<string, string>,
+  allowedOrigins: ReadonlySet<string>,
+  baseFetch: typeof fetch = fetch,
+): typeof fetch {
+  return async (
+    input: Parameters<typeof fetch>[0],
+    init?: Parameters<typeof fetch>[1],
+  ): Promise<Response> => {
+    const initialUrl = requestUrlOf(input);
+    const actualOrigin = safeUrlOrigin(initialUrl ?? undefined);
+    if (!actualOrigin || !allowedOrigins.has(actualOrigin)) {
+      return baseFetch(input, init);
+    }
+    const isRequestObj = input instanceof Request;
+    const merged = new Headers(
+      init?.headers ?? (isRequestObj ? input.headers : undefined),
+    );
+    for (const [k, v] of Object.entries(delegationHeaders)) {
+      if (!merged.has(k)) merged.set(k, v);
+    }
+    const callerRedirect =
+      init?.redirect ?? (isRequestObj ? input.redirect : undefined);
+    const effectiveRedirect = callerRedirect === 'error' ? 'error' : 'manual';
+
+    let currentInput: Parameters<typeof fetch>[0] = input;
+    let currentUrl = initialUrl;
+    let currentInit: Parameters<typeof fetch>[1] = {
+      ...init,
+      headers: merged,
+      redirect: effectiveRedirect,
+    };
+
+    for (let hop = 0; hop <= MAX_GATEWAY_REDIRECTS; hop++) {
+      const response = await baseFetch(currentInput, currentInit);
+      if (
+        callerRedirect === 'manual' ||
+        callerRedirect === 'error' ||
+        !REDIRECT_STATUSES.has(response.status)
+      ) {
+        return response;
+      }
+      // Do not replay a Request object across redirects (doing so would drop
+      // its method/body or fail on an already-consumed stream).
+      if (isRequestObj) {
+        return response;
+      }
+      const location = response.headers.get('location');
+      if (!location || !currentUrl || hop === MAX_GATEWAY_REDIRECTS) {
+        return response;
+      }
+      let nextUrl: string;
+      try {
+        nextUrl = new URL(location, currentUrl).toString();
+      } catch {
+        return response;
+      }
+      const nextOrigin = safeUrlOrigin(nextUrl);
+      // Only follow redirects that stay on the exact same origin as the
+      // initial gateway request so neither signed delegation headers nor
+      // origin-scoped credentials (Authorization/Cookie) ever cross origins.
+      if (!nextOrigin || nextOrigin !== actualOrigin) {
+        return response;
+      }
+      currentInput = nextUrl;
+      currentUrl = nextUrl;
+      if (
+        response.status === 303 ||
+        ((response.status === 301 || response.status === 302) &&
+          (currentInit?.method ?? 'GET').toUpperCase() === 'POST')
+      ) {
+        currentInit = {
+          ...currentInit,
+          method: 'GET',
+          body: undefined,
+        };
+      }
+    }
+    return baseFetch(currentInput, currentInit);
+  };
+}
+
+function modelTargetsAllowedOrigin(
+  model: unknown,
+  allowedOrigins: ReadonlySet<string>,
+): boolean {
+  if (!model || typeof model !== 'object') return false;
+  const m = model as {
+    baseURL?: unknown;
+    modelId?: unknown;
+    config?: {
+      baseURL?: unknown;
+      url?: unknown;
+    };
+  };
+  const staticUrl =
+    typeof m.baseURL === 'string'
+      ? m.baseURL
+      : typeof m.config?.baseURL === 'string'
+        ? m.config.baseURL
+        : typeof m.config?.url === 'string'
+          ? m.config.url
+          : null;
+  if (staticUrl !== null) {
+    const origin = safeUrlOrigin(staticUrl);
+    return origin !== null && allowedOrigins.has(origin);
+  }
+  if (typeof m.config?.url !== 'function') return false;
+  const urlFn = m.config.url as (opts: {
+    path: string;
+    modelId: string;
+  }) => unknown;
+  const modelId = typeof m.modelId === 'string' ? m.modelId : '';
+  for (const path of GATEWAY_PROBE_PATHS) {
+    try {
+      const resolved = urlFn({ path, modelId });
+      const origin =
+        typeof resolved === 'string' ? safeUrlOrigin(resolved) : null;
+      if (!origin || !allowedOrigins.has(origin)) return false;
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * True only when `model` is verifiably configured to route all gateway paths
+ * to the configured Spellguard Verifier / LLM gateway origin.
+ */
+export function isSpellguardGatewayModel(model: unknown): boolean {
+  const allowedOrigins = resolveConfiguredGatewayOrigins();
+  if (allowedOrigins.size === 0) return false;
+  return modelTargetsAllowedOrigin(model, allowedOrigins);
+}
+
+/**
+ * Propagate Spellguard delegation headers (`X-Spellguard-Delegation` and
+ * `X-Spellguard-Correlation-Id`) at the model's HTTP transport boundary when
+ * `model.config` is present so the actual destination URL of every request is
+ * verified against the configured Spellguard Verifier/gateway origin before
+ * attaching signed delegation context.
+ */
+export function withDelegationHeaders<T extends Record<string, unknown>>(
+  options: T,
+): T {
+  const delegationHeaders = getDelegationHeaders();
+  if (Object.keys(delegationHeaders).length === 0) return options;
+  const allowedOrigins = resolveConfiguredGatewayOrigins();
+  if (allowedOrigins.size === 0) return options;
+
+  const model = options.model;
+  if (model && typeof model === 'object') {
+    const rawConfig = (model as { config?: unknown }).config;
+    if (rawConfig && typeof rawConfig === 'object') {
+      const cfgObj = rawConfig as { fetch?: typeof fetch };
+      const wrappedConfig = {
+        ...cfgObj,
+        fetch: createGatewayDelegationFetch(
+          delegationHeaders,
+          allowedOrigins,
+          typeof cfgObj.fetch === 'function' ? cfgObj.fetch : fetch,
+        ),
+      };
+      const wrappedModel = new Proxy(model as Record<string, unknown>, {
+        get(target, prop, receiver) {
+          if (prop === 'config') return wrappedConfig;
+          const value = Reflect.get(target, prop, receiver);
+          return typeof value === 'function' ? value.bind(receiver) : value;
+        },
+      });
+      return {
+        ...options,
+        model: wrappedModel,
+      };
+    }
+  }
+
+  if (!modelTargetsAllowedOrigin(model, allowedOrigins)) return options;
+  const existingHeaders =
+    options.headers &&
+    typeof options.headers === 'object' &&
+    !Array.isArray(options.headers)
+      ? (options.headers as Record<string, string>)
+      : undefined;
+  return {
+    ...options,
+    headers: {
+      ...delegationHeaders,
+      ...(existingHeaders ?? {}),
+    },
+  };
+}
+
 async function callOriginalGenerateText<T extends GenerateTextOptions>(
   options: T,
 ): Promise<AnyGenerateTextResult> {
+  const forwarded = withDelegationHeaders(options);
   const result = (await originalGenerateText(
-    options as Parameters<typeof originalGenerateText>[0],
+    forwarded as Parameters<typeof originalGenerateText>[0],
   )) as AnyGenerateTextResult;
   const resultModelId = (result as { response?: { modelId?: string } }).response
     ?.modelId;
@@ -691,7 +951,10 @@ export type { ToolCheckResult };
 export function streamText(
   options: Parameters<typeof originalStreamText>[0],
 ): ReturnType<typeof originalStreamText> {
-  const result = originalStreamText(options);
+  const forwarded = withDelegationHeaders(
+    options as unknown as Record<string, unknown>,
+  ) as unknown as Parameters<typeof originalStreamText>[0];
+  const result = originalStreamText(forwarded);
   try {
     const usagePromise = (result as unknown as { usage?: Promise<unknown> })
       .usage;
